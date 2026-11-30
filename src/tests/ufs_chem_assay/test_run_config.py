@@ -388,6 +388,7 @@ def test_cece_test_rules_follow_the_runtime_and_the_targets(tmp_path: Path) -> N
 def test_tests_section_defaults_and_validation() -> None:
     assert TestsSection().model_dump() == {
         "enabled": False,
+        "labels": None,
         "filter": None,
         "parallel": None,
         "ntasks": 1,

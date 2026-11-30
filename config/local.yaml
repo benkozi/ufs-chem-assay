@@ -30,6 +30,7 @@ applications:  # one section per application in the run, keyed by adapter name
     build_minutes: 10  # unused on the login node
     tests:  # monetio has no test suite of its own in the harness: enabled must stay false
       enabled: false
+      labels:
       filter:
       parallel:
       ntasks: 1
@@ -57,6 +58,7 @@ applications:  # one section per application in the run, keyed by adapter name
     build_minutes: 10  # unused on the login node
     tests:  # CECE's own unit tests: ctest in the cece/cece-dev image, against <clone>/build
       enabled: false  # true needs targets: [all] (the container build script owns the build type)
+      labels:  # ctest -L regex over the tests' labels; null = every label
       filter:  # ctest -R regex; null = every test
       parallel:  # ctest -j N; null = one at a time
       ntasks: 1  # slurm runtime only

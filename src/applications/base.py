@@ -366,6 +366,13 @@ class TestsSection(StrictModel):
             "it; false: the driver alone is built and there is no test stage"
         ),
     )
+    labels: str | None = Field(
+        default=None,
+        description=(
+            "Run only the tests with a label matching this regex (ctest -L), "
+            "e.g. '^(ci|c96)$'; null: every label, and tests without one"
+        ),
+    )
     filter: str | None = Field(
         default=None,
         description="Run only the tests matching this regex (ctest -R); null: all",

@@ -657,8 +657,9 @@ replacing it. The job's files carry its id (`tests-<job id>.out`,
 **native** and **docker** the stage runs the command in place — behind
 `harness.launcher` natively, in the application's image under docker —
 tees it to `tests.out`, then calls `ufs-chem-assay evaluate-tests` and
-exits with the tests' status. `tests.filter` and `tests.parallel` are
-`ctest -R` and `ctest -j`. For CECE the tests need a Debug build with
+exits with the tests' status. `tests.labels`, `tests.filter` and
+`tests.parallel` are `ctest -L` (a regex over the tests' labels, e.g.
+`'^(ci|c96)$'`), `ctest -R` and `ctest -j`. For CECE the tests need a Debug build with
 ESMF and `all` among the targets (above); `config/ursa.yaml` ships with
 them off.
 

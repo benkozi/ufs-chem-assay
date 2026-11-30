@@ -1059,6 +1059,21 @@ def test_test_command_takes_the_filter_and_the_parallelism(tmp_path: Path) -> No
     assert job.count("ctest ") == 1
 
 
+def test_test_command_takes_the_labels(tmp_path: Path) -> None:
+    # tests.labels is ctest -L, a regex over the tests' labels, quoted like
+    # the filter and placed before it; without it no -L is rendered (the
+    # golden command of the slurm test above).
+    labelled = {**_TESTS, "labels": "^(ci|c96)$"}
+    config = _tests_on(tmp_path, **{"applications.cece.tests": labelled})
+    job = render_stage(Stage.TEST, config, _CECE).attachments[".sbatch"]
+    assert " -L '^(ci|c96)$' || status=$?" in job
+    both = {**labelled, "filter": "proto_", "parallel": 2}
+    config = _tests_on(tmp_path, **{"applications.cece.tests": both})
+    job = render_stage(Stage.TEST, config, _CECE).attachments[".sbatch"]
+    assert " -L '^(ci|c96)$' -R proto_ -j 2 || status=$?" in job
+    assert job.count("ctest ") == 1
+
+
 def test_native_test_stage_runs_ctest_in_place_and_records_it(tmp_path: Path) -> None:
     # Inside an allocation: the launcher prefix, the module environment, the
     # run teed to the tests root, then the harness records the verdict.

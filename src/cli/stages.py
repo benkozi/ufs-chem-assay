@@ -279,11 +279,13 @@ def cmake_stage(
 def ctest_plan(tests: TestsSection, junit: str, build_dir: str = "build") -> TestPlan:
     """A CMake application's own tests: ctest over the build directory
     (`build_dir`, under the checkout: build, or build-<variant>), from the
-    checkout root, with the section's filter and parallelism. Every MPI
-    test launches its own ranks (the launcher is baked in at configure
+    checkout root, with the section's labels, filter and parallelism. Every
+    MPI test launches its own ranks (the launcher is baked in at configure
     time), so ctest itself is never behind one."""
     words = ["ctest", "--test-dir", build_dir, "--output-on-failure"]
     words += ["--output-junit", junit]
+    if tests.labels is not None:
+        words += ["-L", q(tests.labels)]
     if tests.filter is not None:
         words += ["-R", q(tests.filter)]
     if tests.parallel is not None:

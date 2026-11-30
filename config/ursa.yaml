@@ -37,6 +37,7 @@ applications:  # one section per application in the run, keyed by adapter name
     build_minutes: 10  # build_node: compute only: the time limit of each compile srun
     tests:  # CECE's own unit tests (ctest), one Slurm job; `watch` evaluates it, `report` summarizes it
       enabled: false  # true needs -DCMAKE_BUILD_TYPE=Debug and -DENABLE_ESMF=ON in cmake_args, and targets: [all]
+      labels:  # ctest -L regex over the tests' labels; null = every label
       filter:  # ctest -R regex; null = every test
       parallel:  # ctest -j N; null = one at a time
       ntasks: 4  # the test job's sbatch -n: the largest MPI rank count a test asks for
