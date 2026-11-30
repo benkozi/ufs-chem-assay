@@ -116,5 +116,6 @@ def test_run_passes_its_run_id_to_every_stage_log(
     assert code == 0
     record = yaml.safe_load((root / "scripts" / "stages.yaml").read_text())
     (run_id,) = {o["run_id"] for o in record["outcomes"].values()}
-    assert run_bash.call_count == 5
+    # Three sources; CECE's build, CATChem's two and the prototypes'.
+    assert run_bash.call_count == 7
     assert {call.kwargs["run_id"] for call in run_bash.call_args_list} == {run_id}

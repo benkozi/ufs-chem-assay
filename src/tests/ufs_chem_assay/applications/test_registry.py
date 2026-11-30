@@ -18,8 +18,14 @@ from applications.registry import (
 )
 
 
-def test_registry_holds_the_four_applications() -> None:
-    assert list(REGISTRY) == ["cece", "monetio", "catchem", "kokkos-smoke"]
+def test_registry_holds_the_five_applications() -> None:
+    assert list(REGISTRY) == [
+        "cece",
+        "monetio",
+        "catchem",
+        "kokkos-smoke",
+        "ufs-chem-coupling-protos",
+    ]
     assert isinstance(get_application("cece"), Application)
     assert get_application("cece").name == "cece"
     assert isinstance(get_application("monetio"), Application)
@@ -29,7 +35,10 @@ def test_registry_holds_the_four_applications() -> None:
 def test_unknown_application_lists_the_registry() -> None:
     with pytest.raises(
         ValueError,
-        match=r"unknown application 'nope'.*\['catchem', 'cece', 'kokkos-smoke', 'monetio'\]",
+        match=(
+            r"unknown application 'nope'.*\['catchem', 'cece', 'kokkos-smoke', "
+            r"'monetio', 'ufs-chem-coupling-protos'\]"
+        ),
     ):
         get_application("nope")
     with pytest.raises(ValueError, match="unknown application 5"):

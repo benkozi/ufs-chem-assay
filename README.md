@@ -709,14 +709,14 @@ nothing. `report` and `watch` read it:
 
 A failed or skipped stage and a stale result make the report's exit 1.
 
-**Applications that are built and tested, never swept.** Two registered
+**Applications that are built and tested, never swept.** Three registered
 applications have no driver, so no suite and no pytest session: a run
 gives them the stages they take part in and skips the rest, saying so
 (`catchem takes no part in the data, harness, resume stage(s)`), and
 anything driver-shaped that names one — a suite file, `pytest
 --application`, `fetch` — is refused (`catchem has no driver suite: it
-takes part in the source, build and test stages only`). Neither builds
-under the docker runtime.
+takes part in the source, build and test stages only`). None of them
+builds under the docker runtime.
 
 - `catchem` (source, build, test): CATChem cloned with its submodules
   (a guard requires MUSICA's), configured with `cmake_args` — by default
@@ -746,6 +746,39 @@ under the docker runtime.
   configure log must show both packages found. The test is the
   executable itself: it writes no junit report, so the run counts as one
   test, passed when its output holds `SMOKE TEST PASSED`.
+- `ufs-chem-coupling-protos` (source, build, test): the coupling
+  prototypes ([ufs-chem-coupling-protos](https://github.com/benkozi/ufs-chem-coupling-protos):
+  CECE, an analytic MET and CATChem under one NUOPC driver), with the
+  CECE and CATChem its submodules pin. The prototypes link both models
+  from build trees, and their repository builds those itself: the build
+  stage is one configure and one build of its superbuild
+  (`superbuild/CMakeLists.txt` there; `cmake_args` are the superbuild's
+  and are forwarded to all three projects, `targets` default `all`).
+  The two models are therefore always built inside the prototypes' own
+  checkout (`<checkout>/build/cece`, `<checkout>/build/catchem`),
+  never taken from the `cece` or `catchem` applications: a `-DCECE_ROOT`
+  or `-DCATCHEM_ROOT` in `cmake_args` is refused, the script unsets
+  both in the environment, and the prototypes' configure log must name
+  the two trees. Before anything is built, each submodule checkout must
+  be at the commit the prototypes record for it (the stage stops with
+  both commits otherwise). The gates follow the build, because the
+  three sub-configures run inside it: `CECE dependency ESMF: system`,
+  `Using system Kokkos`, CATChem's installed-yaml-cpp check, and the
+  section's `configure_gates`, matched over the three logs
+  (`<checkout>/build/logs/<project>-configure.log`). Nothing is fetched
+  at configure or build time, so `build_node: compute` builds
+  everything in two `srun` steps. The source stage does more than
+  clone: it also runs `uv sync --frozen` in the checkout, fetches the
+  FV3 fix files of the prototypes' four mock-data fixtures
+  (`make_mock_data ... --fetch-only`) and copies the three files the
+  Python suite's fixture wants, because the test job has no network.
+  Its tests are both of the repository's suites in one job: `pytest
+  tools/tests` (with its coverage gate), then `ctest` over
+  `build/protos` with `tests.labels`, `tests.filter` and
+  `tests.parallel`; both run whatever the first says. The two junit
+  reports are counted together (`tests-<job id>.xml` and
+  `tests-<job id>.pytest.xml`). `tests.ntasks` is the largest rank
+  count of an MPI test (24 for the `c96` label), `tests.cpus` 1.
 
 ```yaml
 applications:
@@ -844,7 +877,8 @@ asked for.
 
 `config/gaea-c7.yaml` is the same idea on Gaea C7, for what has been
 built and tested there: one toolchain (`oneapi`: Intel's `icx` / `icpx` /
-`ifx` with cray-mpich, `mpi_launcher: srun`), CECE and CATChem, against the
+`ifx` with cray-mpich, `mpi_launcher: srun`), CECE, CATChem and the
+coupling prototypes, against the
 spack-stack 2.2.0 environment through `modulefiles/ufs_gaeac7.oneapi.lua`.
 Three things in it are particular to the machine. `module_env` pins
 `esmf_ver` and `mapl_ver`, because the environment's default ESMF is a
@@ -863,7 +897,13 @@ environment's yaml-cpp and the build checks that they did. The Kokkos
 smoke project is not in the template. CECE's test job exports
 `PIP_NO_INDEX=1`, which stops the pip fixtures of CECE's Python tests
 from retrying an index a compute node cannot reach; CATChem's tests reach
-no network.
+no network. `ufs-chem-coupling-protos` comes last in the file, after the
+two models (the run takes the applications in the file's order): the
+prototypes' superbuild on a compute node (`build_minutes: 30`, one `srun`
+for all three builds), gated on the same environment packages as CECE,
+and a 24-task test job that runs the Python suite and the CTest tests
+labelled `ci` and `c96` (`tests.labels: '^(ci|c96)$'`; null would add the
+`wm`, `probe`, `profile` and `local` labels).
 
 ```bash
 ufs-chem-assay run --config-file=config/gaea-c7.yaml --application cece \

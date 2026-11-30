@@ -73,7 +73,11 @@ def test_no_selection_anywhere_is_every_application_and_stage_but_resume(
 ) -> None:
     assert _run(mocker, _daily(tmp_path), "--dry-run") == 0
     effective = _effective(tmp_path)
-    assert effective["selected_applications"] == ["cece", "catchem"]
+    assert effective["selected_applications"] == [
+        "cece",
+        "catchem",
+        "ufs-chem-coupling-protos",
+    ]
     assert "resume" not in effective["selected_stages"]  # type: ignore[operator]
     assert "test" in effective["selected_stages"]  # type: ignore[operator]
 

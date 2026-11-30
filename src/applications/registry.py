@@ -18,11 +18,14 @@ from applications.catchem.application import CatchemApplication
 from applications.cece.application import CeceApplication
 from applications.kokkos_smoke.application import KokkosSmokeApplication
 from applications.monetio.application import MonetioApplication
+from applications.ufs_chem_coupling_protos.application import (
+    UfsChemCouplingProtosApplication,
+)
 from models.suite_config import SuiteConfig
 
 # The applications with a driver the harness sweeps (cece, monetio), then
-# the ones it only builds and tests (catchem, kokkos-smoke): each adapter's
-# `stages` says which.
+# the ones it only builds and tests (catchem, kokkos-smoke,
+# ufs-chem-coupling-protos): each adapter's `stages` says which.
 REGISTRY: dict[str, Application] = {
     app.name: app
     for app in (
@@ -30,6 +33,7 @@ REGISTRY: dict[str, Application] = {
         MonetioApplication(),
         CatchemApplication(),
         KokkosSmokeApplication(),
+        UfsChemCouplingProtosApplication(),
     )
 }
 

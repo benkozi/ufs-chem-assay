@@ -46,7 +46,7 @@ cat > /gpfs/f7/epic/proj-shared/<you>/git/ufs-chem-assay/config/c7.local.yaml <<
 extends: config/gaea-c7.yaml
 root_dir: /gpfs/f7/epic/proj-shared/<you>/sandbox/work-ufs-chem-assay
 transfer_dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
-selected_stages: [source, build, test]  # selected_applications omitted: every application (cece, catchem)
+selected_stages: [source, build, test]  # selected_applications omitted: every application (cece, catchem, ufs-chem-coupling-protos)
 EOF
 ```
 
@@ -60,7 +60,7 @@ cd /gpfs/f7/epic/proj-shared/<you>/git/ufs-chem-assay
 ops/assay run --config-file config/c7.local.yaml --dry-run
 ```
 
-It should say `applications: cece, catchem; ... stages: source, build, test;
+It should say `applications: cece, catchem, ufs-chem-coupling-protos; ... stages: source, build, test;
 toolchains: oneapi` and write the scripts under `<root>/scripts/`. Then
 `ls .uv` shows `cache` and `python`.
 
@@ -121,6 +121,14 @@ It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` dire
   ```
 
   then `ops/assay-run.sh config/c7-musica.local.yaml`.
+- **The coupling prototypes alone** (they build their own CECE and CATChem,
+  so this needs nothing from the other two):
+  `ops/assay run --config-file config/c7.local.yaml --application ufs-chem-coupling-protos --watch`.
+  Their source stage needs the network (the clone, `uv sync`, the fix
+  files) and `uv` in `~/.local/bin`; the build and the test job run on
+  compute nodes. The prototypes' branch is `ref:` in the shared
+  config; to test another, override it in your file:
+  `applications: {ufs-chem-coupling-protos: {ref: <branch>}}`.
 - **Rerun exactly what a root ran:**
   `ops/assay-run.sh <root>/scripts/run-config.yaml`.
 - **A one-off flag** (no module reset or git pull):

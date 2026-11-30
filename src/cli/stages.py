@@ -205,11 +205,15 @@ def cmake_stage(
     gates: list[str],
     default_probe: str,
     offline: OfflineBuild | None = None,
+    prepare: list[str] | None = None,
 ) -> list[str]:
     """The build stage of a CMake application, in the three shapes of
     build_node. Always first: the node, the module block (`module_dir` is
     the checkout whose own modulefiles are the default path), the toolchain
-    probe, the build directory. Then, on the login node: one configure with
+    probe, the build directory, and `prepare`: the application's own lines
+    for the environment the configure and the build run in (they come after
+    the module load, so they can undo what it exported, and the compute
+    node's srun steps inherit them). Then, on the login node: one configure with
     `cmake_args`, teed to <build>/configure.log, the `gates` (shell lines
     over that log), the build. On a compute node: the configure and the
     build as two srun steps (two allocations, never one spanning both) in
@@ -246,6 +250,7 @@ def cmake_stage(
         *module_block(config, module_dir, section),
         toolchain_probe(section, default_probe),
         f"mkdir -p {q(build)}",
+        *(prepare or []),
     ]
     if not launcher:
         return [

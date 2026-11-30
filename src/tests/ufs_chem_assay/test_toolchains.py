@@ -881,7 +881,12 @@ def test_the_gaea_c7_template_loads_as_shipped() -> None:
     config = load_run_config(_GAEA_C7)
     assert config.platform.value == "gaea-c7"
     assert list(config.toolchains) == ["oneapi"]
-    assert config.application_names == ["cece", "catchem"]
+    # In this order: the run takes the applications as the file lists them.
+    assert config.application_names == [
+        "cece",
+        "catchem",
+        "ufs-chem-coupling-protos",
+    ]
     toolchain = config.toolchains["oneapi"]
     assert toolchain.mpi_launcher is MpiLauncher.SRUN
     assert toolchain.mpiexec_preflags is None

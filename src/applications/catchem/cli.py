@@ -30,10 +30,11 @@ from platforms import Runtime
 _BUILD_TYPE = "CMAKE_BUILD_TYPE"
 _DEBUG = f"-D{_BUILD_TYPE}=Debug"
 # With Kokkos on, the configure must have found the module environment's:
-# CATChem logs this line then, and fetches its own Kokkos otherwise.
+# CATChem logs this line then, and fetches its own Kokkos otherwise. Public,
+# with the yaml-cpp check below: ufs-chem-coupling-protos builds CATChem too.
 _KOKKOS = "CATCHEM_ENABLE_KOKKOS"
 _KOKKOS_ON = f"-D{_KOKKOS}=ON"
-_KOKKOS_GATE = "Using system Kokkos"
+KOKKOS_GATE = "Using system Kokkos"
 # MUSICA fetches its own dependencies (micm, tuv-x, MechanismConfiguration)
 # at configure time: a MUSICA build is the login node's.
 _MUSICA = "-DCATCHEM_BUILD_MUSICA"  # as written in cmake_args, without a value
@@ -105,7 +106,7 @@ def _as_catchem(section: ApplicationRunSection) -> CatchemRunSection:
     return section
 
 
-def _system_yaml_cpp_lines(log: Path, cache: Path) -> list[str]:
+def system_yaml_cpp_lines(log: Path, cache: Path) -> list[str]:
     """After a configure with the system yaml-cpp asked for: the fallback to
     the vendored copy must not have happened, and the cache must name the
     install found (printed, so the log says which)."""
@@ -141,11 +142,11 @@ def _build(
         build_jobs=section.build_jobs,
         gates=[
             # With Kokkos on, it must be the environment's, never a fetched one.
-            *gate_lines(log, [_KOKKOS_GATE]),
+            *gate_lines(log, [KOKKOS_GATE]),
             # The run config's gates: what this module environment claims to supply.
             *gate_lines(log, section.configure_gates),
             *(
-                _system_yaml_cpp_lines(log, build / "CMakeCache.txt")
+                system_yaml_cpp_lines(log, build / "CMakeCache.txt")
                 if system_yaml_cpp
                 else []
             ),
