@@ -105,6 +105,7 @@ def handler(args: argparse.Namespace) -> int:
                 build=config.applications[app.name].build_name,
                 provenance=provenance_for_tests(config, app),
                 passed_marker=plan.passed_marker if plan else None,
+                junit_parts=plan.junit_parts if plan else None,
             )
             ledger = apptests.evaluate(tests_root, exit_status=args.exit_status)
     except ValueError as exc:

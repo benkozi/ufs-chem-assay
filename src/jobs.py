@@ -215,6 +215,15 @@ class TestLedger(StrictModel):
         description="The run's output (tic/toc lines around the tests)"
     )
     junit_path: Path = Field(description="The junit report the test command writes")
+    junit_parts: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The further junit reports of a test command with more than one "
+            "runner, each <junit_path's stem>.<part>.xml beside it; the counts "
+            "are summed over all of them. Empty for one report, and in a ledger "
+            "written before there were parts"
+        ),
+    )
     passed_marker: str | None = Field(
         default=None,
         description=(

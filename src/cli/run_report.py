@@ -36,7 +36,7 @@ from pydantic import Field
 from ulid import ULID
 
 from applications.base import Stage
-from apptests import parse_junit
+from apptests import failed_tests, junit_reports
 from baselines.models import BASELINE_CONVENTIONS
 from baselines.plan import read_run, read_test_report
 from benchmarks import (
@@ -1001,7 +1001,9 @@ def summarize_tests(
             issues=[Issue(kind=IssueKind.NOT_EVALUATED, detail=str(exc))],
         )
     job_id = ledger.job.job_id if ledger.job else None
-    existing = [path for path in (ledger.out_path, ledger.junit_path) if path.is_file()]
+    existing = [
+        path for path in (ledger.out_path, *junit_reports(ledger)) if path.is_file()
+    ]
     row = _test_row(root, ledger.run_id)
     issues: list[Issue] = []
     state = SessionState.EVALUATED
@@ -1020,12 +1022,9 @@ def summarize_tests(
         )
     elif ledger.exit_status != 0:
         counts = ledger.tests
-        failed: list[str] = []
-        if counts is not None and counts.failed and ledger.junit_path.is_file():
-            try:
-                failed = parse_junit(ledger.junit_path)[1]
-            except ValueError:
-                failed = []  # rewritten since the evaluation: the counts stand
+        # A report gone or rewritten since the evaluation is passed over:
+        # the counts stand.
+        failed = failed_tests(ledger) if counts is not None and counts.failed else []
         slurm_state = row.slurm_state if row else None
         if counts is not None and counts.failed:
             kind = IssueKind.TESTS_FAILED

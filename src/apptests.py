@@ -112,11 +112,38 @@ def parse_junit(path: Path) -> tuple[TestCounts, list[str]]:
     return counts, failed
 
 
+def junit_reports(ledger: TestLedger) -> list[Path]:
+    """Every junit report of the ledger's run: the one the stage asked the
+    test command for, then one per declared part beside it,
+    <stem>.<part>.xml (tests-4242.xml, tests-4242.pytest.xml)."""
+    main = ledger.junit_path
+    return [
+        main,
+        *(main.with_name(f"{main.stem}.{part}.xml") for part in ledger.junit_parts),
+    ]
+
+
+def failed_tests(ledger: TestLedger) -> list[str]:
+    """The names of the run's failed tests, report after report in the order
+    of junit_reports. For `report`, long after the evaluation: a report that
+    is gone or no longer a junit report is passed over (the recorded counts
+    stand)."""
+    names: list[str] = []
+    for path in junit_reports(ledger):
+        if not path.is_file():
+            continue
+        with contextlib.suppress(ValueError):
+            names += parse_junit(path)[1]
+    return names
+
+
 def _counts(ledger: TestLedger, out_text: str) -> TestCounts | None:
-    """The run's counts: the junit report's; for a test command that writes
-    none, its pass marker — one test, passed when the output holds the
-    marker. None without either (a killed job) or with an unreadable report
-    (logged)."""
+    """The run's counts: the junit report's, summed over every report of a
+    run with parts; for a test command that writes none, its pass marker —
+    one test, passed when the output holds the marker. None without either
+    (a killed job) or with an unreadable report (logged). None, too, when a
+    declared part is missing (logged): the reports that are there would
+    otherwise speak for a runner that never finished."""
     if ledger.passed_marker is not None:
         passed = int(ledger.passed_marker in out_text)
         return TestCounts(
@@ -124,11 +151,29 @@ def _counts(ledger: TestLedger, out_text: str) -> TestCounts | None:
         )
     if not ledger.junit_path.is_file():
         return None
-    try:
-        return parse_junit(ledger.junit_path)[0]
-    except ValueError as exc:
-        logger.warning("%s; the run is judged without its counts", exc)
-        return None
+    total = passed = failed = skipped = 0
+    seconds = 0.0
+    for path in junit_reports(ledger):
+        if not path.is_file():
+            logger.warning(
+                "%s is missing (a declared part of the run's junit reports); the "
+                "run is judged without its counts",
+                path,
+            )
+            return None
+        try:
+            counts = parse_junit(path)[0]
+        except ValueError as exc:
+            logger.warning("%s; the run is judged without its counts", exc)
+            return None
+        total += counts.total
+        passed += counts.passed
+        failed += counts.failed
+        skipped += counts.skipped
+        seconds += counts.ctest_s or 0.0
+    return TestCounts(
+        total=total, passed=passed, failed=failed, skipped=skipped, ctest_s=seconds
+    )
 
 
 # ── launching ────────────────────────────────────────────────────────────────
@@ -172,6 +217,7 @@ def submit(
     timeout_s: int,
     queue_wait_s: int,
     passed_marker: str | None = None,
+    junit_parts: list[str] | None = None,
     resubmit: bool = False,
     build: str | None = None,
     now: Clock | None = None,
@@ -202,6 +248,7 @@ def submit(
         ),
         out_path=tests_root / f"{stem}-{job_id}.out",
         junit_path=tests_root / f"{stem}-{job_id}.xml",
+        junit_parts=list(junit_parts or []),
         passed_marker=passed_marker,
     )
     write_test_ledger(ledger, tests_root)
@@ -222,6 +269,7 @@ def record_local(
     toolchain: str | None,
     provenance: TestProvenance,
     passed_marker: str | None = None,
+    junit_parts: list[str] | None = None,
     build: str | None = None,
 ) -> TestLedger:
     """Record a test run made in place (native, docker): the stage script
@@ -240,6 +288,7 @@ def record_local(
         job=None,
         out_path=tests_root / f"{stem}.out",
         junit_path=tests_root / f"{stem}.xml",
+        junit_parts=list(junit_parts or []),
         passed_marker=passed_marker,
     )
     write_test_ledger(ledger, tests_root)

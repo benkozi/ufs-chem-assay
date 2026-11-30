@@ -111,6 +111,7 @@ def handler(args: argparse.Namespace) -> int:
             timeout_s=section.tests.minutes * 60,
             queue_wait_s=config.slurm.queue_wait_s,
             passed_marker=plan.passed_marker if plan else None,
+            junit_parts=plan.junit_parts if plan else None,
             resubmit=args.resubmit,
         )
     except SlurmSubmissionError as exc:

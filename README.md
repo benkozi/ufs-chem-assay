@@ -677,6 +677,15 @@ of the output, or `tests-job-failed` when the job died without a failed
 test to name (a time limit, no junit report). `cancel --tests-root
 <root_dir>/tests/<application>` scancels a queued test job.
 
+An application whose test command runs more than one test runner writes
+one junit report per runner, the further ones beside the first as
+`tests-<job id>.<part>.xml` (the adapter's test plan names the parts;
+`tests.yaml` records them as `junit_parts`). The counts, `ctest_s` and
+the failed tests' names are then those of all the reports together. A
+report that is declared and missing leaves the run without counts,
+exactly as a missing or unreadable single report does: the reports
+that are there do not speak for a runner that never finished.
+
 **Stage outcomes.** `run` records what every stage script it executed or
 skipped came to in `<root_dir>/scripts/stages.yaml`, beside the effective
 config: the script, its stage, application, toolchain and build variant,
@@ -1375,7 +1384,8 @@ evaluated run appends one row to `<root_dir>/tests/<application>/benchmarks.csv`
 `application_commit`, the harness's identity, the Slurm job and its
 accounting, `exit_code`, `wall_s`, the junit counts — `tests_total`,
 `tests_passed`, `tests_failed`, `tests_skipped` — and `ctest_s`, the
-tests' own durations summed).
+tests' own durations summed; over every report of a run that has
+several).
 `ufs-chem-assay record-benchmarks --tests-root=<root_dir>/tests/<application>`
 appends those rows to the committed per-application file,
 `src/tests/config/<application>/tests-benchmarks.csv`, skipping runs

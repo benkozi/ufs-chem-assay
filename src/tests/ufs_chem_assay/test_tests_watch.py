@@ -451,6 +451,32 @@ def test_report_names_the_failed_tests_and_tails_the_output(
     assert tests["issues"][0]["failed_tests"] == ["CeceIo.Write"]
 
 
+def test_report_names_the_failed_tests_of_every_report(
+    rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Two runners, two reports: the failed names of both, and both paths.
+    _submitted(rendered, junit_parts=["pytest"])
+    _finish(rendered, _FAILING)
+    root = _tests_root(rendered)
+    (root / "tests-4242.pytest.xml").write_text(
+        '<testsuites><testsuite><testcase name="test_b"><failure/></testcase>'
+        '<testcase name="test_a" time="1"/></testsuite></testsuites>'
+    )
+    _accounting(mocker, state="FAILED", exit_code=8)
+    mocker.patch("apptests.queue_states", return_value={})
+    assert main(["evaluate-tests", f"--root-dir={rendered}", "--application=cece"]) == 0
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _report(rendered, "--only", "tests", "--tail", "3") == 1
+    messages = _messages(caplog)
+    assert "  [tests-failed] 2 of 5 tests failed  job 4242 FAILED exit 8" in messages
+    assert "    failed (2): CeceIo.Write, test_b" in messages
+    assert (
+        f"    see: {root}/tests-4242.out, {root}/tests-4242.xml, "
+        f"{root}/tests-4242.pytest.xml"
+    ) in messages
+
+
 def test_report_tells_a_dead_job_from_failing_tests(
     rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
