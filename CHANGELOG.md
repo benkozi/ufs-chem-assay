@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## v0.1.0-rc.13 (2026-12-01)
+
+### Chores
+
+- **ci**: Bump astral-sh/setup-uv from 10.3.3 to 10.4.0 in the actions group
+  ([#49](https://github.com/benkozi/ufs-chem-assay/pull/49),
+  [`e1fc322`](https://github.com/benkozi/ufs-chem-assay/commit/e1fc322e0aaf6d216f2c97eeb606ed02499f60da))
+
+- **deps**: Bump the python group with 5 updates
+  ([#50](https://github.com/benkozi/ufs-chem-assay/pull/50),
+  [`e36c00e`](https://github.com/benkozi/ufs-chem-assay/commit/e36c00e558d973c3609616d2e710022f5036875d))
+
+### Features
+
+- Build and test ufs-chem-coupling-protos on Gaea C7
+  ([#52](https://github.com/benkozi/ufs-chem-assay/pull/52),
+  [`9d0d609`](https://github.com/benkozi/ufs-chem-assay/commit/9d0d6093b9c80648362a38aaf67fd7afd7efc981))
+
+
 ## v0.1.0-rc.12 (2026-11-24)
 
 ### Chores
