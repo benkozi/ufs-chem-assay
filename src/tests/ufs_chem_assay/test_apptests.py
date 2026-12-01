@@ -140,6 +140,20 @@ def test_parse_junit_counts_and_names_the_failures(tmp_path: Path) -> None:
         )
     ]
     assert report.skipped == ["CeceMpi.Four"]
+    # Every test, for comparing two runs: ctest's class is the name, so the
+    # key is the name alone.
+    assert [(c.key, c.state, c.seconds) for c in report.cases] == [
+        ("CeceCore.Init", "passed", 1.25),
+        ("CeceAxis.Decode", "failed", 0.5),
+        ("CeceMpi.Four", "skipped", 0.0),
+        ("CeceIo.Write", "passed", 2.0),
+    ]
+    (tmp_path / "pytest.xml").write_text(_PYTEST)
+    assert [c.key for c in parse_junit(tmp_path / "pytest.xml").cases] == [
+        "tools.tests.test_cli::test_a",
+        "tools.tests.test_cli::test_b",
+        "tools.tests.test_cli::test_c",
+    ]
 
 
 def test_parse_junit_refuses_what_is_not_a_report(tmp_path: Path) -> None:

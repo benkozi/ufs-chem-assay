@@ -1090,7 +1090,55 @@ no logs), `--write PATH` saves the report as YAML (the `RunReport`
 model), `--quiet` keeps the session lines only. Exit 0 only when every
 selected session is evaluated with exit 0 and nothing is wrong, so a
 script can end with `report` and mean it; the report writes nothing into
-a root. The
+a root.
+
+**A transfer, on another machine.** `report --transfer <payload>` is the
+report of a transfer payload where it is: the `.zip` `transfer` wrote
+(read in place) or the directory it unzips to. It is made now, from the
+payload's own stage record and tests roots, so a payload written by an
+older harness is read with today's report; every path those records
+hold is the remote root's, and each file is read by its name where the
+payload keeps it. Under each test run it adds what the run ran against
+(`ran: commit <7>, harness <7> (<version>), <build type>, <configure
+arguments>`: the checkouts are not at hand to look at) and, for a tests
+root the transferred run did not run, `not this run's` (a payload holds
+every tests root of the remote root, whatever the run selected). It has
+no sessions: a transfer carries no output roots, and the payload's own
+`report.txt` has them. `--against <earlier payload>` then says what
+changed since that one:
+
+```
+changes since .../assay-20261201-1307.zip:
+  ufs-chem-coupling-protos ref: develop -> feature/assay-integration-follow-up
+  tests cece/oneapi: 808 passed / 0 failed / 2 skipped -> 808 passed / 0 failed / 2 skipped
+    harness: a59e98b -> 323b3b4
+    job peak memory: 330312 KB -> 408180 KB (+24%)
+  tests ufs-chem-coupling-protos/oneapi: 370 passed / 1 failed / 0 skipped -> 375 passed / 0 failed / 0 skipped
+    commit: 08eb315 -> 93af18e
+    cmake_args: -DCMAKE_BUILD_TYPE=RelWithDebInfo ... -> -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPROTOS_CMAKE_ARGS=... ...
+    exit: 8 -> 0
+    Slurm state: FAILED -> COMPLETED
+    4 test(s) added: memory_ceiling_default, memory_ceiling_headroom, memory_ceiling_not_a_number, log_check_below_reports
+    log_cece_met_catchem: failed -> passed
+```
+
+First the run configs (each application's `git_url` and `ref`, its test
+job's `ntasks`, `cpus` and `minutes`), then each test run against the
+same tests root of the earlier payload: application and harness commit,
+configure arguments, exit status and Slurm state where they differ;
+wall time and the job's peak memory when they moved by more than a
+tenth; tests added and removed; tests with another result; tests whose
+duration changed by more than five seconds and half again; and the
+captured lines that differ. A note says when the two payloads hold the
+same run of a root, or when the earlier payload's own run did not run
+it. The exit status is the reported payload's, as for a root.
+`--capture <regex>` (repeatable; with `--root-dir` too) is `tests.capture`
+after the fact: the lines of any test's output that match are read from
+the junit reports now and shown with the ones the run kept. The
+procedure for reading a transfer with these is
+[.agents/skills/read-assay-transfer/](.agents/skills/read-assay-transfer/SKILL.md).
+
+The
 CLI never deletes anything except the harness output root
 (`clean_root`), and never mutates an existing checkout without
 `update_source`. `baselines.store` (`ASSAY_BASELINE_STORE`),

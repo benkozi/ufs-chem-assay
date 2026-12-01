@@ -5,6 +5,6 @@ description: Read a ufs-chem-assay transfer payload (the `assay-<stamp>.zip` tha
 
 # Read an assay transfer
 
-The procedure is one file, kept where agents of several kinds look for skills: read `.agents/skills/read-assay-transfer/SKILL.md` in this repository and follow it. Its helper script is `.agents/skills/read-assay-transfer/scripts/summarize_transfer.py`.
+The procedure is one file, kept where agents of several kinds look for skills: read `.agents/skills/read-assay-transfer/SKILL.md` in this repository and follow it. Its command is the harness's own, `ops/assay report --transfer <payload> --against <earlier payload>`.
 
 This file only points there: the name and description above are that file's, and a test holds the two equal.

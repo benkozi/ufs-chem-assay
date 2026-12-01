@@ -12,7 +12,8 @@ file `extends:` the shared template, so it holds only what is yours, and
 | `ops/assay-transfer.sh <run config>` | The daily loop's second step, read like the first: `ops/assay transfer --config-file <run config>` (no module reset or git pull). One argument; for `--name` or `--dry-run` call `ops/assay transfer` itself. |
 | `ops/assay transfer --config-file <run config>` | Zips the root's logs, rendered scripts and records, tests roots, CMake caches and report into one payload, `<transfer_dir>/<name>.zip` (unzipping to `<name>/`): `git pull --ff-only` in the transfer repo first (a pull that fails leaves nothing behind), then the zip, then `add`, `commit` and `push`. Only the zip is committed. `--name` is a plain file name. |
 | `ops/assay record-benchmarks --transfer <payload>` | On the laptop: appends every test run a transfer holds (its `.zip`, read in place, or the directory it unzips to) to this checkout's committed `src/tests/config/<application>/tests-benchmarks.csv`. |
-| `.agents/skills/read-assay-transfer/` | On the laptop: how to read a transfer, for a person or a coding agent. [SKILL.md](../.agents/skills/read-assay-transfer/SKILL.md) is the procedure (what to compare a payload with, where each kind of failure keeps its evidence, what to ask the machine for, how to report it); `scripts/summarize_transfer.py <payload> [--against <earlier payload>] [--grep <regex>]` prints a payload's report, refs, configure lines, job sizes, test counts, failed tests with their output, and what changed since an earlier payload, reading the zip in place with nothing installed. |
+| `ops/assay report --transfer <payload> [--against <earlier payload>]` | On the laptop: the report of a transfer (its `.zip`, read in place, or the directory it unzips to), made now from the payload's own records: its stages, its test runs with what each ran against, why each failed test failed, the skipped tests, the lines `tests.capture` kept; with `--against`, what changed since the earlier payload. `--capture <regex>` pulls more lines out of the junit reports. |
+| `.agents/skills/read-assay-transfer/SKILL.md` | The procedure around that command, for a person or a coding agent: [SKILL.md](../.agents/skills/read-assay-transfer/SKILL.md) (which payload to compare with, where each kind of failure keeps its evidence, what to ask the machine for, how to report it). |
 
 ## Setting up (a new machine, or a new person)
 
@@ -64,7 +65,7 @@ To read what a transfer holds before recording anything (did it pass, what
 failed and why, what changed since the last one):
 
 ```bash
-python3 -I .agents/skills/read-assay-transfer/scripts/summarize_transfer.py <the synced transfer directory>/assay-<YYYYmmdd-HHMM>.zip --against <the synced transfer directory>/<the payload before it>.zip
+ops/assay report --transfer <the synced transfer directory>/assay-<YYYYmmdd-HHMM>.zip --against <the synced transfer directory>/<the payload before it>.zip
 ```
 
 The procedure around that command is

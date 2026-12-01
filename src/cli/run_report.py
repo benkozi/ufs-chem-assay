@@ -25,7 +25,7 @@ from __future__ import annotations
 import os
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from enum import StrEnum, unique
 from pathlib import Path
@@ -36,7 +36,7 @@ from pydantic import Field
 from ulid import ULID
 
 from applications.base import Stage
-from apptests import JunitFailure, junit_details, junit_reports
+from apptests import JunitFailure, captured_lines, junit_details, junit_reports
 from baselines.models import BASELINE_CONVENTIONS
 from baselines.plan import read_run, read_test_report
 from benchmarks import (
@@ -50,6 +50,7 @@ from jobs import (
     CapturedLine,
     JobLedger,
     TestCounts,
+    TestProvenance,
     ledger_path,
     path_of_test_ledger,
     read_ledger,
@@ -339,6 +340,21 @@ class TestsSummary(StrictModel):
     )
     previous_run: EarlierRun | None = Field(
         default=None, description="The last of the earlier runs; None without one"
+    )
+    provenance: TestProvenance | None = Field(
+        default=None,
+        description=(
+            "What the run ran against, from its ledger: set in the report of a "
+            "transfer, where the checkouts are not at hand to look at"
+        ),
+    )
+    carried_over: bool = Field(
+        default=False,
+        description=(
+            "The report of a transfer: the last run its stage record has did "
+            "not run these tests, so the results are an earlier run's, still on "
+            "the root"
+        ),
     )
     issues: list[Issue] = Field(description="What is wrong with the run, if anything")
 
@@ -1034,6 +1050,8 @@ def summarize_tests(
     build: str | None = None,
     tail: int = DEFAULT_TAIL,
     lane: Mapping[Stage, StageOutcome] | None = None,
+    relocated: bool = False,
+    capture: Sequence[str] = (),
 ) -> TestsSummary:
     """One tests root classified from its files alone: the test ledger (the
     latest run and its verdict), the run's benchmark row (wall time, Slurm
@@ -1043,7 +1061,12 @@ def summarize_tests(
     by its limit, a report never written). `lane`: the stage record's latest
     source, build and test stage of this run's application, toolchain and
     variant — naming why a run is missing, and flagging one older than the
-    latest build (TESTS_STALE)."""
+    latest build (TESTS_STALE). `relocated`: the root is a copy on another
+    machine (a transfer), so the run's output and junit reports are read
+    beside the ledger, by name, not where the ledger says they are.
+    `capture`: more patterns than the run's own tests.capture, searched for
+    in the junit reports now (ValueError for one that is not a regular
+    expression)."""
     lane = lane or {}
     if not path_of_test_ledger(root).is_file():
         cause = next(
@@ -1097,6 +1120,25 @@ def summarize_tests(
             out=None,
             junit=None,
             issues=[Issue(kind=IssueKind.NOT_EVALUATED, detail=str(exc))],
+        )
+    if relocated:
+        ledger = ledger.model_copy(
+            update={
+                "out_path": root / ledger.out_path.name,
+                "junit_path": root / ledger.junit_path.name,
+            }
+        )
+    captured = ledger.captured
+    if capture:
+        for pattern in capture:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(
+                    f"--capture: {pattern!r} is not a regular expression ({exc})"
+                ) from exc
+        captured = captured_lines(
+            ledger.model_copy(update={"capture": [*ledger.capture, *capture]})
         )
     job_id = ledger.job.job_id if ledger.job else None
     existing = [
@@ -1185,8 +1227,9 @@ def summarize_tests(
         skipped_tests=(
             details.skipped[:tail] if details is not None and tail > 0 else []
         ),
-        captured=ledger.captured[:tail] if tail > 0 else [],
-        captured_total=len(ledger.captured),
+        captured=captured[:tail] if tail > 0 else [],
+        captured_total=len(captured),
+        provenance=ledger.provenance if relocated else None,
         earlier_runs=len(earlier),
         previous_run=(
             EarlierRun(
@@ -1245,6 +1288,35 @@ def _skipped_lines(summary: TestsSummary, tail: int | None) -> list[str]:
         + ", ".join(shown)
         + (f", and {more} more" if more else "")
     ]
+
+
+def _provenance_lines(summary: TestsSummary) -> list[str]:
+    """In the report of a transfer: what the run ran against, and whether
+    the transferred run ran it at all."""
+    lines: list[str] = []
+    ran = summary.provenance
+    if ran is not None:
+        parts = [
+            f"commit {short_commit(ran.application_commit)}",
+            f"harness {short_commit(ran.harness_commit)} ({ran.harness_version})",
+            *(part for part in (ran.build_type, ran.cmake_args) if part),
+        ]
+        lines.append("  ran: " + ", ".join(parts))
+    if summary.carried_over:
+        lines.append(
+            "  not this run's: the last run recorded in the transfer did not run "
+            "these tests (an earlier run's results, still on the root)"
+        )
+    return lines
+
+
+def short_commit(commit: str | None) -> str:
+    """A commit as a report shows it: seven characters of a full hash, a
+    shorter or marked one (`abc123`, `<hash>-dirty`) as it is."""
+    if commit is None:
+        return "unknown"
+    head, dash, mark = commit.partition("-")
+    return (head[:7] if len(head) == 40 else head) + dash + mark
 
 
 def _cut(line: str) -> str:
@@ -1435,6 +1507,7 @@ def render(
     for tests in report.tests:
         lines.append(_tests_line(tests, tests.label.ljust(tests_width)).rstrip())
         if not quiet:
+            lines.extend(_provenance_lines(tests))
             lines.extend(_skipped_lines(tests, tail))
             lines.extend(_captured_lines(tests, tail))
             lines.extend(_earlier_lines(tests))

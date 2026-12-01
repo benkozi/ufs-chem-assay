@@ -5,7 +5,7 @@ description: Read a ufs-chem-assay transfer payload (the `assay-<stamp>.zip` tha
 
 # Read an assay transfer
 
-This is a procedure for whoever reads a run's evidence on another machine: a person, or a coding agent of any kind. It needs Python 3 and nothing else. The folder is an Agent Skill (`SKILL.md` with a `scripts/` directory) under `.agents/skills/`, where several agents look for skills; `.claude/skills/read-assay-transfer/SKILL.md` points here for the one that looks there.
+This is a procedure for whoever reads a run's evidence on another machine: a person, or a coding agent of any kind. It needs a checkout of the harness on that machine (`ops/assay` builds its environment on first use). The file is an Agent Skill under `.agents/skills/`, where several agents look for skills; `.claude/skills/read-assay-transfer/SKILL.md` points here for the one that looks there.
 
 The harness runs on an HPC machine the reader cannot reach. After a run the user pushes one zip, the transfer payload, and gives its path. That zip is all the evidence there is: the harness's own report, the stage logs, the rendered scripts, each application's tests root (ledger, benchmark rows, junit reports, the job's output) and each build's `CMakeCache.txt`. It holds no source, no build tree, no run directories, and nowhere the name of the node a job ran on.
 
@@ -18,21 +18,26 @@ The second reason is honesty about what a run shows. One red run on a tree that 
 ## Steps
 
 1. **Find the payload and its neighbours.** The path is in the request; the other payloads are its siblings (list the directory, the names sort by time).
-   - **The one to compare against** is the most recent earlier payload that is the same kind of run. The first line of a payload's report says what kind it was (`4 test run(s), 7 stage(s)`): run the script in step 2 on a candidate to see it. A payload from a rerun of one application still carries the other applications' tests roots from the run before; the script marks those `NOT RUN`.
+   - **The one to compare against** is the most recent earlier payload that is the same kind of run. `ops/assay report --transfer <candidate> --quiet` shows what a candidate ran. A payload from a rerun of one application still carries the other applications' tests roots from the run before; the report marks those `not this run's`.
    - **A later payload from the same root** is another sample of the same tests, worth reading. It also means the earlier run's directories on the machine have probably been replaced, so do not ask for files from them.
    - If a task document or run log is being kept for this work, read its entries for earlier runs first: the counts, commits and open questions are there.
-2. **Summarize it in place.** From the harness checkout (the script is in `scripts/` beside this file and needs nothing installed):
+2. **Report it where it is.** From the harness checkout:
 
    ```bash
-   python3 -I .agents/skills/read-assay-transfer/scripts/summarize_transfer.py <payload.zip> --against <earlier payload.zip>
+   ops/assay report --transfer <payload.zip> --against <earlier payload.zip>
    ```
 
-   It reads the zip without extracting it and prints the report, the refs, whether each checkout was cloned fresh and at which commit, the configure lines, the test jobs' sizes, and per tests root the latest benchmark row, the junit counts per report, failed tests with their output, skipped tests, and what changed since the earlier payload. Add `--grep '<regex>'` to pull lines out of any test's captured output: that is the only place a passing test's measured values survive (for the coupling prototypes' log checks, `--grep 'log_check'`). To read a file the script does not cover, print it from the zip (`unzip -p <zip> <member>`), or extract into a new empty temporary directory outside every repository.
+   The zip is read in place. The report is made now, from the payload's own records, so an old payload is read with today's report:
+   - **Stages:** one line each, and a failed stage's log tail.
+   - **Test runs:** one line each, then what the run ran against (application commit, harness commit, build type, configure arguments), the skipped tests by name, the lines the run's `tests.capture` kept, whether the tests root had earlier runs, and for a failed run why each test failed.
+   - **Changes since the earlier payload:** refs and test job sizes, then per test run the commits, arguments, exit status and Slurm state that differ, wall time and job peak memory that moved by more than a tenth, tests added and removed, tests with another result or a much different duration, and captured lines that differ.
+
+   Add `--capture '<regex>'` (repeatable) to pull more lines out of any test's captured output, which is the only place a passing test's measured values survive when the run config had no pattern for them (for the coupling prototypes' log checks, `--capture 'log_check'`). `--tail N` bounds every list. The payload's own `report.txt` is the report as the machine made it, and the only place its driver sessions are. To read any other file, print it from the zip (`unzip -p <zip> <member>`), or extract into a new empty temporary directory outside every repository.
 3. **Start from the report's verdict.** It is the harness's own judgement, and its last line answers "did it pass". A problem is one of three kinds, and each keeps its evidence in a different place:
    - **A stage failed** (source or build): `logs/<NN>-<stage>-<application>-...log`. For a build, also the configure gates the script prints and `cmake/.../CMakeCache.txt` for the options that were really used.
    - **The test job failed without a verdict** (no junit report, a `slurm_state` of `TIMEOUT` or `OUT_OF_MEMORY`): the tail of `tests-<job>.out`, and the job's size.
-   - **Tests failed**: the junit report. ctest's failure message is only "Failed"; the reason is in the test's captured output. The report prints it under each failed test, and names the skipped tests under the run's line; for a payload from before the harness did that, the script prints both from the junit report.
-4. **Say what differs from the last green run before explaining a failure.** Application commit, harness commit, refs, `cmake_args`, job sizes, test counts, and whether the checkout was a fresh clone. Then:
+   - **Tests failed**: the junit report. ctest's failure message is only "Failed"; the reason is in the test's captured output, which the report prints under each failed test.
+4. **Say what differs from the last green run before explaining a failure.** Application commit, harness commit, refs, `cmake_args`, job sizes, test counts (the changes block), and whether the checkout was a fresh clone (`unzip -p <zip> '*/logs/01-source-<application>*' | grep -c 'Cloning into'`: 0 means an existing checkout was reused). Then:
    - **Same tree, different outcome:** an intermittent failure. It needs samples and a count, not a fix.
    - **Different tree:** a candidate regression. Read the diff between the two commits if the application's repository is checked out where you are (read-only: `git diff --stat <old> <new>`); otherwise ask for that command's output. A diff that touches only documents turns it back into the first case.
 5. **Classify it, and label guesses.** Harness or run config (job sizing, a template value, a gate pattern), the application under test, the environment (node, modules, filesystem, network), or not known yet. State a cause as a cause only when the payload shows it. Otherwise call it a hypothesis and name the observation that would confirm or kill it. A wrong confident cause sends the user to collect the wrong data.
@@ -58,9 +63,9 @@ The second reason is honesty about what a run shows. One red run on a tree that 
 
 Each of these cost a round trip or a wrong conclusion once.
 
-- **ctest keeps about 1 KB of a passing test's output.** A value a passing test printed is in the junit report's captured output or nowhere, and only if the test printed it. The report shows such lines under the run (`captured (N):`) when the run config's `tests.capture` has a pattern for them; without one, `--grep`. A payload from before a test learned to print its number has no baseline for it: say so.
+- **ctest keeps about 1 KB of a passing test's output.** A value a passing test printed is in the junit report's captured output or nowhere, and only if the test printed it. The report shows such lines under the run (`captured (N):`) when the run config's `tests.capture` has a pattern for them; without one, `--capture`. A payload from before a test learned to print its number has no baseline for it: say so.
 - **A tests root's `benchmarks.csv` has every evaluated run on that root**, an earlier failed one included. Read the last row for this run and say when there are several; the report says so itself (`earlier runs on this root: N, the last one ...`).
-- **A payload carries tests roots its run did not touch.** After a rerun of one application the others' rows and reports are the previous run's. Compare against a payload whose report lists the root.
+- **A payload carries tests roots its run did not touch.** After a rerun of one application the others' rows and reports are the previous run's (`not this run's` in the report, and a note in the changes block). Compare against a payload whose own run ran the root.
 - **`tests_total` sums every junit report of a run** (for the coupling prototypes, pytest plus ctest), while the job's output counts ctest alone. Compare like with like.
 - **`srun: error: Unable to create step ... More processors requested than permitted`** means the test job is smaller than a test's rank count. That is `tests.ntasks` in the run config, not a defect in the test.
 - **A rerun in an existing run directory reads old lines.** ESMF appends to PET logs that are already there, and a log check reads every match, so a stale line fails a fresh run. A fresh clone rules this out. For a rerun on an existing root, have the old PET logs of that run directory removed first.

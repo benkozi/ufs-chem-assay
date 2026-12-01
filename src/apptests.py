@@ -24,6 +24,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from ulid import ULID
@@ -92,6 +93,20 @@ class JunitFailure(StrictModel):
     )
 
 
+class JunitCase(StrictModel):
+    """One test of a junit report as two runs of it are compared."""
+
+    key: str = Field(
+        description=(
+            "The test's name, behind its class and '::' when the report gives "
+            "a class other than the name (pytest repeats names across modules; "
+            "ctest's class is the name)"
+        )
+    )
+    state: Literal["passed", "failed", "skipped"] = Field(description="How it ended")
+    seconds: float = Field(description="Its duration; 0 without a usable one")
+
+
 class JunitReport(StrictModel):
     """One junit report: its counts, its failed tests and its skipped tests'
     names, each in report order."""
@@ -99,6 +114,7 @@ class JunitReport(StrictModel):
     counts: TestCounts = Field(description="The report's totals")
     failed: list[JunitFailure] = Field(description="The failed tests")
     skipped: list[str] = Field(description="The skipped tests' names")
+    cases: list[JunitCase] = Field(description="Every test, in report order")
 
 
 class JunitDetails(StrictModel):
@@ -107,6 +123,7 @@ class JunitDetails(StrictModel):
 
     failed: list[JunitFailure] = Field(description="The failed tests, report by report")
     skipped: list[str] = Field(description="The skipped tests' names, likewise")
+    cases: list[JunitCase] = Field(description="Every test, likewise")
 
 
 # The elements of a junit test case that say it failed.
@@ -136,13 +153,16 @@ def parse_junit(path: Path) -> JunitReport:
     seconds = 0.0
     failed: list[JunitFailure] = []
     skipped: list[str] = []
+    cases: list[JunitCase] = []
     for case in root.iter("testcase"):
         status = case.get("status", "")
         name = case.get("name", "(unnamed)")
         problem = case.find("failure")
         if problem is None:
             problem = case.find("error")
+        state: Literal["passed", "failed", "skipped"]
         if problem is not None or status == "fail":
+            state = "failed"
             failed.append(
                 JunitFailure(
                     name=name,
@@ -157,14 +177,26 @@ def parse_junit(path: Path) -> JunitReport:
                 )
             )
         elif case.find("skipped") is not None or status in {"notrun", "disabled"}:
+            state = "skipped"
             skipped.append(name)
         else:
+            state = "passed"
             passed += 1
         # A report without a usable duration for a test still counts it.
+        elapsed = 0.0
         with contextlib.suppress(ValueError):
             elapsed = float(case.get("time", "0"))
-            if math.isfinite(elapsed) and elapsed >= 0:
-                seconds += elapsed
+        if not (math.isfinite(elapsed) and elapsed >= 0):
+            elapsed = 0.0
+        seconds += elapsed
+        classname = case.get("classname", "")
+        cases.append(
+            JunitCase(
+                key=f"{classname}::{name}" if classname not in ("", name) else name,
+                state=state,
+                seconds=elapsed,
+            )
+        )
     counts = TestCounts(
         total=passed + len(skipped) + len(failed),
         passed=passed,
@@ -172,7 +204,7 @@ def parse_junit(path: Path) -> JunitReport:
         skipped=len(skipped),
         ctest_s=seconds,
     )
-    return JunitReport(counts=counts, failed=failed, skipped=skipped)
+    return JunitReport(counts=counts, failed=failed, skipped=skipped, cases=cases)
 
 
 def junit_reports(ledger: TestLedger) -> list[Path]:
@@ -193,6 +225,7 @@ def junit_details(ledger: TestLedger) -> JunitDetails:
     recorded counts stand)."""
     failed: list[JunitFailure] = []
     skipped: list[str] = []
+    cases: list[JunitCase] = []
     for path in junit_reports(ledger):
         if not path.is_file():
             continue
@@ -200,7 +233,8 @@ def junit_details(ledger: TestLedger) -> JunitDetails:
             report = parse_junit(path)
             failed += report.failed
             skipped += report.skipped
-    return JunitDetails(failed=failed, skipped=skipped)
+            cases += report.cases
+    return JunitDetails(failed=failed, skipped=skipped, cases=cases)
 
 
 # The most failed tests a benchmark row names: a run where everything failed
