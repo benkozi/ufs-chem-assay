@@ -31,7 +31,7 @@ The second reason is honesty about what a run shows. One red run on a tree that 
 3. **Start from the report's verdict.** It is the harness's own judgement, and its last line answers "did it pass". A problem is one of three kinds, and each keeps its evidence in a different place:
    - **A stage failed** (source or build): `logs/<NN>-<stage>-<application>-...log`. For a build, also the configure gates the script prints and `cmake/.../CMakeCache.txt` for the options that were really used.
    - **The test job failed without a verdict** (no junit report, a `slurm_state` of `TIMEOUT` or `OUT_OF_MEMORY`): the tail of `tests-<job>.out`, and the job's size.
-   - **Tests failed**: the junit report. ctest's failure message is only "Failed"; the reason is in the test's captured output, which the script prints.
+   - **Tests failed**: the junit report. ctest's failure message is only "Failed"; the reason is in the test's captured output. The report prints it under each failed test, and names the skipped tests under the run's line; for a payload from before the harness did that, the script prints both from the junit report.
 4. **Say what differs from the last green run before explaining a failure.** Application commit, harness commit, refs, `cmake_args`, job sizes, test counts, and whether the checkout was a fresh clone. Then:
    - **Same tree, different outcome:** an intermittent failure. It needs samples and a count, not a fix.
    - **Different tree:** a candidate regression. Read the diff between the two commits if the application's repository is checked out where you are (read-only: `git diff --stat <old> <new>`); otherwise ask for that command's output. A diff that touches only documents turns it back into the first case.

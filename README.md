@@ -671,10 +671,29 @@ skipped` — and its verdict in `watch`'s exit status. `watch --only tests`
 (or `--only sessions`) watches one kind; after a run of the source,
 build and test stages alone it is the form to use, since no session was
 submitted. `evaluate-tests` is the same evaluation by hand. `report`
-adds one line per test run and, for a run that failed, one issue:
-`tests-failed` with the failed tests' names (up to `--tail`) and the tail
-of the output, or `tests-job-failed` when the job died without a failed
-test to name (a time limit, no junit report). `cancel --tests-root
+adds one line per test run, under it the skipped tests by name
+(`skipped (2): <name>, <name>`, on a green run too: a new skip is
+otherwise only a count that moved), and, for a run that failed, one
+issue: `tests-failed` with the failed tests' names (up to `--tail`), why
+each one failed, and the tail of the output, or `tests-job-failed` when
+the job died without a failed test to name (a time limit, no junit
+report). The why is the test's own junit record: its failure message
+(ctest writes only the word `Failed`, which is left out) and its
+captured output, whole when it is `--tail` lines or fewer and otherwise
+cut to the lines that look like a reason (`error`, `fatal`, `exceeds`,
+`srun:`, ...), each with the line after it, or to its last lines:
+
+```
+  [tests-failed] 1 of 371 tests failed  job 269256925 FAILED exit 8
+    failed (1): log_cece_met_catchem
+      log_cece_met_catchem:
+        | CMake Error at .../tests/log_check.cmake:99 (message):
+        | log_check: value 1639284 exceeds 1200000: below 1200000 cece_met_catchem:
+        | memory per PET max virt [0-9]+ KB phys ([0-9]+) KB \(at end\)
+    .out tail (15):
+```
+
+`cancel --tests-root
 <root_dir>/tests/<application>` scancels a queued test job.
 
 An application whose test command runs more than one test runner writes

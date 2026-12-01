@@ -36,7 +36,7 @@ from pydantic import Field
 from ulid import ULID
 
 from applications.base import Stage
-from apptests import failed_tests, junit_reports
+from apptests import JunitFailure, junit_details, junit_reports
 from baselines.models import BASELINE_CONVENTIONS
 from baselines.plan import read_run, read_test_report
 from benchmarks import (
@@ -123,6 +123,19 @@ _TEST_LANE = (Stage.SOURCE, Stage.BUILD, Stage.TEST)
 _STAMP = "%Y-%m-%d %H:%M UTC"
 
 
+class FailureReason(StrictModel):
+    """Why one test of an application's own run failed, as its junit record
+    says it."""
+
+    name: str = Field(description="The failed test's name")
+    lines: list[str] = Field(
+        description=(
+            "The record's message and output, cut to the report's tail "
+            "(reason_lines); empty when the record has neither"
+        )
+    )
+
+
 class Issue(StrictModel):
     """One thing that went wrong in a session: a combination's (the driver,
     its tests, its comparison) or the session's own (never submitted,
@@ -162,6 +175,13 @@ class Issue(StrictModel):
     )
     failed_tests: list[str] = Field(
         default_factory=list, description="Bare names of the combination's failed tests"
+    )
+    reasons: list[FailureReason] = Field(
+        default_factory=list,
+        description=(
+            "An application's own test run: why each named failed test failed, "
+            "from its junit record, in the order of failed_tests"
+        ),
     )
     out_tail: list[str] = Field(
         default_factory=list,
@@ -272,6 +292,14 @@ class TestsSummary(StrictModel):
     out: Path | None = Field(description="The run's output; None before a run")
     junit: Path | None = Field(
         description="The run's junit report path; None before a run"
+    )
+    skipped_tests: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The skipped tests' names, from the junit reports still there, as "
+            "many as the report's tail (the counts have how many there are); "
+            "empty before an evaluation and without a report"
+        ),
     )
     issues: list[Issue] = Field(description="What is wrong with the run, if anything")
 
@@ -890,6 +918,41 @@ def summarize_stage(
     return StageSummary(outcome=outcome, issues=issues)
 
 
+# What a line of a failed test's output looks like when it says why.
+_REASON = re.compile(
+    r"(?i)error|fatal|exceed|abort|srun:|assert|not found|timeout|killed"
+)
+# A reason line's width in the report; a longer one is cut, and marked.
+_REASON_WIDTH = 240
+
+
+def reason_lines(failure: JunitFailure, limit: int) -> list[str]:
+    """Why a test failed, in at most a few more than `limit` lines: its
+    message (three lines of it; ctest's bare "Failed" says nothing and is
+    left out), then its output. An output of `limit` lines or fewer is whole,
+    because the line that says what was measured is often the one after the
+    error. A longer one is cut to the lines that look like a reason, each
+    with the line after it, or to its last lines when none does, and a line
+    saying how many the junit report has."""
+    head = [] if failure.message in ("", "Failed") else failure.message.splitlines()[:3]
+    output = failure.output
+    if len(output) <= limit:
+        body = list(output)
+    else:
+        keep: list[int] = []
+        for index, line in enumerate(output):
+            if _REASON.search(line):
+                keep += [
+                    i for i in (index, index + 1) if i < len(output) and i not in keep
+                ]
+        body = [output[i] for i in keep[:limit]] or output[-limit:]
+        body.append(f"({len(output)} lines of output in the junit report)")
+    return [
+        line if len(line) <= _REASON_WIDTH else line[:_REASON_WIDTH] + " ..."
+        for line in [*head, *body]
+    ]
+
+
 def _created_at(run_id: str) -> datetime | None:
     """When a test run's ledger was minted: its run id is a ULID."""
     try:
@@ -1005,6 +1068,14 @@ def summarize_tests(
         path for path in (ledger.out_path, *junit_reports(ledger)) if path.is_file()
     ]
     row = _test_row(root, ledger.run_id)
+    # A report gone or rewritten since the evaluation is passed over: the
+    # counts stand, without the names.
+    counts = ledger.tests
+    details = (
+        junit_details(ledger)
+        if counts is not None and (counts.failed or counts.skipped)
+        else None
+    )
     issues: list[Issue] = []
     state = SessionState.EVALUATED
     if ledger.evaluated_at is None:
@@ -1021,10 +1092,7 @@ def summarize_tests(
             )
         )
     elif ledger.exit_status != 0:
-        counts = ledger.tests
-        # A report gone or rewritten since the evaluation is passed over:
-        # the counts stand.
-        failed = failed_tests(ledger) if counts is not None and counts.failed else []
+        failed = details.failed[:tail] if details is not None and tail > 0 else []
         slurm_state = row.slurm_state if row else None
         if counts is not None and counts.failed:
             kind = IssueKind.TESTS_FAILED
@@ -1049,7 +1117,12 @@ def summarize_tests(
                 job_id=job_id,
                 slurm_state=slurm_state,
                 exit_code=ledger.exit_status,
-                failed_tests=failed[:tail] if tail > 0 else [],
+                failed_tests=[failure.name for failure in failed],
+                reasons=[
+                    FailureReason(name=failure.name, lines=lines)
+                    for failure in failed
+                    if (lines := reason_lines(failure, tail))
+                ],
                 out_tail=tail_lines(ledger.out_path, tail) or [],
                 paths=existing,
             )
@@ -1072,6 +1145,9 @@ def summarize_tests(
         wall_s=row.wall_s if row else None,
         out=ledger.out_path,
         junit=ledger.junit_path,
+        skipped_tests=(
+            details.skipped[:tail] if details is not None and tail > 0 else []
+        ),
         issues=issues,
     )
 
@@ -1099,6 +1175,23 @@ def _tests_line(summary: TestsSummary, label: str) -> str:
         if summary.job_id is not None:
             parts.append(f"job {summary.job_id}")
     return "  ".join(parts)
+
+
+def _skipped_lines(summary: TestsSummary, tail: int | None) -> list[str]:
+    """The skipped tests by name, as many as were kept and the tail allows
+    (None: every kept one; 0: no line), with how many the line leaves out of
+    the run's count."""
+    names = summary.skipped_tests
+    shown = names if tail is None else names[:tail]
+    if not shown:
+        return []
+    total = max(summary.tests.skipped if summary.tests else 0, len(names))
+    more = total - len(shown)
+    return [
+        f"  skipped ({total}): "
+        + ", ".join(shown)
+        + (f", and {more} more" if more else "")
+    ]
 
 
 def _job_text(issue: Issue) -> str:
@@ -1175,6 +1268,9 @@ def _issue_lines(issue: Issue, tail: int | None) -> list[str]:
                 f"    failed ({len(issue.failed_tests)}): "
                 + ", ".join(issue.failed_tests)
             )
+        for reason in issue.reasons:
+            lines.append(f"      {reason.name}:")
+            lines.extend(f"        | {line}" for line in reason.lines)
         shown = (
             issue.out_tail if tail is None else issue.out_tail[-tail:] if tail else []
         )
@@ -1244,6 +1340,7 @@ def render(
     for tests in report.tests:
         lines.append(_tests_line(tests, tests.label.ljust(tests_width)).rstrip())
         if not quiet:
+            lines.extend(_skipped_lines(tests, tail))
             for issue in tests.issues:
                 lines.extend(_issue_lines(issue, tail))
     issue_lists = [s.issues for s in report.sessions]

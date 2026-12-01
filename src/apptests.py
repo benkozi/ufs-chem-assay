@@ -24,6 +24,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pydantic import Field
 from ulid import ULID
 
 from benchmarks import (
@@ -47,6 +48,7 @@ from jobs import (
     write_test_ledger,
 )
 from logs import get_logger
+from models.base import StrictModel
 from models.conventions import CONVENTIONS
 
 logger = get_logger("apptests")
@@ -68,12 +70,54 @@ def _clock(now: Clock | None) -> Clock:
 # ── the junit report ─────────────────────────────────────────────────────────
 
 
-def parse_junit(path: Path) -> tuple[TestCounts, list[str]]:
-    """A junit report (ctest --output-junit) as its counts and the names of
-    the failed tests, in report order. A test with a <failure> or <error>
-    (or status "fail") failed; one with <skipped> (or status "notrun" /
-    "disabled") was skipped; any other passed. ValueError naming the path
-    when the file is not a junit report — a job killed while writing it."""
+class JunitFailure(StrictModel):
+    """One failed test of a junit report, with what its record says about
+    why."""
+
+    name: str = Field(description="The test's name as the report has it")
+    message: str = Field(
+        description=(
+            "The <failure> or <error> element's message; empty without one "
+            "(ctest writes none, or the bare word 'Failed')"
+        )
+    )
+    output: list[str] = Field(
+        description=(
+            "The record's text, non-blank lines in its order: the element's "
+            "own text (pytest's traceback), then the captured <system-out> "
+            "and <system-err> (ctest's output of the test)"
+        )
+    )
+
+
+class JunitReport(StrictModel):
+    """One junit report: its counts, its failed tests and its skipped tests'
+    names, each in report order."""
+
+    counts: TestCounts = Field(description="The report's totals")
+    failed: list[JunitFailure] = Field(description="The failed tests")
+    skipped: list[str] = Field(description="The skipped tests' names")
+
+
+class JunitDetails(StrictModel):
+    """What a run's junit reports say beyond the counts, over every report of
+    the run that can still be read."""
+
+    failed: list[JunitFailure] = Field(description="The failed tests, report by report")
+    skipped: list[str] = Field(description="The skipped tests' names, likewise")
+
+
+def _lines(text: str | None) -> list[str]:
+    return [line.strip() for line in (text or "").splitlines() if line.strip()]
+
+
+def parse_junit(path: Path) -> JunitReport:
+    """A junit report (ctest --output-junit, pytest --junitxml) as its counts,
+    its failed tests and its skipped tests' names, in report order. A test
+    with a <failure> or <error> (or status "fail") failed; one with <skipped>
+    (or status "notrun" / "disabled") was skipped; any other passed.
+    ValueError naming the path when the file is not a junit report — a job
+    killed while writing it."""
     try:
         # The report is the test command's own output in the harness's tests
         # root, never a document from elsewhere.
@@ -82,19 +126,32 @@ def parse_junit(path: Path) -> tuple[TestCounts, list[str]]:
         raise ValueError(f"{path}: not a junit report ({exc})") from exc
     if root.tag not in {"testsuite", "testsuites"}:
         raise ValueError(f"{path}: not a junit report (root element <{root.tag}>)")
-    passed = skipped = 0
+    passed = 0
     seconds = 0.0
-    failed: list[str] = []
+    failed: list[JunitFailure] = []
+    skipped: list[str] = []
     for case in root.iter("testcase"):
         status = case.get("status", "")
-        if (
-            case.find("failure") is not None
-            or case.find("error") is not None
-            or status == "fail"
-        ):
-            failed.append(case.get("name", "(unnamed)"))
+        name = case.get("name", "(unnamed)")
+        problem = case.find("failure")
+        if problem is None:
+            problem = case.find("error")
+        if problem is not None or status == "fail":
+            failed.append(
+                JunitFailure(
+                    name=name,
+                    message=(
+                        "" if problem is None else problem.get("message", "").strip()
+                    ),
+                    output=[
+                        *_lines(None if problem is None else problem.text),
+                        *_lines(case.findtext("system-out")),
+                        *_lines(case.findtext("system-err")),
+                    ],
+                )
+            )
         elif case.find("skipped") is not None or status in {"notrun", "disabled"}:
-            skipped += 1
+            skipped.append(name)
         else:
             passed += 1
         # A report without a usable duration for a test still counts it.
@@ -103,13 +160,13 @@ def parse_junit(path: Path) -> tuple[TestCounts, list[str]]:
             if math.isfinite(elapsed) and elapsed >= 0:
                 seconds += elapsed
     counts = TestCounts(
-        total=passed + skipped + len(failed),
+        total=passed + len(skipped) + len(failed),
         passed=passed,
         failed=len(failed),
-        skipped=skipped,
+        skipped=len(skipped),
         ctest_s=seconds,
     )
-    return counts, failed
+    return JunitReport(counts=counts, failed=failed, skipped=skipped)
 
 
 def junit_reports(ledger: TestLedger) -> list[Path]:
@@ -123,18 +180,21 @@ def junit_reports(ledger: TestLedger) -> list[Path]:
     ]
 
 
-def failed_tests(ledger: TestLedger) -> list[str]:
-    """The names of the run's failed tests, report after report in the order
-    of junit_reports. For `report`, long after the evaluation: a report that
-    is gone or no longer a junit report is passed over (the recorded counts
-    stand)."""
-    names: list[str] = []
+def junit_details(ledger: TestLedger) -> JunitDetails:
+    """The run's failed tests and skipped tests' names, report after report
+    in the order of junit_reports. For `report`, long after the evaluation: a
+    report that is gone or no longer a junit report is passed over (the
+    recorded counts stand)."""
+    failed: list[JunitFailure] = []
+    skipped: list[str] = []
     for path in junit_reports(ledger):
         if not path.is_file():
             continue
         with contextlib.suppress(ValueError):
-            names += parse_junit(path)[1]
-    return names
+            report = parse_junit(path)
+            failed += report.failed
+            skipped += report.skipped
+    return JunitDetails(failed=failed, skipped=skipped)
 
 
 def _counts(ledger: TestLedger, out_text: str) -> TestCounts | None:
@@ -162,7 +222,7 @@ def _counts(ledger: TestLedger, out_text: str) -> TestCounts | None:
             )
             return None
         try:
-            counts = parse_junit(path)[0]
+            counts = parse_junit(path).counts
         except ValueError as exc:
             logger.warning("%s; the run is judged without its counts", exc)
             return None

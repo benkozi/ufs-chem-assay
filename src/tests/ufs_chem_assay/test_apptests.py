@@ -14,9 +14,10 @@ from pytest_mock import MockerFixture
 import apptests
 from applications.base import TestPlan
 from apptests import (
+    JunitFailure,
     TestsStillQueued,
     evaluate,
-    failed_tests,
+    junit_details,
     junit_reports,
     parse_junit,
     record_local,
@@ -126,9 +127,18 @@ def _finish(root: Path, junit: str | None = _PASSING, job_id: str = "4242") -> N
 def test_parse_junit_counts_and_names_the_failures(tmp_path: Path) -> None:
     path = tmp_path / "tests.xml"
     path.write_text(_JUNIT)
-    counts, failed = parse_junit(path)
-    assert counts == TestCounts(total=4, passed=2, failed=1, skipped=1, ctest_s=3.75)
-    assert failed == ["CeceAxis.Decode"]
+    report = parse_junit(path)
+    assert report.counts == TestCounts(
+        total=4, passed=2, failed=1, skipped=1, ctest_s=3.75
+    )
+    # A failed test keeps what says why: ctest's message is empty or the bare
+    # word, the reason is in the captured output. A skipped one keeps its name.
+    assert report.failed == [
+        JunitFailure(
+            name="CeceAxis.Decode", message="", output=["expected 1.0, got 0.99"]
+        )
+    ]
+    assert report.skipped == ["CeceMpi.Four"]
 
 
 def test_parse_junit_refuses_what_is_not_a_report(tmp_path: Path) -> None:
@@ -150,9 +160,37 @@ def test_parse_junit_reads_errors_and_disabled_tests(tmp_path: Path) -> None:
         '<testcase name="c" time="not-a-number"/>'
         "</testsuite></testsuites>"
     )
-    counts, failed = parse_junit(path)
-    assert counts == TestCounts(total=3, passed=1, failed=1, skipped=1, ctest_s=1.0)
-    assert failed == ["a"]
+    report = parse_junit(path)
+    assert report.counts == TestCounts(
+        total=3, passed=1, failed=1, skipped=1, ctest_s=1.0
+    )
+    assert report.failed == [JunitFailure(name="a", message="segv", output=[])]
+    assert report.skipped == ["b"]
+
+
+def test_parse_junit_keeps_a_failures_message_text_and_output(tmp_path: Path) -> None:
+    # pytest writes the assertion as the message and the traceback as the
+    # element's text; ctest writes neither and the reason goes to the output.
+    # Blank lines carry nothing and are dropped; the order is the record's.
+    path = tmp_path / "tests.xml"
+    path.write_text(
+        "<testsuite>"
+        '<testcase name="test_b"><failure message="AssertionError: 1 != 2">'
+        "def test_b():\n\n&gt;   assert 1 == 2\n</failure>"
+        "<system-out>  printed  \n\n</system-out>"
+        "<system-err>warned</system-err></testcase>"
+        '<testcase name="unnamed_error"><error>segv\nat 0x0</error></testcase>'
+        "</testsuite>"
+    )
+    first, second = parse_junit(path).failed
+    assert first == JunitFailure(
+        name="test_b",
+        message="AssertionError: 1 != 2",
+        output=["def test_b():", ">   assert 1 == 2", "printed", "warned"],
+    )
+    assert second == JunitFailure(
+        name="unnamed_error", message="", output=["segv", "at 0x0"]
+    )
 
 
 # ── the ledger ───────────────────────────────────────────────────────────────
@@ -621,10 +659,10 @@ def test_a_test_without_a_usable_duration_is_still_counted(
         '<testcase name="c" time="0.5"><failure message=""/></testcase>'
         "</testsuite>"
     )
-    counts, failed = parse_junit(report)
+    counts = parse_junit(report).counts
     assert (counts.total, counts.passed, counts.failed) == (3, 2, 1)
     assert counts.ctest_s == 2.0
-    assert failed == ["c"]
+    assert [failure.name for failure in parse_junit(report).failed] == ["c"]
 
 
 # ── several reports for one run (junit parts) ────────────────────────────────
@@ -662,7 +700,9 @@ def test_evaluate_sums_the_counts_of_every_declared_report(tmp_path: Path) -> No
     )
     # sacct says COMPLETED 0, the reports say two tests failed.
     assert evaluated.exit_status == 1
-    assert failed_tests(evaluated) == ["CeceAxis.Decode", "test_b"]
+    details = junit_details(evaluated)
+    assert [f.name for f in details.failed] == ["CeceAxis.Decode", "test_b"]
+    assert details.skipped == ["CeceMpi.Four", "test_c"]
     (row,) = read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)
     assert (row.tests_total, row.tests_passed, row.tests_failed) == (7, 3, 2)
     assert (row.tests_skipped, row.ctest_s) == (2, 4.5)
@@ -734,7 +774,7 @@ def test_a_ledger_from_before_the_parts_has_one_report(tmp_path: Path) -> None:
     assert junit_reports(ledger) == [tmp_path / "tests.xml"]
 
 
-def test_failed_tests_reads_what_is_still_there(tmp_path: Path) -> None:
+def test_junit_details_reads_what_is_still_there(tmp_path: Path) -> None:
     # The report command reads the names long after the evaluation: a report
     # removed or rewritten since then is passed over, the others still speak.
     (tmp_path / "tests.xml").write_text(_JUNIT)
@@ -746,9 +786,11 @@ def test_failed_tests_reads_what_is_still_there(tmp_path: Path) -> None:
         junit_parts=["pytest", "other"],
     )
     (tmp_path / "tests.pytest.xml").write_text("<not a report")
-    assert failed_tests(ledger) == ["CeceAxis.Decode"]
+    assert [f.name for f in junit_details(ledger).failed] == ["CeceAxis.Decode"]
     (tmp_path / "tests.other.xml").write_text(_PYTEST)
-    assert failed_tests(ledger) == ["CeceAxis.Decode", "test_b"]
+    details = junit_details(ledger)
+    assert [f.name for f in details.failed] == ["CeceAxis.Decode", "test_b"]
+    assert details.skipped == ["CeceMpi.Four", "test_c"]
 
 
 def test_a_part_names_a_file_so_it_is_a_plain_word() -> None:
