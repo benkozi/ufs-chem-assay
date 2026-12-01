@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 from pytest_mock import MockerFixture
 
@@ -636,3 +637,7 @@ def test_the_gaea_c7_template_builds_and_tests_the_prototypes(
         f'assay-tests {root}/oneapi/tests/{_NAME}/tests-"$SLURM_JOB_ID".xml '
         "|| status=$?"
     )
+    # What the memory-per-PET checks measured is kept at the evaluation: the
+    # effective config the run wrote carries the pattern to submit-tests.
+    effective = yaml.safe_load((scripts / "run-config.yaml").read_text())
+    assert effective["applications"][_NAME]["tests"]["capture"] == ["log_check: below"]

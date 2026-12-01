@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -35,6 +36,7 @@ from benchmarks import (
     slurm_accounting,
 )
 from jobs import (
+    CapturedLine,
     TestCounts,
     TestJob,
     TestLedger,
@@ -105,6 +107,10 @@ class JunitDetails(StrictModel):
 
     failed: list[JunitFailure] = Field(description="The failed tests, report by report")
     skipped: list[str] = Field(description="The skipped tests' names, likewise")
+
+
+# The elements of a junit test case that say it failed.
+_PROBLEMS = frozenset({"failure", "error"})
 
 
 def _lines(text: str | None) -> list[str]:
@@ -197,6 +203,53 @@ def junit_details(ledger: TestLedger) -> JunitDetails:
     return JunitDetails(failed=failed, skipped=skipped)
 
 
+# The most lines one run's capture patterns keep in its ledger: the ledger is
+# a record to read, the junit reports stay the full text.
+CAPTURE_LIMIT = 200
+
+
+def captured_lines(ledger: TestLedger) -> list[CapturedLine]:
+    """The lines of any test's junit record (its failure's text, its
+    captured output) that one of the ledger's capture patterns is found in,
+    over every report of the run that can be read, in report order and at
+    most CAPTURE_LIMIT of them (a warning says how many matched). A passing
+    test's output is in its junit record and nowhere else — ctest keeps
+    about a kilobyte of it — so this is where a value a test printed about
+    what it measured is kept."""
+    if not ledger.capture:
+        return []
+    patterns = [re.compile(pattern) for pattern in ledger.capture]
+    found: list[CapturedLine] = []
+    for path in junit_reports(ledger):
+        if not path.is_file():
+            continue
+        try:
+            root = ET.parse(path).getroot()
+        except ET.ParseError:
+            continue  # judged by _counts, which logs it
+        for case in root.iter("testcase"):
+            name = case.get("name", "(unnamed)")
+            texts = [
+                *(element.text for element in case if element.tag in _PROBLEMS),
+                case.findtext("system-out"),
+                case.findtext("system-err"),
+            ]
+            found += [
+                CapturedLine(test=name, line=line)
+                for text in texts
+                for line in _lines(text)
+                if any(pattern.search(line) for pattern in patterns)
+            ]
+    if len(found) > CAPTURE_LIMIT:
+        logger.warning(
+            "tests.capture matched %s lines; the first %s are kept in the ledger "
+            "(the junit reports have them all): narrow the patterns",
+            len(found),
+            CAPTURE_LIMIT,
+        )
+    return found[:CAPTURE_LIMIT]
+
+
 def _counts(ledger: TestLedger, out_text: str) -> TestCounts | None:
     """The run's counts: the junit report's, summed over every report of a
     run with parts; for a test command that writes none, its pass marker —
@@ -278,6 +331,7 @@ def submit(
     queue_wait_s: int,
     passed_marker: str | None = None,
     junit_parts: list[str] | None = None,
+    capture: list[str] | None = None,
     resubmit: bool = False,
     build: str | None = None,
     now: Clock | None = None,
@@ -310,6 +364,7 @@ def submit(
         junit_path=tests_root / f"{stem}-{job_id}.xml",
         junit_parts=list(junit_parts or []),
         passed_marker=passed_marker,
+        capture=list(capture or []),
     )
     write_test_ledger(ledger, tests_root)
     logger.info(
@@ -330,6 +385,7 @@ def record_local(
     provenance: TestProvenance,
     passed_marker: str | None = None,
     junit_parts: list[str] | None = None,
+    capture: list[str] | None = None,
     build: str | None = None,
 ) -> TestLedger:
     """Record a test run made in place (native, docker): the stage script
@@ -350,6 +406,7 @@ def record_local(
         junit_path=tests_root / f"{stem}.xml",
         junit_parts=list(junit_parts or []),
         passed_marker=passed_marker,
+        capture=list(capture or []),
     )
     write_test_ledger(ledger, tests_root)
     return ledger
@@ -451,7 +508,12 @@ def evaluate(
     )
     append_test_benchmarks(tests_root / CONVENTIONS.benchmarks, [row])
     evaluated = ledger.model_copy(
-        update={"evaluated_at": recorded_at, "exit_status": status, "tests": counts}
+        update={
+            "evaluated_at": recorded_at,
+            "exit_status": status,
+            "tests": counts,
+            "captured": captured_lines(ledger),
+        }
     )
     write_test_ledger(evaluated, tests_root)
     return evaluated

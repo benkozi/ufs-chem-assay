@@ -693,6 +693,27 @@ cut to the lines that look like a reason (`error`, `fatal`, `exceeds`,
     .out tail (15):
 ```
 
+`tests.capture` is a list of regular expressions for what a test prints
+about what it measured: at the evaluation every line of any test's
+output that one of them is found in is kept in the test ledger
+(`tests.yaml`, `captured:`, at most 200 lines), and `report` shows them
+under the run. A passing test's output is otherwise only in its junit
+record (ctest keeps about a kilobyte of it), so without the key a number
+a passing check printed has to be dug out of the report by hand:
+
+```
+tests ufs-chem-coupling-protos/oneapi  run 01M8...  evaluated (exit 0)  375 passed / 0 failed / 0 skipped  424 s
+  captured (2):
+    log_cece_met_catchem: -- log_check: below 2000000: largest value 839160 in 6 match(es)
+    log_cece_met_catchem_realistic: -- log_check: below 2000000: largest value 961832 in 6 match(es)
+  earlier runs on this root: 3, the last one job 269257267 exit 8, 370 of 371 passed, evaluated 2026-12-01 19:40 UTC
+```
+
+The last line is there whenever the tests root's `benchmarks.csv` holds
+an evaluated run other than this one: the root was not fresh, so
+whatever an earlier run left in the checkout and the build tree (run
+directories, logs a program appends to) was there for this one too.
+
 `cancel --tests-root
 <root_dir>/tests/<application>` scancels a queued test job.
 
@@ -928,7 +949,8 @@ prototypes' superbuild on a compute node (`build_minutes: 30`, one `srun`
 for all three builds), gated on the same environment packages as CECE,
 and a 24-task test job that runs the Python suite and the CTest tests
 labelled `ci` and `c96` (`tests.labels: '^(ci|c96)$'`; null would add the
-`wm`, `probe`, `profile` and `local` labels).
+`wm`, `probe`, `profile` and `local` labels). Its `tests.capture` keeps
+what the prototypes' memory-per-PET checks measured (`log_check: below`).
 
 ```bash
 ufs-chem-assay run --config-file=config/gaea-c7.yaml --application cece \

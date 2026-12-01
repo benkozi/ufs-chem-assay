@@ -408,10 +408,33 @@ class TestsSection(StrictModel):
         ),
     )
 
+    capture: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Regular expressions searched for in every test's captured output "
+            "when the run is evaluated: the matching lines are kept in the test "
+            "ledger and shown by `report` under the run. For a value a test "
+            "prints about what it measured, e.g. 'log_check: below': a passing "
+            "test's output is otherwise only in its junit record"
+        ),
+    )
+
     @field_validator("env", mode="before")
     @classmethod
     def _env_as_exports(cls, value: object) -> object:
         return _as_exports(value, "tests.env")
+
+    @field_validator("capture")
+    @classmethod
+    def _capture_patterns_compile(cls, value: list[str]) -> list[str]:
+        for pattern in value:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(
+                    f"tests.capture: {pattern!r} is not a regular expression ({exc})"
+                ) from exc
+        return value
 
 
 # A further junit report's name, between the report's stem and .xml.

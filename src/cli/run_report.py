@@ -47,6 +47,7 @@ from benchmarks import (
 )
 from cli.stage_outcomes import StageOutcome, StageRecord, StageState
 from jobs import (
+    CapturedLine,
     JobLedger,
     TestCounts,
     ledger_path,
@@ -258,6 +259,20 @@ class SessionSummary(StrictModel):
         )
 
 
+class EarlierRun(StrictModel):
+    """An evaluated run of the same tests root before the one reported: one
+    row of the root's benchmarks.csv, as much of it as the report says."""
+
+    run_id: str = Field(description="The earlier run's ULID")
+    job_id: str | None = Field(description="Its Slurm job; None for a run in place")
+    exit_code: int | None = Field(description="Its verdict (0: every test passed)")
+    tests_passed: int | None = Field(
+        description="Its passed tests; None without a report"
+    )
+    tests_total: int | None = Field(description="Its tests; None without a report")
+    recorded_at: datetime = Field(description="When it was evaluated (UTC)")
+
+
 class TestsSummary(StrictModel):
     """One application's own test run (a tests root) as the report sees it."""
 
@@ -300,6 +315,26 @@ class TestsSummary(StrictModel):
             "many as the report's tail (the counts have how many there are); "
             "empty before an evaluation and without a report"
         ),
+    )
+    captured: list[CapturedLine] = Field(
+        default_factory=list,
+        description=(
+            "The lines the run's tests.capture patterns kept in the ledger, as "
+            "many as the report's tail"
+        ),
+    )
+    captured_total: int = Field(
+        default=0, description="How many lines the ledger has captured"
+    )
+    earlier_runs: int = Field(
+        default=0,
+        description=(
+            "Evaluated runs in the root's benchmarks.csv other than this one: "
+            "above 0, the root was not fresh when this run started"
+        ),
+    )
+    previous_run: EarlierRun | None = Field(
+        default=None, description="The last of the earlier runs; None without one"
     )
     issues: list[Issue] = Field(description="What is wrong with the run, if anything")
 
@@ -865,17 +900,16 @@ def _classify_session(
 # ── an application's own tests ───────────────────────────────────────────────
 
 
-def _test_row(root: Path, run_id: str) -> TestBenchmarkRow | None:
-    """The run's benchmark row in the tests root; None when the file is
-    absent, unreadable, or does not hold the run."""
+def _test_rows(root: Path) -> list[TestBenchmarkRow]:
+    """The tests root's benchmark rows, every evaluated run in the order they
+    were appended; none when the file is absent or unreadable."""
     path = root / CONVENTIONS.benchmarks
     if not path.is_file():
-        return None
+        return []
     try:
-        rows = read_test_benchmarks_csv(path)
+        return read_test_benchmarks_csv(path)
     except ValueError:
-        return None
-    return next((row for row in rows if row.run_id == run_id), None)
+        return []
 
 
 def outcome_text(outcome: StageOutcome) -> str:
@@ -947,10 +981,7 @@ def reason_lines(failure: JunitFailure, limit: int) -> list[str]:
                 ]
         body = [output[i] for i in keep[:limit]] or output[-limit:]
         body.append(f"({len(output)} lines of output in the junit report)")
-    return [
-        line if len(line) <= _REASON_WIDTH else line[:_REASON_WIDTH] + " ..."
-        for line in [*head, *body]
-    ]
+    return [_cut(line) for line in [*head, *body]]
 
 
 def _created_at(run_id: str) -> datetime | None:
@@ -1067,7 +1098,9 @@ def summarize_tests(
     existing = [
         path for path in (ledger.out_path, *junit_reports(ledger)) if path.is_file()
     ]
-    row = _test_row(root, ledger.run_id)
+    rows = _test_rows(root)
+    row = next((r for r in rows if r.run_id == ledger.run_id), None)
+    earlier = [r for r in rows if r.run_id != ledger.run_id]
     # A report gone or rewritten since the evaluation is passed over: the
     # counts stand, without the names.
     counts = ledger.tests
@@ -1148,6 +1181,21 @@ def summarize_tests(
         skipped_tests=(
             details.skipped[:tail] if details is not None and tail > 0 else []
         ),
+        captured=ledger.captured[:tail] if tail > 0 else [],
+        captured_total=len(ledger.captured),
+        earlier_runs=len(earlier),
+        previous_run=(
+            EarlierRun(
+                run_id=earlier[-1].run_id,
+                job_id=earlier[-1].slurm_job_id,
+                exit_code=earlier[-1].exit_code,
+                tests_passed=earlier[-1].tests_passed,
+                tests_total=earlier[-1].tests_total,
+                recorded_at=earlier[-1].recorded_at,
+            )
+            if earlier
+            else None
+        ),
         issues=issues,
     )
 
@@ -1191,6 +1239,47 @@ def _skipped_lines(summary: TestsSummary, tail: int | None) -> list[str]:
         f"  skipped ({total}): "
         + ", ".join(shown)
         + (f", and {more} more" if more else "")
+    ]
+
+
+def _cut(line: str) -> str:
+    """A line of a test's output as one line of the report."""
+    return line if len(line) <= _REASON_WIDTH else line[:_REASON_WIDTH] + " ..."
+
+
+def _captured_lines(summary: TestsSummary, tail: int | None) -> list[str]:
+    """What the run's tests.capture patterns kept, as many lines as were
+    kept for the report and the tail allows (None: every kept one; 0: none),
+    under a line that says how many the ledger has."""
+    kept = summary.captured
+    shown = kept if tail is None else kept[:tail]
+    if not shown:
+        return []
+    total = max(summary.captured_total, len(kept))
+    head = f"  captured ({total})" + (
+        f", the first {len(shown)}:" if len(shown) < total else ":"
+    )
+    return [head, *(f"    {c.test}: {_cut(c.line)}" for c in shown)]
+
+
+def _earlier_lines(summary: TestsSummary) -> list[str]:
+    """One line when the tests root held evaluated runs before this one:
+    how many, and the last of them."""
+    last = summary.previous_run
+    if last is None:
+        return []
+    which = f"job {last.job_id}" if last.job_id is not None else f"run {last.run_id}"
+    counts = (
+        "no junit report"
+        if last.tests_total is None
+        else f"{last.tests_passed} of {last.tests_total} passed"
+    )
+    return [
+        (
+            f"  earlier runs on this root: {summary.earlier_runs}, the last one {which} "
+            f"exit {last.exit_code}, {counts}, evaluated "
+            f"{last.recorded_at.strftime(_STAMP)}"
+        )
     ]
 
 
@@ -1341,6 +1430,8 @@ def render(
         lines.append(_tests_line(tests, tests.label.ljust(tests_width)).rstrip())
         if not quiet:
             lines.extend(_skipped_lines(tests, tail))
+            lines.extend(_captured_lines(tests, tail))
+            lines.extend(_earlier_lines(tests))
             for issue in tests.issues:
                 lines.extend(_issue_lines(issue, tail))
     issue_lists = [s.issues for s in report.sessions]

@@ -366,13 +366,14 @@ def test_both_commands_record_the_plans_junit_parts(
     slurm_root = _render(tmp_path / "slurm", mocker)
     assert _submit(slurm_root) == 0
     assert read_test_ledger(slurm_root / "tests" / "cece").junit_parts == ["pytest"]
+    assert read_test_ledger(slurm_root / "tests" / "cece").capture == []
     local_root = _render(
         tmp_path / "local",
         mocker,
         "local.yaml",
         {
             "applications.cece.targets": ["all"],
-            "applications.cece.tests": {"enabled": True},
+            "applications.cece.tests": {"enabled": True, "capture": ["Init"]},
         },
     )
     tests_root = local_root / "tests" / "cece"
@@ -383,5 +384,7 @@ def test_both_commands_record_the_plans_junit_parts(
     assert _evaluate(local_root, "--exit-status=0") == 0
     ledger = read_test_ledger(tests_root)
     assert ledger.junit_parts == ["pytest"]
+    # The section's capture patterns travel the same way (tests.capture).
+    assert ledger.capture == ["Init"]
     assert ledger.tests is not None
     assert ledger.tests.total == 6

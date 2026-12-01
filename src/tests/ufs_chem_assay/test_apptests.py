@@ -25,6 +25,7 @@ from apptests import (
 )
 from benchmarks import SlurmAccounting, read_test_benchmarks_csv
 from jobs import (
+    CapturedLine,
     JobRef,
     SlurmSubmissionError,
     TestCounts,
@@ -772,6 +773,66 @@ def test_a_ledger_from_before_the_parts_has_one_report(tmp_path: Path) -> None:
     ledger = read_test_ledger(tmp_path)
     assert ledger.junit_parts == []
     assert junit_reports(ledger) == [tmp_path / "tests.xml"]
+
+
+def test_evaluate_keeps_the_lines_the_capture_patterns_match(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # ctest keeps a passing test's output in its junit record and nowhere
+    # else: a measured value a test printed is kept in the ledger, from every
+    # report of the run that is there and readable, whatever the test's
+    # result. A pattern is a search.
+    (tmp_path / "tests.xml").write_text(_JUNIT)
+    (tmp_path / "tests.pytest.xml").write_text(_PYTEST)
+    (tmp_path / "tests.other.xml").write_text("<not a report")
+    recorded = record_local(
+        tmp_path,
+        application="cece",
+        toolchain=None,
+        provenance=_PROVENANCE,
+        junit_parts=["pytest", "other", "gone"],
+        capture=["^ok$", "expected .* got", "boo"],
+    )
+    assert recorded.capture == ["^ok$", "expected .* got", "boo"]
+    assert recorded.captured == []
+    evaluated = evaluate(tmp_path, exit_status=1, now=lambda: _T0)
+    assert evaluated.captured == [
+        CapturedLine(test="CeceCore.Init", line="ok"),
+        CapturedLine(test="CeceAxis.Decode", line="expected 1.0, got 0.99"),
+        CapturedLine(test="test_b", line="boom"),
+    ]
+    assert read_test_ledger(tmp_path).captured == evaluated.captured
+    assert "capture" not in caplog.text
+
+
+def test_evaluate_bounds_what_it_captures(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A pattern that matches everything must not turn the ledger into the
+    # junit report: the first lines are kept and the rest is said.
+    mocker.patch("apptests.CAPTURE_LIMIT", 1)
+    (tmp_path / "tests.xml").write_text(_JUNIT)
+    record_local(
+        tmp_path,
+        application="cece",
+        toolchain=None,
+        provenance=_PROVENANCE,
+        capture=["."],
+    )
+    with caplog.at_level(logging.WARNING):
+        evaluated = evaluate(tmp_path, exit_status=1, now=lambda: _T0)
+    assert evaluated.captured == [CapturedLine(test="CeceCore.Init", line="ok")]
+    assert "tests.capture matched 2 lines; the first 1 are kept" in caplog.text
+
+
+@pytest.mark.usefixtures("slurm")
+def test_a_run_without_capture_patterns_captures_nothing(tmp_path: Path) -> None:
+    # Also what a ledger written before the key reads as.
+    ledger = _submit(tmp_path)
+    assert (ledger.capture, ledger.captured) == ([], [])
+    _finish(tmp_path)
+    assert evaluate(tmp_path, now=lambda: _T0).captured == []
+    assert _submit(tmp_path / "other", capture=["x"]).capture == ["x"]
 
 
 def test_junit_details_reads_what_is_still_there(tmp_path: Path) -> None:

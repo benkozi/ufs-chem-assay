@@ -58,8 +58,8 @@ The second reason is honesty about what a run shows. One red run on a tree that 
 
 Each of these cost a round trip or a wrong conclusion once.
 
-- **ctest keeps about 1 KB of a passing test's output.** A value a passing test printed is in the junit report's captured output or nowhere, and only if the test printed it. A payload from before a test learned to print its number has no baseline for it: say so.
-- **A tests root's `benchmarks.csv` has every evaluated run on that root**, an earlier failed one included. Read the last row for this run and say when there are several.
+- **ctest keeps about 1 KB of a passing test's output.** A value a passing test printed is in the junit report's captured output or nowhere, and only if the test printed it. The report shows such lines under the run (`captured (N):`) when the run config's `tests.capture` has a pattern for them; without one, `--grep`. A payload from before a test learned to print its number has no baseline for it: say so.
+- **A tests root's `benchmarks.csv` has every evaluated run on that root**, an earlier failed one included. Read the last row for this run and say when there are several; the report says so itself (`earlier runs on this root: N, the last one ...`).
 - **A payload carries tests roots its run did not touch.** After a rerun of one application the others' rows and reports are the previous run's. Compare against a payload whose report lists the root.
 - **`tests_total` sums every junit report of a run** (for the coupling prototypes, pytest plus ctest), while the job's output counts ctest alone. Compare like with like.
 - **`srun: error: Unable to create step ... More processors requested than permitted`** means the test job is smaller than a test's rank count. That is `tests.ntasks` in the run config, not a defect in the test.

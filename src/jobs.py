@@ -135,6 +135,13 @@ class JobLedger(StrictModel):
     )
 
 
+class CapturedLine(StrictModel):
+    """One line of a test's output that a `tests.capture` pattern matched."""
+
+    test: str = Field(description="The test's name as its junit report has it")
+    line: str = Field(description="The matching line, stripped")
+
+
 class TestCounts(StrictModel):
     """What a junit report says of one run of an application's own tests."""
 
@@ -229,6 +236,22 @@ class TestLedger(StrictModel):
         description=(
             "For a test command that writes no junit report: the text in its "
             "output that means it passed (the run counts as one test)"
+        ),
+    )
+    capture: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The run config's tests.capture when the run was launched: regular "
+            "expressions searched for in every test's output at the evaluation. "
+            "Empty without any, and in a ledger written before the key"
+        ),
+    )
+    captured: list[CapturedLine] = Field(
+        default_factory=list,
+        description=(
+            "The lines the capture patterns matched, in report order: what a "
+            "test printed about what it measured, which a passing test's "
+            "junit record is the only other place for. Empty until evaluated"
         ),
     )
     evaluated_at: datetime | None = Field(

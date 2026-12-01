@@ -37,6 +37,7 @@ applications:  # one section per application in the run, keyed by adapter name
       cpus: 8
       minutes: 5
       env: {}
+      capture: []
     builds: {}  # no build variants: the build is one uv install
   cece:
     git_url: git@github.com:ufs-community/CECE.git
@@ -65,6 +66,7 @@ applications:  # one section per application in the run, keyed by adapter name
       cpus: 8  # slurm runtime only
       minutes: 5  # slurm runtime only
       env: {}  # passed to ctest in the container
+      capture: []  # regexes: matching lines of any test's output are kept in the test ledger and shown by `report`
     builds: {}  # named build variants, each an overlay with its own build-<name> directory; none: one build
 data:
   warm_cartopy: false

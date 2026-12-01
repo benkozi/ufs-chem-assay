@@ -157,6 +157,8 @@ applications:  # one section per application in the run, keyed by adapter name
       env:
         OMP_NUM_THREADS: 1  # the prototypes' image sets both; CECE's cap takes its threads from the ESMF VM
         OMP_PROC_BIND: 'false'
+      capture:  # kept in the test ledger and shown by `report`: what the memory-per-PET checks measured, pass or not
+        - 'log_check: below'  # "log_check: below 2000000: largest value 839160 in 6 match(es)"
 slurm:  # the account, QOS and partition of the test job
   account: epic
   qos: normal
