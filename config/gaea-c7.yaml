@@ -74,8 +74,8 @@ applications:  # one section per application in the run, keyed by adapter name
       labels:  # ctest -L regex over the tests' labels; null = every label
       filter:  # ctest -R regex; null = every test
       parallel:  # ctest -j N; null = one at a time
-      ntasks: 4  # the largest MPI rank count a test asks for
-      cpus: 8
+      ntasks: 24  # the largest MPI rank count a test asks for: this branch's corner-ring tests run at 6, 12 and 24
+      cpus: 2  # 48 cores on the one node: the tests that are not behind srun share them
       minutes: 15
       env:
         PIP_NO_INDEX: '1'  # no network on a compute node: CECE's pip fixtures return at once instead of retrying

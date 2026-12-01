@@ -283,7 +283,9 @@ def test_the_gates_follow_the_build_over_the_three_configure_logs(
     config = _config(tmp_path, configure_gates=["CECE dependency Kokkos: system"])
     lines = _lines(config, Stage.BUILD, app)
     after = lines[lines.index(_COMPILE) + 1 :]
-    logs = [f"{_BUILD}/logs/{name}-configure.log" for name in ("cece", "catchem", "protos")]
+    logs = [
+        f"{_BUILD}/logs/{name}-configure.log" for name in ("cece", "catchem", "protos")
+    ]
     together = f"{_BUILD}/configure-projects.log"
     # The sub-configures happen inside the build: the gates can only follow it.
     # Their output goes to the stage log as well, which is what a transfer
@@ -329,14 +331,23 @@ _GOOD_LOGS = {
     ("broken", "message"),
     [
         (None, ""),
-        (("cece", "CECE dependency ESMF: FetchContent\n"), "CECE dependency ESMF: system"),
+        (
+            ("cece", "CECE dependency ESMF: FetchContent\n"),
+            "CECE dependency ESMF: system",
+        ),
         (("catchem", "-- Kokkos fetched\n"), "Using system Kokkos"),
         (
-            ("catchem", "-- Using system Kokkos 5.1.1\n-- yaml-cpp not found on system, using internal version\n"),
+            (
+                "catchem",
+                "-- Using system Kokkos 5.1.1\n-- yaml-cpp not found on system, using internal version\n",
+            ),
             "vendored yaml-cpp",
         ),
         (
-            ("protos", "-- CECE build tree: /opt/cece/build (cap archive)\n-- CATChem build tree: {build}/catchem/build (12)\n"),
+            (
+                "protos",
+                "-- CECE build tree: /opt/cece/build (cap archive)\n-- CATChem build tree: {build}/catchem/build (12)\n",
+            ),
             "did not link CECE build tree",
         ),
     ],
@@ -359,9 +370,7 @@ def test_the_gates_run_in_bash(
     if broken is not None:
         logs[broken[0]] = broken[1]
     for name, text in logs.items():
-        (build / "logs" / f"{name}-configure.log").write_text(
-            text.format(build=build)
-        )
+        (build / "logs" / f"{name}-configure.log").write_text(text.format(build=build))
     done = _bash([line.replace(str(_BUILD), str(build)) for line in gates])
     if broken is None:
         assert done.returncode == 0, done.stderr
@@ -392,9 +401,7 @@ def test_a_compute_build_is_two_srun_steps_then_the_gates(
 
 def _test_command(config: RunConfig, app: Application) -> str:
     job = render_stage(Stage.TEST, config, app).attachments[".sbatch"]
-    (command,) = [
-        line for line in job.splitlines() if line.startswith("bash -c ")
-    ]
+    (command,) = [line for line in job.splitlines() if line.startswith("bash -c ")]
     return command.removesuffix(" || status=$?")
 
 
@@ -479,7 +486,11 @@ def test_the_test_command_runs_both_runners_whatever_the_first_says(
     here = command.replace(
         f'{_ROOT}/tests/{_NAME}/tests-"$SLURM_JOB_ID".xml', str(junit)
     )
-    done = _bash([f"{here} || status=$?", 'exit "${status:-0}"'], HOME=str(home), PYTHONPATH="/spack/site-packages")
+    done = _bash(
+        [f"{here} || status=$?", 'exit "${status:-0}"'],
+        HOME=str(home),
+        PYTHONPATH="/spack/site-packages",
+    )
     assert done.returncode == expected, done.stderr
     recorded = calls.read_text().splitlines()
     assert recorded == [
@@ -500,9 +511,7 @@ def test_it_takes_no_part_in_the_driver_stages(
 ) -> None:
     config = _config(tmp_path)
     for stage in (Stage.DATA, Stage.HARNESS, Stage.RESUME):
-        with pytest.raises(
-            ValueError, match=f"{_NAME} takes no part in the {stage}"
-        ):
+        with pytest.raises(ValueError, match=f"{_NAME} takes no part in the {stage}"):
             render_stage(stage, config, app, config.resolved_sessions()[0])
     section = config.applications[_NAME]
     for stage in (Stage.TEST, Stage.DATA, Stage.HARNESS):
@@ -623,4 +632,3 @@ def test_the_gaea_c7_template_builds_and_tests_the_prototypes(
         f'assay-tests {root}/oneapi/tests/{_NAME}/tests-"$SLURM_JOB_ID".xml '
         "|| status=$?"
     )
-

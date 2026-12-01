@@ -16,7 +16,8 @@ class UfsChemCouplingProtosSettings(ApplicationSettings):
     model_config = SettingsConfigDict(env_prefix=env_prefix)
 
     docker_image: str = Field(
-        "", description="Unused: the prototypes build natively; the harness uses no image"
+        "",
+        description="Unused: the prototypes build natively; the harness uses no image",
     )
     driver_path: str = Field(
         "", description="Unused: the prototypes have no driver the harness sweeps"

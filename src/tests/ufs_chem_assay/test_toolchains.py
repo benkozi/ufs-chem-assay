@@ -917,7 +917,10 @@ def test_the_gaea_c7_template_loads_as_shipped() -> None:
     assert cece.build_node is BuildNode.COMPUTE
     assert cece.build_minutes == 10
     assert cece.tests.enabled is True
-    assert (cece.tests.ntasks, cece.tests.cpus, cece.tests.minutes) == (4, 8, 15)
+    # The largest rank count of a CECE test is 24 (its corner-ring tests run at
+    # 6, 12 and 24 ranks): a job with fewer tasks cannot create those steps.
+    # Two cores a task keeps the job on one node with more cores than before.
+    assert (cece.tests.ntasks, cece.tests.cpus, cece.tests.minutes) == (24, 2, 15)
     assert cece.tests.env == {"PIP_NO_INDEX": "1"}  # no network on a compute node
     assert config.slurm is not None
     assert (config.slurm.account, config.slurm.qos, config.slurm.partition) == (
@@ -1012,8 +1015,8 @@ def test_the_gaea_c7_template_renders_the_build_and_test_stages(
         "#SBATCH -A epic",
         "#SBATCH -q normal",
         "#SBATCH -p batch",
-        "#SBATCH -n 4",
-        "#SBATCH -c 8",
+        "#SBATCH -n 24",  # CECE's corner-ring tests launch up to 24 ranks
+        "#SBATCH -c 2",
         "#SBATCH --time=15",
         "#SBATCH --clusters=c7",
     ):
