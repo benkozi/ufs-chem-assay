@@ -409,6 +409,62 @@ def test_against_says_what_changed_since_the_earlier_payload(
     ]
 
 
+def test_against_compares_captured_lines_read_with_the_newer_runs_patterns(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The earlier payload is from before the run config had a pattern: its
+    # ledger kept nothing, and the values are still in its junit report.
+    before = _MEASURING.replace("839160", "1639284").replace("961832", "960000")
+    old = _payload(
+        _root(tmp_path, mocker, "old", before, failed=False, run_id="01JTESTRUNBEFORE"),
+        "old-payload",
+        zipped=True,
+    )
+    new = _payload(
+        _root(
+            tmp_path,
+            mocker,
+            "new",
+            _MEASURING,
+            failed=False,
+            capture=["log_check: below"],
+        ),
+        "new-payload",
+    )
+    head = [
+        "  refs and test job sizes: unchanged",
+        (
+            "  tests cece: 2 passed / 0 failed / 0 skipped -> 2 passed / 0 failed / "
+            "0 skipped"
+        ),
+    ]
+    high = "-- log_check: below 2000000: largest value 1639284 in 6 match(es)"
+    low = "-- log_check: below 2000000: largest value 839160 in 6 match(es)"
+    was = "-- log_check: below 2000000: largest value 960000 in 6 match(es)"
+    now = "-- log_check: below 2000000: largest value 961832 in 6 match(es)"
+    messages = _report(caplog, f"--transfer={new}", f"--against={old}")
+    start = messages.index(f"changes since {old}:")
+    assert messages[start + 1 :] == [
+        *head,
+        f"    captured log_c48: {high} -> {low}",
+        f"    captured log_realistic: {was} -> {now}",
+    ]
+    # The other way round the newer run kept nothing, so nothing is compared:
+    # the patterns are the newer run's and --capture's, never the earlier's.
+    messages = _report(caplog, f"--transfer={old}", f"--against={new}")
+    start = messages.index(f"changes since {new}:")
+    assert messages[start + 1 :] == [
+        *head,
+        "    no change in commits, arguments, results or durations",
+    ]
+    # --capture reaches both payloads of the comparison.
+    messages = _report(
+        caplog, f"--transfer={old}", f"--against={new}", "--capture=value 1?[68]3"
+    )
+    start = messages.index(f"changes since {new}:")
+    assert messages[start + 1 :] == [*head, f"    captured log_c48: {low} -> {high}"]
+
+
 def test_against_says_when_there_is_nothing_to_compare(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:

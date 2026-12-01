@@ -140,7 +140,8 @@ def register(subparsers: Subparsers, name: str) -> None:
         metavar="REGEX",
         help=(
             "also show the lines of any test's output that match (repeatable): "
-            "tests.capture after the fact, read from the junit reports now"
+            "tests.capture after the fact, read from the junit reports now; with "
+            "--against, from the earlier payload's too"
         ),
     )
     report_parser.add_argument(
@@ -329,7 +330,11 @@ def _report_transfer(args: argparse.Namespace) -> int:
             if args.against is not None:
                 with transfers.opened(args.against) as (earlier, _earlier_label):
                     for line in transfers.changes(
-                        transfer, earlier, args.against, tail=args.tail
+                        transfer,
+                        earlier,
+                        args.against,
+                        tail=args.tail,
+                        capture=args.capture,
                     ):
                         logger.info("%s", line)
     except ValueError as exc:

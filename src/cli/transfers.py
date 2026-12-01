@@ -23,7 +23,7 @@ import yaml
 from pydantic import Field
 
 from applications.base import Stage
-from apptests import JunitCase, junit_details
+from apptests import JunitCase, captured_lines, junit_details
 from benchmarks import TestBenchmarkRow, read_test_benchmarks_csv
 from cli.run_report import (
     Issue,
@@ -34,7 +34,7 @@ from cli.run_report import (
 )
 from cli.sessions import lane_outcomes, stage_summaries
 from cli.stage_outcomes import StageRecord, read_stage_record
-from jobs import TestLedger, read_test_ledger
+from jobs import CapturedLine, TestLedger, read_test_ledger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
 
@@ -347,11 +347,24 @@ def _moved(
     ]
 
 
-def _run_changes(run: TransferRun, before: TransferRun, tail: int) -> list[str]:
+def _captured(run: TransferRun, patterns: list[str]) -> list[CapturedLine]:
+    """The lines `patterns` are found in, over the run's junit reports: the
+    ledger's own when it kept exactly these, read from the reports now
+    otherwise (a ledger from before the run config had a pattern kept
+    nothing, and its reports still have the lines)."""
+    if patterns == run.ledger.capture:
+        return run.ledger.captured
+    return captured_lines(run.ledger.model_copy(update={"capture": patterns}))
+
+
+def _run_changes(
+    run: TransferRun, before: TransferRun, tail: int, capture: Sequence[str] = ()
+) -> list[str]:
     """What differs between two runs of one tests root, the general before
     the particular: what they ran against, how they ended, which tests came
     and went, changed result or took much longer or shorter, and what the
-    capture patterns kept."""
+    capture patterns kept. Both runs are read with the same patterns, the
+    newer run's own and then `capture`: one question, asked of both."""
     notes: list[str] = []
     if before.carried_over:
         job = before.ledger.job
@@ -410,11 +423,12 @@ def _run_changes(run: TransferRun, before: TransferRun, tail: int) -> list[str]:
             now_s > _TEST_FACTOR * was_s or was_s > _TEST_FACTOR * now_s
         ):
             found.append(f"{key}: {was_s:.1f} s -> {now_s:.1f} s")
+    patterns = [*run.ledger.capture, *capture]
     kept: dict[str, list[str]] = {}
-    for captured in before.ledger.captured:
+    for captured in _captured(before, patterns):
         kept.setdefault(captured.test, []).append(captured.line)
     seen: dict[str, int] = {}
-    for captured in run.ledger.captured:
+    for captured in _captured(run, patterns):
         index = seen.get(captured.test, 0)
         seen[captured.test] = index + 1
         earlier = kept.get(captured.test, [])
@@ -428,11 +442,14 @@ def _run_changes(run: TransferRun, before: TransferRun, tail: int) -> list[str]:
     ]
 
 
-def changes(new: Path, old: Path, old_shown: Path, *, tail: int) -> list[str]:
+def changes(
+    new: Path, old: Path, old_shown: Path, *, tail: int, capture: Sequence[str] = ()
+) -> list[str]:
     """What changed between two payloads, as lines: the run configs (refs,
     test job sizes), then each tests root of the newer one against the same
     root of the earlier one, then the roots only the earlier one has.
-    `old_shown` is the earlier payload as the user named it."""
+    `old_shown` is the earlier payload as the user named it; `capture`,
+    more patterns than each newer run's own, for the captured lines."""
     lines = [f"changes since {old_shown}:"]
     lines += _config_changes(run_config(new), run_config(old)) or [
         "  refs and test job sizes: unchanged"
@@ -444,7 +461,7 @@ def changes(new: Path, old: Path, old_shown: Path, *, tail: int) -> list[str]:
             lines.append(f"  {label}: not in the earlier transfer")
             continue
         lines.append(f"  {label}: {_counts(before)} -> {_counts(run)}")
-        lines += [f"    {note}" for note in _run_changes(run, before, tail)]
+        lines += [f"    {note}" for note in _run_changes(run, before, tail, capture)]
     lines += [
         f"  {label}: only in the earlier transfer" for label in was if label not in now
     ]

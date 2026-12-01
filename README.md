@@ -1129,7 +1129,10 @@ configure arguments, exit status and Slurm state where they differ;
 wall time and the job's peak memory when they moved by more than a
 tenth; tests added and removed; tests with another result; tests whose
 duration changed by more than five seconds and half again; and the
-captured lines that differ. A note says when the two payloads hold the
+captured lines that differ. Both runs are read with the same patterns,
+the newer run's `tests.capture` and then `--capture`: an earlier payload
+from before the run config had a pattern kept nothing, and its junit
+reports still have the lines. A note says when the two payloads hold the
 same run of a root, or when the earlier payload's own run did not run
 it. The exit status is the reported payload's, as for a root.
 `--capture <regex>` (repeatable; with `--root-dir` too) is `tests.capture`
