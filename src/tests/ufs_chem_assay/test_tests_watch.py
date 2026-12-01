@@ -772,11 +772,13 @@ def test_report_says_when_the_tests_root_has_earlier_runs(
     summary = summarize_tests(_tests_root(rendered), application="cece")
     line = render_tests(summary, tail=None)[2]
     assert line.startswith(
-        "  earlier runs on this root: 1, the last one job 4242 exit 8, 1 of 3 passed, "
+        "  earlier runs on this root: 1, the last one job 4242 exit 8, 1 of 3 passed "
+        "(failed: CeceIo.Write), evaluated "
     )
     # A dead job leaves a row without counts.
     rows_file.write_text(
-        "\n".join([header, re.sub(r",3,1,1,1,[0-9.]+,", ",,,,,,", first), third]) + "\n"
+        "\n".join([header, re.sub(r",3,1,1,1,[0-9.]+,[^,]*,", ",,,,,,,", first), third])
+        + "\n"
     )
     summary = summarize_tests(_tests_root(rendered), application="cece")
     assert "exit 8, no junit report, evaluated" in render_tests(summary, tail=None)[2]

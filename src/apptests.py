@@ -203,6 +203,27 @@ def junit_details(ledger: TestLedger) -> JunitDetails:
     return JunitDetails(failed=failed, skipped=skipped)
 
 
+# The most failed tests a benchmark row names: a run where everything failed
+# is not a list anyone counts from.
+FAILED_NAMES_LIMIT = 50
+
+
+def _failed_names(ledger: TestLedger, counts: TestCounts | None) -> str | None:
+    """The run's failed tests for its benchmark row: the names in report
+    order joined by ';' (one inside a name written ','), the ones beyond
+    FAILED_NAMES_LIMIT as '(+N more)'. None when no test failed or no
+    report says which."""
+    if counts is None or not counts.failed:
+        return None
+    names = [failure.name.replace(";", ",") for failure in junit_details(ledger).failed]
+    if not names:
+        return None
+    more = len(names) - FAILED_NAMES_LIMIT
+    return ";".join(
+        [*names[:FAILED_NAMES_LIMIT], *([f"(+{more} more)"] if more > 0 else [])]
+    )
+
+
 # The most lines one run's capture patterns keep in its ledger: the ledger is
 # a record to read, the junit reports stay the full text.
 CAPTURE_LIMIT = 200
@@ -504,6 +525,7 @@ def evaluate(
         tests_failed=counts.failed if counts else None,
         tests_skipped=counts.skipped if counts else None,
         ctest_s=counts.ctest_s if counts else None,
+        failed_tests=_failed_names(ledger, counts),
         tests_root=tests_root,
     )
     append_test_benchmarks(tests_root / CONVENTIONS.benchmarks, [row])

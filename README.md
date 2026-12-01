@@ -706,7 +706,7 @@ tests ufs-chem-coupling-protos/oneapi  run 01M8...  evaluated (exit 0)  375 pass
   captured (2):
     log_cece_met_catchem: -- log_check: below 2000000: largest value 839160 in 6 match(es)
     log_cece_met_catchem_realistic: -- log_check: below 2000000: largest value 961832 in 6 match(es)
-  earlier runs on this root: 3, the last one job 269257267 exit 8, 370 of 371 passed, evaluated 2026-12-01 19:40 UTC
+  earlier runs on this root: 3, the last one job 269257267 exit 8, 370 of 371 passed (failed: log_cece_met_catchem), evaluated 2026-12-01 19:40 UTC
 ```
 
 The last line is there whenever the tests root's `benchmarks.csv` holds
@@ -1474,17 +1474,22 @@ evaluated run appends one row to `<root_dir>/tests/<application>/benchmarks.csv`
 `platform`, `runtime`, `modulefile`, `build_type`, `cmake_args`,
 `application_commit`, the harness's identity, the Slurm job and its
 accounting, `exit_code`, `wall_s`, the junit counts — `tests_total`,
-`tests_passed`, `tests_failed`, `tests_skipped` — and `ctest_s`, the
-tests' own durations summed; over every report of a run that has
-several).
+`tests_passed`, `tests_failed`, `tests_skipped` — `ctest_s`, the
+tests' own durations summed, and `failed_tests`, the failed tests' names
+joined by `;` (at most 50, then `(+N more)`; empty when none failed);
+over every report of a run that has several). With the names in the
+rows, how often one test fails is a count over the committed file, with
+no junit report at hand:
+`grep -c 'log_cece_met_catchem' src/tests/config/ufs-chem-coupling-protos/tests-benchmarks.csv`.
 `ufs-chem-assay record-benchmarks --tests-root=<root_dir>/tests/<application>`
 appends those rows to the committed per-application file,
 `src/tests/config/<application>/tests-benchmarks.csv`, skipping runs
 already there; `record-benchmarks --transfer <payload>` does it for every
 tests root of one transfer `transfer` wrote (its `.zip`, read in place, or
-the directory it unzips to) ([ops/](ops/README.md)). A tests root's file from before the `build` column still
-reads (the cell empty); the next evaluation there rewrites it with the
-current header, its rows kept, and says so. A regression shows in the whole-run numbers; the run's
+the directory it unzips to) ([ops/](ops/README.md)). A tests root's file from before a column was added (`build`, then `failed_tests`) still
+reads (the cells empty); the next evaluation there rewrites it with the
+current header, its rows kept, and says so. A row recorded from such a
+file has no names: they are not read back out of the junit reports. A regression shows in the whole-run numbers; the run's
 junit report in the tests root has the individual tests.
 
 ## Environment variables

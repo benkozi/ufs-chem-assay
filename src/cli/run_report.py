@@ -270,6 +270,10 @@ class EarlierRun(StrictModel):
         description="Its passed tests; None without a report"
     )
     tests_total: int | None = Field(description="Its tests; None without a report")
+    failed_tests: str | None = Field(
+        default=None,
+        description="Its failed tests' names as its row has them; None without any",
+    )
     recorded_at: datetime = Field(description="When it was evaluated (UTC)")
 
 
@@ -1191,6 +1195,7 @@ def summarize_tests(
                 exit_code=earlier[-1].exit_code,
                 tests_passed=earlier[-1].tests_passed,
                 tests_total=earlier[-1].tests_total,
+                failed_tests=earlier[-1].failed_tests,
                 recorded_at=earlier[-1].recorded_at,
             )
             if earlier
@@ -1274,10 +1279,11 @@ def _earlier_lines(summary: TestsSummary) -> list[str]:
         if last.tests_total is None
         else f"{last.tests_passed} of {last.tests_total} passed"
     )
+    failed = f" (failed: {_cut(last.failed_tests)})" if last.failed_tests else ""
     return [
         (
             f"  earlier runs on this root: {summary.earlier_runs}, the last one {which} "
-            f"exit {last.exit_code}, {counts}, evaluated "
+            f"exit {last.exit_code}, {counts}{failed}, evaluated "
             f"{last.recorded_at.strftime(_STAMP)}"
         )
     ]

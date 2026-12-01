@@ -368,6 +368,7 @@ def test_evaluate_records_the_verdict_and_one_benchmark_row(tmp_path: Path) -> N
         "tests_failed": 0,
         "tests_skipped": 1,
         "ctest_s": 3.75,
+        "failed_tests": None,  # none failed
         "tests_root": tmp_path,
     }
     # Evaluating again changes nothing: one run, one row.
@@ -706,6 +707,9 @@ def test_evaluate_sums_the_counts_of_every_declared_report(tmp_path: Path) -> No
     assert details.skipped == ["CeceMpi.Four", "test_c"]
     (row,) = read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)
     assert (row.tests_total, row.tests_passed, row.tests_failed) == (7, 3, 2)
+    # The row names them, report after report: how often a test fails can
+    # then be counted from rows alone.
+    assert row.failed_tests == "CeceAxis.Decode;test_b"
     assert (row.tests_skipped, row.ctest_s) == (2, 4.5)
 
 
@@ -833,6 +837,26 @@ def test_a_run_without_capture_patterns_captures_nothing(tmp_path: Path) -> None
     _finish(tmp_path)
     assert evaluate(tmp_path, now=lambda: _T0).captured == []
     assert _submit(tmp_path / "other", capture=["x"]).capture == ["x"]
+
+
+def test_the_rows_failed_names_are_one_bounded_cell(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    # Names are joined by ';' (one inside a name is written ','), and a run
+    # where everything failed does not write a cell of a thousand names.
+    mocker.patch("apptests.FAILED_NAMES_LIMIT", 2)
+    (tmp_path / "tests.xml").write_text(
+        "<testsuite>"
+        '<testcase name="a;b"><failure/></testcase>'
+        '<testcase name="c"><failure/></testcase>'
+        '<testcase name="d"><failure/></testcase>'
+        '<testcase name="e"><failure/></testcase>'
+        "</testsuite>"
+    )
+    record_local(tmp_path, application="cece", toolchain=None, provenance=_PROVENANCE)
+    evaluate(tmp_path, exit_status=8, now=lambda: _T0)
+    (row,) = read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)
+    assert row.failed_tests == "a,b;c;(+2 more)"
 
 
 def test_junit_details_reads_what_is_still_there(tmp_path: Path) -> None:

@@ -337,9 +337,12 @@ BENCHMARK_COLUMNS = list(BenchmarkRow.model_fields)
 # committed files were migrated); a test rows' file — a tests root, evaluated
 # once per run — is rewritten with the current header on its next append
 # (_MIGRATED_ON_APPEND), since a tests root outlives harness updates.
-_ADDED_COLUMNS: dict[str, frozenset[str]] = {
-    "BenchmarkRow": frozenset({"build_type"}),
-    "TestBenchmarkRow": frozenset({"build"}),
+# Each model's additions are in the order they were made, one tuple per
+# change: a file is as old as the first change it lacks, and lacks every
+# later one too.
+_ADDED_COLUMNS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "BenchmarkRow": (("build_type",),),
+    "TestBenchmarkRow": (("build",), ("failed_tests",)),
 }
 _MIGRATED_ON_APPEND = frozenset({"TestBenchmarkRow"})
 
@@ -412,6 +415,13 @@ class TestBenchmarkRow(StrictModel):
     ctest_s: float | None = Field(
         description="The tests' own durations, summed (the junit's); null without a report"
     )
+    failed_tests: str | None = Field(
+        description=(
+            "The failed tests' names in report order, joined by ';' (a ';' in a "
+            "name is written ','; beyond a bound the rest is '(+N more)'); null "
+            "when none failed, without a report, and in rows from before the column"
+        )
+    )
     tests_root: Path = Field(
         description="The tests root the run's output and junit report are under"
     )
@@ -452,23 +462,31 @@ def write_benchmarks_csv(rows: Sequence[BenchmarkRow], path: Path) -> pd.DataFra
     return frame
 
 
-def _older_columns(model: type[StrictModel]) -> list[str]:
-    """The model's columns less the ones added since files were first written."""
-    added = _ADDED_COLUMNS.get(model.__name__, frozenset())
-    return [name for name in model.model_fields if name not in added]
+def _older_headers(model: type[StrictModel]) -> list[list[str]]:
+    """The headers files of this model were written with before its columns
+    grew: the model's columns less each change and every change after it,
+    oldest first."""
+    changes = _ADDED_COLUMNS.get(model.__name__, ())
+    return [
+        [
+            name
+            for name in model.model_fields
+            if not any(name in change for change in changes[first:])
+        ]
+        for first in range(len(changes))
+    ]
 
 
 def _read_csv(model: type[RowT], path: Path, *, legacy: bool = False) -> list[RowT]:
     """Every row validated through `model`; empty cells are None. The header
-    must be the model's columns — or, with `legacy`, those columns less the
-    ones added since (read as None); anything else is a ValueError naming
-    both."""
+    must be the model's columns — or, with `legacy`, one of the headers the
+    model had before columns were added (those read as None); anything else
+    is a ValueError naming both."""
     columns = list(model.model_fields)
     with open(path, newline="") as f:
         reader = csv.reader(f)
         header = next(reader, [])
-        older = _older_columns(model)
-        if header != columns and not (legacy and header == older):
+        if header != columns and not (legacy and header in _older_headers(model)):
             raise ValueError(
                 f"{path}: header {header} is not the {_KINDS[model]} columns "
                 f"{columns}; a schema change edits the file deliberately"
@@ -533,12 +551,11 @@ def _append_locked(
         _write_csv(model, rows, repo_csv)
         logger.info("wrote %s %s row(s) to %s", len(rows), _KINDS[model], repo_csv)
         return AppendResult(appended=len(rows), skipped=offered - len(rows))
-    if model.__name__ in _MIGRATED_ON_APPEND and _header(repo_csv) == _older_columns(
-        model
-    ):
+    header = _header(repo_csv)
+    if model.__name__ in _MIGRATED_ON_APPEND and header in _older_headers(model):
         rows_before = _read_csv(model, repo_csv, legacy=True)
         _write_csv(model, rows_before, repo_csv)
-        added = sorted(set(model.model_fields) - set(_older_columns(model)))
+        added = [name for name in model.model_fields if name not in header]
         logger.warning(
             "%s: added the %s column%s to its %s row(s) (empty in each)",
             repo_csv,
