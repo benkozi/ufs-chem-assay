@@ -19,11 +19,14 @@ from __future__ import annotations
 
 import contextlib
 import math
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
+from pydantic import Field
 from ulid import ULID
 
 from benchmarks import (
@@ -34,6 +37,7 @@ from benchmarks import (
     slurm_accounting,
 )
 from jobs import (
+    CapturedLine,
     TestCounts,
     TestJob,
     TestLedger,
@@ -47,6 +51,7 @@ from jobs import (
     write_test_ledger,
 )
 from logs import get_logger
+from models.base import StrictModel
 from models.conventions import CONVENTIONS
 
 logger = get_logger("apptests")
@@ -68,12 +73,74 @@ def _clock(now: Clock | None) -> Clock:
 # ── the junit report ─────────────────────────────────────────────────────────
 
 
-def parse_junit(path: Path) -> tuple[TestCounts, list[str]]:
-    """A junit report (ctest --output-junit) as its counts and the names of
-    the failed tests, in report order. A test with a <failure> or <error>
-    (or status "fail") failed; one with <skipped> (or status "notrun" /
-    "disabled") was skipped; any other passed. ValueError naming the path
-    when the file is not a junit report — a job killed while writing it."""
+class JunitFailure(StrictModel):
+    """One failed test of a junit report, with what its record says about
+    why."""
+
+    name: str = Field(description="The test's name as the report has it")
+    message: str = Field(
+        description=(
+            "The <failure> or <error> element's message; empty without one "
+            "(ctest writes none, or the bare word 'Failed')"
+        )
+    )
+    output: list[str] = Field(
+        description=(
+            "The record's text, non-blank lines in its order: the element's "
+            "own text (pytest's traceback), then the captured <system-out> "
+            "and <system-err> (ctest's output of the test)"
+        )
+    )
+
+
+class JunitCase(StrictModel):
+    """One test of a junit report as two runs of it are compared."""
+
+    key: str = Field(
+        description=(
+            "The test's name, behind its class and '::' when the report gives "
+            "a class other than the name (pytest repeats names across modules; "
+            "ctest's class is the name)"
+        )
+    )
+    state: Literal["passed", "failed", "skipped"] = Field(description="How it ended")
+    seconds: float = Field(description="Its duration; 0 without a usable one")
+
+
+class JunitReport(StrictModel):
+    """One junit report: its counts, its failed tests and its skipped tests'
+    names, each in report order."""
+
+    counts: TestCounts = Field(description="The report's totals")
+    failed: list[JunitFailure] = Field(description="The failed tests")
+    skipped: list[str] = Field(description="The skipped tests' names")
+    cases: list[JunitCase] = Field(description="Every test, in report order")
+
+
+class JunitDetails(StrictModel):
+    """What a run's junit reports say beyond the counts, over every report of
+    the run that can still be read."""
+
+    failed: list[JunitFailure] = Field(description="The failed tests, report by report")
+    skipped: list[str] = Field(description="The skipped tests' names, likewise")
+    cases: list[JunitCase] = Field(description="Every test, likewise")
+
+
+# The elements of a junit test case that say it failed.
+_PROBLEMS = frozenset({"failure", "error"})
+
+
+def _lines(text: str | None) -> list[str]:
+    return [line.strip() for line in (text or "").splitlines() if line.strip()]
+
+
+def parse_junit(path: Path) -> JunitReport:
+    """A junit report (ctest --output-junit, pytest --junitxml) as its counts,
+    its failed tests and its skipped tests' names, in report order. A test
+    with a <failure> or <error> (or status "fail") failed; one with <skipped>
+    (or status "notrun" / "disabled") was skipped; any other passed.
+    ValueError naming the path when the file is not a junit report — a job
+    killed while writing it."""
     try:
         # The report is the test command's own output in the harness's tests
         # root, never a document from elsewhere.
@@ -82,41 +149,169 @@ def parse_junit(path: Path) -> tuple[TestCounts, list[str]]:
         raise ValueError(f"{path}: not a junit report ({exc})") from exc
     if root.tag not in {"testsuite", "testsuites"}:
         raise ValueError(f"{path}: not a junit report (root element <{root.tag}>)")
-    passed = skipped = 0
+    passed = 0
     seconds = 0.0
-    failed: list[str] = []
+    failed: list[JunitFailure] = []
+    skipped: list[str] = []
+    cases: list[JunitCase] = []
     for case in root.iter("testcase"):
         status = case.get("status", "")
-        if (
-            case.find("failure") is not None
-            or case.find("error") is not None
-            or status == "fail"
-        ):
-            failed.append(case.get("name", "(unnamed)"))
+        name = case.get("name", "(unnamed)")
+        problem = case.find("failure")
+        if problem is None:
+            problem = case.find("error")
+        state: Literal["passed", "failed", "skipped"]
+        if problem is not None or status == "fail":
+            state = "failed"
+            failed.append(
+                JunitFailure(
+                    name=name,
+                    message=(
+                        "" if problem is None else problem.get("message", "").strip()
+                    ),
+                    output=[
+                        *_lines(None if problem is None else problem.text),
+                        *_lines(case.findtext("system-out")),
+                        *_lines(case.findtext("system-err")),
+                    ],
+                )
+            )
         elif case.find("skipped") is not None or status in {"notrun", "disabled"}:
-            skipped += 1
+            state = "skipped"
+            skipped.append(name)
         else:
+            state = "passed"
             passed += 1
         # A report without a usable duration for a test still counts it.
+        elapsed = 0.0
         with contextlib.suppress(ValueError):
             elapsed = float(case.get("time", "0"))
-            if math.isfinite(elapsed) and elapsed >= 0:
-                seconds += elapsed
+        if not (math.isfinite(elapsed) and elapsed >= 0):
+            elapsed = 0.0
+        seconds += elapsed
+        classname = case.get("classname", "")
+        cases.append(
+            JunitCase(
+                key=f"{classname}::{name}" if classname not in ("", name) else name,
+                state=state,
+                seconds=elapsed,
+            )
+        )
     counts = TestCounts(
-        total=passed + skipped + len(failed),
+        total=passed + len(skipped) + len(failed),
         passed=passed,
         failed=len(failed),
-        skipped=skipped,
+        skipped=len(skipped),
         ctest_s=seconds,
     )
-    return counts, failed
+    return JunitReport(counts=counts, failed=failed, skipped=skipped, cases=cases)
+
+
+def junit_reports(ledger: TestLedger) -> list[Path]:
+    """Every junit report of the ledger's run: the one the stage asked the
+    test command for, then one per declared part beside it,
+    <stem>.<part>.xml (tests-4242.xml, tests-4242.pytest.xml)."""
+    main = ledger.junit_path
+    return [
+        main,
+        *(main.with_name(f"{main.stem}.{part}.xml") for part in ledger.junit_parts),
+    ]
+
+
+def junit_details(ledger: TestLedger) -> JunitDetails:
+    """The run's failed tests and skipped tests' names, report after report
+    in the order of junit_reports. For `report`, long after the evaluation: a
+    report that is gone or no longer a junit report is passed over (the
+    recorded counts stand)."""
+    failed: list[JunitFailure] = []
+    skipped: list[str] = []
+    cases: list[JunitCase] = []
+    for path in junit_reports(ledger):
+        if not path.is_file():
+            continue
+        with contextlib.suppress(ValueError):
+            report = parse_junit(path)
+            failed += report.failed
+            skipped += report.skipped
+            cases += report.cases
+    return JunitDetails(failed=failed, skipped=skipped, cases=cases)
+
+
+# The most failed tests a benchmark row names: a run where everything failed
+# is not a list anyone counts from.
+FAILED_NAMES_LIMIT = 50
+
+
+def _failed_names(ledger: TestLedger, counts: TestCounts | None) -> str | None:
+    """The run's failed tests for its benchmark row: the names in report
+    order joined by ';' (one inside a name written ','), the ones beyond
+    FAILED_NAMES_LIMIT as '(+N more)'. None when no test failed or no
+    report says which."""
+    if counts is None or not counts.failed:
+        return None
+    names = [failure.name.replace(";", ",") for failure in junit_details(ledger).failed]
+    if not names:
+        return None
+    more = len(names) - FAILED_NAMES_LIMIT
+    return ";".join(
+        [*names[:FAILED_NAMES_LIMIT], *([f"(+{more} more)"] if more > 0 else [])]
+    )
+
+
+# The most lines one run's capture patterns keep in its ledger: the ledger is
+# a record to read, the junit reports stay the full text.
+CAPTURE_LIMIT = 200
+
+
+def captured_lines(ledger: TestLedger) -> list[CapturedLine]:
+    """The lines of any test's junit record (its failure's text, its
+    captured output) that one of the ledger's capture patterns is found in,
+    over every report of the run that can be read, in report order and at
+    most CAPTURE_LIMIT of them (a warning says how many matched). A passing
+    test's output is in its junit record and nowhere else — ctest keeps
+    about a kilobyte of it — so this is where a value a test printed about
+    what it measured is kept."""
+    if not ledger.capture:
+        return []
+    patterns = [re.compile(pattern) for pattern in ledger.capture]
+    found: list[CapturedLine] = []
+    for path in junit_reports(ledger):
+        if not path.is_file():
+            continue
+        try:
+            root = ET.parse(path).getroot()
+        except ET.ParseError:
+            continue  # judged by _counts, which logs it
+        for case in root.iter("testcase"):
+            name = case.get("name", "(unnamed)")
+            texts = [
+                *(element.text for element in case if element.tag in _PROBLEMS),
+                case.findtext("system-out"),
+                case.findtext("system-err"),
+            ]
+            found += [
+                CapturedLine(test=name, line=line)
+                for text in texts
+                for line in _lines(text)
+                if any(pattern.search(line) for pattern in patterns)
+            ]
+    if len(found) > CAPTURE_LIMIT:
+        logger.warning(
+            "tests.capture matched %s lines; the first %s are kept in the ledger "
+            "(the junit reports have them all): narrow the patterns",
+            len(found),
+            CAPTURE_LIMIT,
+        )
+    return found[:CAPTURE_LIMIT]
 
 
 def _counts(ledger: TestLedger, out_text: str) -> TestCounts | None:
-    """The run's counts: the junit report's; for a test command that writes
-    none, its pass marker — one test, passed when the output holds the
-    marker. None without either (a killed job) or with an unreadable report
-    (logged)."""
+    """The run's counts: the junit report's, summed over every report of a
+    run with parts; for a test command that writes none, its pass marker —
+    one test, passed when the output holds the marker. None without either
+    (a killed job) or with an unreadable report (logged). None, too, when a
+    declared part is missing (logged): the reports that are there would
+    otherwise speak for a runner that never finished."""
     if ledger.passed_marker is not None:
         passed = int(ledger.passed_marker in out_text)
         return TestCounts(
@@ -124,11 +319,29 @@ def _counts(ledger: TestLedger, out_text: str) -> TestCounts | None:
         )
     if not ledger.junit_path.is_file():
         return None
-    try:
-        return parse_junit(ledger.junit_path)[0]
-    except ValueError as exc:
-        logger.warning("%s; the run is judged without its counts", exc)
-        return None
+    total = passed = failed = skipped = 0
+    seconds = 0.0
+    for path in junit_reports(ledger):
+        if not path.is_file():
+            logger.warning(
+                "%s is missing (a declared part of the run's junit reports); the "
+                "run is judged without its counts",
+                path,
+            )
+            return None
+        try:
+            counts = parse_junit(path).counts
+        except ValueError as exc:
+            logger.warning("%s; the run is judged without its counts", exc)
+            return None
+        total += counts.total
+        passed += counts.passed
+        failed += counts.failed
+        skipped += counts.skipped
+        seconds += counts.ctest_s or 0.0
+    return TestCounts(
+        total=total, passed=passed, failed=failed, skipped=skipped, ctest_s=seconds
+    )
 
 
 # ── launching ────────────────────────────────────────────────────────────────
@@ -172,6 +385,8 @@ def submit(
     timeout_s: int,
     queue_wait_s: int,
     passed_marker: str | None = None,
+    junit_parts: list[str] | None = None,
+    capture: list[str] | None = None,
     resubmit: bool = False,
     build: str | None = None,
     now: Clock | None = None,
@@ -202,7 +417,9 @@ def submit(
         ),
         out_path=tests_root / f"{stem}-{job_id}.out",
         junit_path=tests_root / f"{stem}-{job_id}.xml",
+        junit_parts=list(junit_parts or []),
         passed_marker=passed_marker,
+        capture=list(capture or []),
     )
     write_test_ledger(ledger, tests_root)
     logger.info(
@@ -222,6 +439,8 @@ def record_local(
     toolchain: str | None,
     provenance: TestProvenance,
     passed_marker: str | None = None,
+    junit_parts: list[str] | None = None,
+    capture: list[str] | None = None,
     build: str | None = None,
 ) -> TestLedger:
     """Record a test run made in place (native, docker): the stage script
@@ -240,7 +459,9 @@ def record_local(
         job=None,
         out_path=tests_root / f"{stem}.out",
         junit_path=tests_root / f"{stem}.xml",
+        junit_parts=list(junit_parts or []),
         passed_marker=passed_marker,
+        capture=list(capture or []),
     )
     write_test_ledger(ledger, tests_root)
     return ledger
@@ -338,11 +559,17 @@ def evaluate(
         tests_failed=counts.failed if counts else None,
         tests_skipped=counts.skipped if counts else None,
         ctest_s=counts.ctest_s if counts else None,
+        failed_tests=_failed_names(ledger, counts),
         tests_root=tests_root,
     )
     append_test_benchmarks(tests_root / CONVENTIONS.benchmarks, [row])
     evaluated = ledger.model_copy(
-        update={"evaluated_at": recorded_at, "exit_status": status, "tests": counts}
+        update={
+            "evaluated_at": recorded_at,
+            "exit_status": status,
+            "tests": counts,
+            "captured": captured_lines(ledger),
+        }
     )
     write_test_ledger(evaluated, tests_root)
     return evaluated

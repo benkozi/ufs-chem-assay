@@ -657,8 +657,9 @@ replacing it. The job's files carry its id (`tests-<job id>.out`,
 **native** and **docker** the stage runs the command in place — behind
 `harness.launcher` natively, in the application's image under docker —
 tees it to `tests.out`, then calls `ufs-chem-assay evaluate-tests` and
-exits with the tests' status. `tests.filter` and `tests.parallel` are
-`ctest -R` and `ctest -j`. For CECE the tests need a Debug build with
+exits with the tests' status. `tests.labels`, `tests.filter` and
+`tests.parallel` are `ctest -L` (a regex over the tests' labels, e.g.
+`'^(ci|c96)$'`), `ctest -R` and `ctest -j`. For CECE the tests need a Debug build with
 ESMF and `all` among the targets (above); `config/ursa.yaml` ships with
 them off.
 
@@ -670,11 +671,60 @@ skipped` — and its verdict in `watch`'s exit status. `watch --only tests`
 (or `--only sessions`) watches one kind; after a run of the source,
 build and test stages alone it is the form to use, since no session was
 submitted. `evaluate-tests` is the same evaluation by hand. `report`
-adds one line per test run and, for a run that failed, one issue:
-`tests-failed` with the failed tests' names (up to `--tail`) and the tail
-of the output, or `tests-job-failed` when the job died without a failed
-test to name (a time limit, no junit report). `cancel --tests-root
+adds one line per test run, under it the skipped tests by name
+(`skipped (2): <name>, <name>`, on a green run too: a new skip is
+otherwise only a count that moved), and, for a run that failed, one
+issue: `tests-failed` with the failed tests' names (up to `--tail`), why
+each one failed, and the tail of the output, or `tests-job-failed` when
+the job died without a failed test to name (a time limit, no junit
+report). The why is the test's own junit record: its failure message
+(ctest writes only the word `Failed`, which is left out) and its
+captured output, whole when it is `--tail` lines or fewer and otherwise
+cut to the lines that look like a reason (`error`, `fatal`, `exceeds`,
+`srun:`, ...), each with the line after it, or to its last lines:
+
+```
+  [tests-failed] 1 of 371 tests failed  job 269256925 FAILED exit 8
+    failed (1): log_cece_met_catchem
+      log_cece_met_catchem:
+        | CMake Error at .../tests/log_check.cmake:99 (message):
+        | log_check: value 1639284 exceeds 1200000: below 1200000 cece_met_catchem:
+        | memory per PET max virt [0-9]+ KB phys ([0-9]+) KB \(at end\)
+    .out tail (15):
+```
+
+`tests.capture` is a list of regular expressions for what a test prints
+about what it measured: at the evaluation every line of any test's
+output that one of them is found in is kept in the test ledger
+(`tests.yaml`, `captured:`, at most 200 lines), and `report` shows them
+under the run. A passing test's output is otherwise only in its junit
+record (ctest keeps about a kilobyte of it), so without the key a number
+a passing check printed has to be dug out of the report by hand:
+
+```
+tests ufs-chem-coupling-protos/oneapi  run 01M8...  evaluated (exit 0)  375 passed / 0 failed / 0 skipped  424 s
+  captured (2):
+    log_cece_met_catchem: -- log_check: below 2000000: largest value 839160 in 6 match(es)
+    log_cece_met_catchem_realistic: -- log_check: below 2000000: largest value 961832 in 6 match(es)
+  earlier runs on this root: 3, the last one job 269257267 exit 8, 370 of 371 passed (failed: log_cece_met_catchem), evaluated 2026-12-01 19:40 UTC
+```
+
+The last line is there whenever the tests root's `benchmarks.csv` holds
+an evaluated run other than this one: the root was not fresh, so
+whatever an earlier run left in the checkout and the build tree (run
+directories, logs a program appends to) was there for this one too.
+
+`cancel --tests-root
 <root_dir>/tests/<application>` scancels a queued test job.
+
+An application whose test command runs more than one test runner writes
+one junit report per runner, the further ones beside the first as
+`tests-<job id>.<part>.xml` (the adapter's test plan names the parts;
+`tests.yaml` records them as `junit_parts`). The counts, `ctest_s` and
+the failed tests' names are then those of all the reports together. A
+report that is declared and missing leaves the run without counts,
+exactly as a missing or unreadable single report does: the reports
+that are there do not speak for a runner that never finished.
 
 **Stage outcomes.** `run` records what every stage script it executed or
 skipped came to in `<root_dir>/scripts/stages.yaml`, beside the effective
@@ -699,14 +749,14 @@ nothing. `report` and `watch` read it:
 
 A failed or skipped stage and a stale result make the report's exit 1.
 
-**Applications that are built and tested, never swept.** Two registered
+**Applications that are built and tested, never swept.** Three registered
 applications have no driver, so no suite and no pytest session: a run
 gives them the stages they take part in and skips the rest, saying so
 (`catchem takes no part in the data, harness, resume stage(s)`), and
 anything driver-shaped that names one — a suite file, `pytest
 --application`, `fetch` — is refused (`catchem has no driver suite: it
-takes part in the source, build and test stages only`). Neither builds
-under the docker runtime.
+takes part in the source, build and test stages only`). None of them
+builds under the docker runtime.
 
 - `catchem` (source, build, test): CATChem cloned with its submodules
   (a guard requires MUSICA's), configured with `cmake_args` — by default
@@ -736,6 +786,45 @@ under the docker runtime.
   configure log must show both packages found. The test is the
   executable itself: it writes no junit report, so the run counts as one
   test, passed when its output holds `SMOKE TEST PASSED`.
+- `ufs-chem-coupling-protos` (source, build, test): the coupling
+  prototypes ([ufs-chem-coupling-protos](https://github.com/benkozi/ufs-chem-coupling-protos):
+  CECE, an analytic MET and CATChem under one NUOPC driver), with the
+  CECE and CATChem its submodules pin. The prototypes link both models
+  from build trees, and their repository builds those itself: the build
+  stage is one configure and one build of its superbuild
+  (`superbuild/CMakeLists.txt` there; `cmake_args` are the superbuild's
+  and are forwarded to all three projects, `targets` default `all`).
+  The two models are therefore always built inside the prototypes' own
+  checkout (`<checkout>/build/cece`, `<checkout>/build/catchem`),
+  never taken from the `cece` or `catchem` applications: a `-DCECE_ROOT`
+  or `-DCATCHEM_ROOT` in `cmake_args` is refused, the script unsets
+  both in the environment, and the prototypes' configure log must name
+  the two trees. Before anything is built, each submodule checkout must
+  be at the commit the prototypes record for it (the stage stops with
+  both commits otherwise). The gates follow the build, because the
+  three sub-configures run inside it: `CECE dependency ESMF: system`,
+  `Using system Kokkos`, CATChem's installed-yaml-cpp check, and the
+  section's `configure_gates`, matched over the three logs
+  (`<checkout>/build/logs/<project>-configure.log`). Nothing is fetched
+  at configure or build time, so `build_node: compute` builds
+  everything in two `srun` steps. The source stage does more than
+  clone: it also runs `uv sync --frozen` in the checkout, fetches the
+  FV3 fix files of the prototypes' four mock-data fixtures
+  (`make_mock_data ... --fetch-only`) and copies the three files the
+  Python suite's fixture wants, because the test job has no network.
+  Its tests are both of the repository's suites in one job: `pytest
+  tools/tests` (with its coverage gate), then `ctest` over
+  `build/protos` with `tests.labels`, `tests.filter` and
+  `tests.parallel`; both run whatever the first says. The two junit
+  reports are counted together (`tests-<job id>.xml` and
+  `tests-<job id>.pytest.xml`). `tests.ntasks` is the largest rank
+  count of an MPI test (24 for the `c96` label), `tests.cpus` 1. An
+  argument for the prototypes' own configure travels through the
+  superbuild as `-DPROTOS_CMAKE_ARGS=<argument>` in `cmake_args`;
+  `config/gaea-c7.yaml` raises the prototypes' memory-per-PET ceilings
+  that way (`-DPROTOS_MEMORY_CEILING_HEADROOM_KB=800000`: 2.0 GB where
+  the prototypes' image holds 1.2 GB), because rank 0 holds 0.8 GB more
+  than the other ranks on some C7 runs.
 
 ```yaml
 applications:
@@ -834,7 +923,8 @@ asked for.
 
 `config/gaea-c7.yaml` is the same idea on Gaea C7, for what has been
 built and tested there: one toolchain (`oneapi`: Intel's `icx` / `icpx` /
-`ifx` with cray-mpich, `mpi_launcher: srun`), CECE and CATChem, against the
+`ifx` with cray-mpich, `mpi_launcher: srun`), CECE, CATChem and the
+coupling prototypes, against the
 spack-stack 2.2.0 environment through `modulefiles/ufs_gaeac7.oneapi.lua`.
 Three things in it are particular to the machine. `module_env` pins
 `esmf_ver` and `mapl_ver`, because the environment's default ESMF is a
@@ -853,7 +943,14 @@ environment's yaml-cpp and the build checks that they did. The Kokkos
 smoke project is not in the template. CECE's test job exports
 `PIP_NO_INDEX=1`, which stops the pip fixtures of CECE's Python tests
 from retrying an index a compute node cannot reach; CATChem's tests reach
-no network.
+no network. `ufs-chem-coupling-protos` comes last in the file, after the
+two models (the run takes the applications in the file's order): the
+prototypes' superbuild on a compute node (`build_minutes: 30`, one `srun`
+for all three builds), gated on the same environment packages as CECE,
+and a 24-task test job that runs the Python suite and the CTest tests
+labelled `ci` and `c96` (`tests.labels: '^(ci|c96)$'`; null would add the
+`wm`, `probe`, `profile` and `local` labels). Its `tests.capture` keeps
+what the prototypes' memory-per-PET checks measured (`log_check: below`).
 
 ```bash
 ufs-chem-assay run --config-file=config/gaea-c7.yaml --application cece \
@@ -993,7 +1090,58 @@ no logs), `--write PATH` saves the report as YAML (the `RunReport`
 model), `--quiet` keeps the session lines only. Exit 0 only when every
 selected session is evaluated with exit 0 and nothing is wrong, so a
 script can end with `report` and mean it; the report writes nothing into
-a root. The
+a root.
+
+**A transfer, on another machine.** `report --transfer <payload>` is the
+report of a transfer payload where it is: the `.zip` `transfer` wrote
+(read in place) or the directory it unzips to. It is made now, from the
+payload's own stage record and tests roots, so a payload written by an
+older harness is read with today's report; every path those records
+hold is the remote root's, and each file is read by its name where the
+payload keeps it. Under each test run it adds what the run ran against
+(`ran: commit <7>, harness <7> (<version>), <build type>, <configure
+arguments>`: the checkouts are not at hand to look at) and, for a tests
+root the transferred run did not run, `not this run's` (a payload holds
+every tests root of the remote root, whatever the run selected). It has
+no sessions: a transfer carries no output roots, and the payload's own
+`report.txt` has them. `--against <earlier payload>` then says what
+changed since that one:
+
+```
+changes since .../assay-20261201-1307.zip:
+  ufs-chem-coupling-protos ref: develop -> feature/assay-integration-follow-up
+  tests cece/oneapi: 808 passed / 0 failed / 2 skipped -> 808 passed / 0 failed / 2 skipped
+    harness: a59e98b -> 323b3b4
+    job peak memory: 330312 KB -> 408180 KB (+24%)
+  tests ufs-chem-coupling-protos/oneapi: 370 passed / 1 failed / 0 skipped -> 375 passed / 0 failed / 0 skipped
+    commit: 08eb315 -> 93af18e
+    cmake_args: -DCMAKE_BUILD_TYPE=RelWithDebInfo ... -> -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPROTOS_CMAKE_ARGS=... ...
+    exit: 8 -> 0
+    Slurm state: FAILED -> COMPLETED
+    4 test(s) added: memory_ceiling_default, memory_ceiling_headroom, memory_ceiling_not_a_number, log_check_below_reports
+    log_cece_met_catchem: failed -> passed
+```
+
+First the run configs (each application's `git_url` and `ref`, its test
+job's `ntasks`, `cpus` and `minutes`), then each test run against the
+same tests root of the earlier payload: application and harness commit,
+configure arguments, exit status and Slurm state where they differ;
+wall time and the job's peak memory when they moved by more than a
+tenth; tests added and removed; tests with another result; tests whose
+duration changed by more than five seconds and half again; and the
+captured lines that differ. Both runs are read with the same patterns,
+the newer run's `tests.capture` and then `--capture`: an earlier payload
+from before the run config had a pattern kept nothing, and its junit
+reports still have the lines. A note says when the two payloads hold the
+same run of a root, or when the earlier payload's own run did not run
+it. The exit status is the reported payload's, as for a root.
+`--capture <regex>` (repeatable; with `--root-dir` too) is `tests.capture`
+after the fact: the lines of any test's output that match are read from
+the junit reports now and shown with the ones the run kept. The
+procedure for reading a transfer with these is
+[.agents/skills/read-assay-transfer/](.agents/skills/read-assay-transfer/SKILL.md).
+
+The
 CLI never deletes anything except the harness output root
 (`clean_root`), and never mutates an existing checkout without
 `update_source`. `baselines.store` (`ASSAY_BASELINE_STORE`),
@@ -1056,7 +1204,11 @@ pull`, then `run --watch`), and `ops/assay-transfer.sh <run config>`
 (`transfer --config-file` on the same file) sends the root's logs, records
 and report to the transfer repo.
 `ops/assay` runs any harness command with uv's cache and Pythons in the
-checkout's `.uv/`, for the assay alone; see [ops/](ops/README.md). The gcafs-anthro
+checkout's `.uv/`, for the assay alone; see [ops/](ops/README.md). Reading a
+transfer on another machine (what the run did, why something failed, what
+changed since the last one) is written down as an Agent Skill, for people
+and coding agents alike:
+[.agents/skills/read-assay-transfer/](.agents/skills/read-assay-transfer/SKILL.md). The gcafs-anthro
 configuration is the `gcafs-anthro` session of `config/ursa.yaml` (an
 overlay with the suite, a raised timeout cap, and one task on one bound
 core with the single-thread exports and `--mem=0`; its inputs' Ursa
@@ -1373,16 +1525,22 @@ evaluated run appends one row to `<root_dir>/tests/<application>/benchmarks.csv`
 `platform`, `runtime`, `modulefile`, `build_type`, `cmake_args`,
 `application_commit`, the harness's identity, the Slurm job and its
 accounting, `exit_code`, `wall_s`, the junit counts — `tests_total`,
-`tests_passed`, `tests_failed`, `tests_skipped` — and `ctest_s`, the
-tests' own durations summed).
+`tests_passed`, `tests_failed`, `tests_skipped` — `ctest_s`, the
+tests' own durations summed, and `failed_tests`, the failed tests' names
+joined by `;` (at most 50, then `(+N more)`; empty when none failed);
+over every report of a run that has several). With the names in the
+rows, how often one test fails is a count over the committed file, with
+no junit report at hand:
+`grep -c 'log_cece_met_catchem' src/tests/config/ufs-chem-coupling-protos/tests-benchmarks.csv`.
 `ufs-chem-assay record-benchmarks --tests-root=<root_dir>/tests/<application>`
 appends those rows to the committed per-application file,
 `src/tests/config/<application>/tests-benchmarks.csv`, skipping runs
 already there; `record-benchmarks --transfer <payload>` does it for every
 tests root of one transfer `transfer` wrote (its `.zip`, read in place, or
-the directory it unzips to) ([ops/](ops/README.md)). A tests root's file from before the `build` column still
-reads (the cell empty); the next evaluation there rewrites it with the
-current header, its rows kept, and says so. A regression shows in the whole-run numbers; the run's
+the directory it unzips to) ([ops/](ops/README.md)). A tests root's file from before a column was added (`build`, then `failed_tests`) still
+reads (the cells empty); the next evaluation there rewrites it with the
+current header, its rows kept, and says so. A row recorded from such a
+file has no names: they are not read back out of the junit reports. A regression shows in the whole-run numbers; the run's
 junit report in the tests root has the individual tests.
 
 ## Environment variables

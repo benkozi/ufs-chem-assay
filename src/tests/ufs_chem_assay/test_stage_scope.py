@@ -34,7 +34,7 @@ def _messages(caplog: pytest.LogCaptureFixture) -> list[str]:
 def _run_c7(
     root: Path, mocker: MockerFixture, *args: str, application: str = "all"
 ) -> int:
-    """`run` of the C7 template (CECE and CATChem, no sessions: section, so
+    """`run` of the C7 template (CECE, CATChem and the coupling prototypes, no sessions: section, so
     CECE has its nameless session, without harness.submit_only) with bash
     stubbed to pass."""
     mocker.patch("cli.commands.run.run_bash", return_value=0)
@@ -130,15 +130,20 @@ def test_report_leaves_out_a_session_no_run_started(
     # part of it, so the report does not flag it as not submitted.
     root = tmp_path / "root"
     assert _run_c7(root, mocker, *_C7_RUN) == 0
-    for name, build in (("cece", None), ("catchem", "compute"), ("catchem", "musica")):
+    for name, build in (
+        ("cece", None),
+        ("catchem", "compute"),
+        ("catchem", "musica"),
+        ("ufs-chem-coupling-protos", None),
+    ):
         tests_root = root / "oneapi" / "tests" / name
         _evaluated(tests_root / build if build else tests_root, name, build)
     code, lines = _report(root, caplog)
     assert code == 0
-    assert lines[0].startswith("report: 0 session(s), 3 test run(s), 5 stage(s) ")
+    assert lines[0].startswith("report: 0 session(s), 4 test run(s), 7 stage(s) ")
     assert not any("oneapi/cece" in line for line in lines)
     assert lines[-1] == (
-        "report: no issue in 0 session(s) and 3 test run(s) and 5 stage(s); exit 0"
+        "report: no issue in 0 session(s) and 4 test run(s) and 7 stage(s); exit 0"
     )
 
 
@@ -180,7 +185,7 @@ def test_report_covers_a_dry_run_selection(
     assert _run_c7(root, mocker, *_C7_RUN, "--dry-run") == 0
     code, lines = _report(root, caplog)
     assert code == 1
-    assert lines[0].startswith("report: 0 session(s), 3 test run(s) under ")
+    assert lines[0].startswith("report: 0 session(s), 4 test run(s) under ")
 
 
 # ── watch ───────────────────────────────────────────────────────────────────
@@ -194,13 +199,18 @@ def test_watch_follows_the_test_runs_of_a_run_without_sessions(
     # follows the test runs alone.
     root = tmp_path / "root"
     assert _run_c7(root, mocker, *_C7_RUN) == 0
-    for name, build in (("cece", None), ("catchem", "compute"), ("catchem", "musica")):
+    for name, build in (
+        ("cece", None),
+        ("catchem", "compute"),
+        ("catchem", "musica"),
+        ("ufs-chem-coupling-protos", None),
+    ):
         tests_root = root / "oneapi" / "tests" / name
         _evaluated(tests_root / build if build else tests_root, name, build)
     code, lines = _watch(root, mocker, caplog)
     assert code == 0
     watching = next(line for line in lines if line.startswith("watching "))
-    assert watching.startswith("watching 0 session(s) and 3 test run(s) ")
+    assert watching.startswith("watching 0 session(s) and 4 test run(s) ")
 
 
 def test_watch_with_nothing_started_says_so(

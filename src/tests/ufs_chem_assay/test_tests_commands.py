@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 from pytest_mock import MockerFixture
 
+from applications.base import TestPlan
+from applications.cece.application import CeceApplication
 from benchmarks import SlurmAccounting, read_test_benchmarks_csv
 from cli.main import COMMANDS, Command, main
 from jobs import (
@@ -348,3 +350,41 @@ def test_submit_tests_records_the_pass_marker_of_a_reportless_suite(
     assert ledger.provenance.application_commit is None
     assert "application_commit" not in caplog.text
     assert ledger.provenance.cmake_args == "-DCMAKE_BUILD_TYPE=Release"
+
+
+def test_both_commands_record_the_plans_junit_parts(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    # An application whose test command runs two runners declares the second
+    # report on its plan; both commands carry it to the ledger.
+    plan = TestPlan(
+        requires="build/CTestTestfile.cmake", command="true", junit_parts=["pytest"]
+    )
+    mocker.patch.object(CeceApplication, "test_plan", return_value=plan)
+    mocker.patch("apptests.submit_job", return_value=JobRef("4242", None))
+    mocker.patch("apptests.queue_states", return_value={})
+    slurm_root = _render(tmp_path / "slurm", mocker)
+    assert _submit(slurm_root) == 0
+    assert read_test_ledger(slurm_root / "tests" / "cece").junit_parts == ["pytest"]
+    assert read_test_ledger(slurm_root / "tests" / "cece").capture == []
+    local_root = _render(
+        tmp_path / "local",
+        mocker,
+        "local.yaml",
+        {
+            "applications.cece.targets": ["all"],
+            "applications.cece.tests": {"enabled": True, "capture": ["Init"]},
+        },
+    )
+    tests_root = local_root / "tests" / "cece"
+    tests_root.mkdir(parents=True)
+    (tests_root / "tests.out").write_text("tic: 2026-11-16T12:00:00Z\n")
+    (tests_root / "tests.xml").write_text(_PASSING)
+    (tests_root / "tests.pytest.xml").write_text(_PASSING)
+    assert _evaluate(local_root, "--exit-status=0") == 0
+    ledger = read_test_ledger(tests_root)
+    assert ledger.junit_parts == ["pytest"]
+    # The section's capture patterns travel the same way (tests.capture).
+    assert ledger.capture == ["Init"]
+    assert ledger.tests is not None
+    assert ledger.tests.total == 6

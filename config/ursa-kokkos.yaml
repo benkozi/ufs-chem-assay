@@ -75,6 +75,7 @@ applications:  # one section per application in the run, keyed by adapter name
     build_minutes: 10
     tests:  # ctest, one Slurm job: ctest on the node, each MPI test launching its own ranks
       enabled: true
+      labels:  # ctest -L regex over the tests' labels; null = every label
       filter:  # ctest -R regex; null = every test
       parallel:  # ctest -j N; null = one at a time
       ntasks: 4  # the largest MPI rank count a test asks for
@@ -99,6 +100,7 @@ applications:  # one section per application in the run, keyed by adapter name
     build_minutes: 10
     tests:
       enabled: true
+      labels:
       filter:
       parallel:
       ntasks: 1  # every CATChem test is single-rank

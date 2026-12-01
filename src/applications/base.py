@@ -366,6 +366,13 @@ class TestsSection(StrictModel):
             "it; false: the driver alone is built and there is no test stage"
         ),
     )
+    labels: str | None = Field(
+        default=None,
+        description=(
+            "Run only the tests with a label matching this regex (ctest -L), "
+            "e.g. '^(ci|c96)$'; null: every label, and tests without one"
+        ),
+    )
     filter: str | None = Field(
         default=None,
         description="Run only the tests matching this regex (ctest -R); null: all",
@@ -401,10 +408,37 @@ class TestsSection(StrictModel):
         ),
     )
 
+    capture: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Regular expressions searched for in every test's captured output "
+            "when the run is evaluated: the matching lines are kept in the test "
+            "ledger and shown by `report` under the run. For a value a test "
+            "prints about what it measured, e.g. 'log_check: below': a passing "
+            "test's output is otherwise only in its junit record"
+        ),
+    )
+
     @field_validator("env", mode="before")
     @classmethod
     def _env_as_exports(cls, value: object) -> object:
         return _as_exports(value, "tests.env")
+
+    @field_validator("capture")
+    @classmethod
+    def _capture_patterns_compile(cls, value: list[str]) -> list[str]:
+        for pattern in value:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(
+                    f"tests.capture: {pattern!r} is not a regular expression ({exc})"
+                ) from exc
+        return value
+
+
+# A further junit report's name, between the report's stem and .xml.
+_JUNIT_PART = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 
 class TestPlan(StrictModel):
@@ -435,6 +469,30 @@ class TestPlan(StrictModel):
             "counts as one test, passed when the output holds it"
         ),
     )
+    junit_parts: list[str] = Field(
+        default_factory=list,
+        description=(
+            "For a test command that runs more than one test runner: the names of "
+            "the further junit reports it writes beside the one the stage asked "
+            "for, each <that report's stem>.<part>.xml (tests-<job>.pytest.xml "
+            "for the part `pytest`). The run's counts are the sum over all of "
+            "them, and a declared report that is missing leaves the run without "
+            "counts"
+        ),
+    )
+
+    @field_validator("junit_parts")
+    @classmethod
+    def _parts_are_file_name_words(cls, value: list[str]) -> list[str]:
+        for part in value:
+            if not _JUNIT_PART.fullmatch(part):
+                raise ValueError(
+                    f"junit_parts: {part!r} is not a part name (lower-case "
+                    "letters, digits and dashes: it names a file)"
+                )
+        if len(set(value)) != len(value):
+            raise ValueError(f"junit_parts: {value} names a part twice")
+        return value
 
 
 # A build variant's name: it names a directory (build-<name>) and a script.

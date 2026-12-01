@@ -97,14 +97,17 @@ def handler(args: argparse.Namespace) -> int:
                     f"{config.runtime.value} runtime: the test command's exit "
                     "status (the rendered test stage passes it)"
                 )
-            plan = app.test_plan(config.applications[app.name], "junit")
+            section = config.applications[app.name]
+            plan = app.test_plan(section, "junit")
             apptests.record_local(
                 tests_root,
                 application=app.name,
                 toolchain=config.toolchain,
-                build=config.applications[app.name].build_name,
+                build=section.build_name,
                 provenance=provenance_for_tests(config, app),
                 passed_marker=plan.passed_marker if plan else None,
+                junit_parts=plan.junit_parts if plan else None,
+                capture=section.tests.capture,
             )
             ledger = apptests.evaluate(tests_root, exit_status=args.exit_status)
     except ValueError as exc:

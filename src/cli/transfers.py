@@ -1,0 +1,468 @@
+"""A transfer payload read on another machine than the one that ran: what
+`ufs-chem-assay transfer` wrote — <name>.zip, or the directory it unzips to
+— opened where it is, its tests roots found, and its report made from its
+own records (`report --transfer`).
+
+Every path a payload's records hold is the remote root's: a stage's log, a
+test run's output and junit report. Each is read by its name where the
+payload keeps it (logs/, the tests root), never where the record says.
+The payload's run config is read as plain YAML and never validated: a
+payload outlives the harness version that wrote it.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import zipfile
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+import yaml
+from pydantic import Field
+
+from applications.base import Stage
+from apptests import JunitCase, captured_lines, junit_details
+from benchmarks import TestBenchmarkRow, read_test_benchmarks_csv
+from cli.run_report import (
+    Issue,
+    RunReport,
+    TestsSummary,
+    short_commit,
+    summarize_tests,
+)
+from cli.sessions import lane_outcomes, stage_summaries
+from cli.stage_outcomes import StageRecord, read_stage_record
+from jobs import CapturedLine, TestLedger, read_test_ledger
+from models.base import StrictModel
+from models.conventions import CONVENTIONS
+
+# Where a transfer keeps its report (cli/commands/transfer.REPORT).
+REPORT = "report.txt"
+
+
+@contextmanager
+def opened(payload: Path) -> Iterator[tuple[Path, str]]:
+    """The payload as a directory, and what to call that directory in a
+    log: a directory is itself; a .zip is unpacked into a scratch directory
+    that is removed afterwards (the archive is only read) and called
+    <archive>:<name>. ValueError when it is neither a zip file with one top
+    directory nor a transfer directory."""
+    if payload.is_dir():
+        yield _checked(payload.resolve(), str(payload.resolve()))
+        return
+    archive = payload.resolve()
+    if not archive.is_file():
+        raise ValueError(f"{archive} does not exist")
+    try:
+        zf = zipfile.ZipFile(archive)
+    except zipfile.BadZipFile:
+        raise ValueError(f"{archive} is not a zip file") from None
+    with zf, tempfile.TemporaryDirectory() as scratch:
+        tops = sorted({name.split("/", 1)[0] for name in zf.namelist()})
+        if len(tops) != 1:
+            raise ValueError(
+                f"{archive} is not a transfer payload: it must hold one top "
+                f"directory (it holds {', '.join(tops)})"
+            )
+        zf.extractall(scratch)  # strips absolute paths and `..`
+        yield _checked(Path(scratch) / tops[0], f"{archive}:{tops[0]}")
+
+
+def _checked(transfer: Path, label: str) -> tuple[Path, str]:
+    if not (transfer / "scripts" / CONVENTIONS.effective_config).is_file():
+        raise ValueError(
+            f"{label} is not a transfer directory (no scripts/"
+            f"{CONVENTIONS.effective_config}): pass the payload "
+            "`ufs-chem-assay transfer` wrote, or the directory it unzips to"
+        )
+    return transfer, label
+
+
+def roots_with_tests(transfer: Path) -> list[Path]:
+    """Every tests root of a transfer that has a ledger and rows, sorted:
+    [<toolchain>/]tests/<application>[/<build>], a root without toolchains
+    and one with."""
+    return sorted(
+        ledger.parent
+        for pattern in (
+            "tests/*/" + CONVENTIONS.test_ledger,
+            "tests/*/*/" + CONVENTIONS.test_ledger,
+            "*/tests/*/" + CONVENTIONS.test_ledger,
+            "*/tests/*/*/" + CONVENTIONS.test_ledger,
+        )
+        for ledger in transfer.glob(pattern)
+        if (ledger.parent / CONVENTIONS.benchmarks).is_file()
+    )
+
+
+def run_config(transfer: Path) -> dict[str, object]:
+    """The payload's effective run config as plain YAML; empty when it is
+    not a mapping."""
+    with open(transfer / "scripts" / CONVENTIONS.effective_config) as f:
+        raw = yaml.safe_load(f)
+    return raw if isinstance(raw, dict) else {}
+
+
+def stage_record(transfer: Path) -> StageRecord:
+    """The payload's stage record with each log where the payload has it."""
+    record = read_stage_record(transfer / "scripts")
+    return StageRecord(
+        outcomes={
+            script: outcome.model_copy(
+                update={
+                    "log": (
+                        None
+                        if outcome.log is None
+                        else transfer / "logs" / outcome.log.name
+                    )
+                }
+            )
+            for script, outcome in record.outcomes.items()
+        }
+    )
+
+
+def _last_run(record: StageRecord) -> str | None:
+    """The run id of the stage that started last: the transfer's own run."""
+    if not record.outcomes:
+        return None
+    return max(record.outcomes.values(), key=lambda o: o.started_at).run_id
+
+
+def summaries_of_tests(
+    transfer: Path, record: StageRecord, *, tail: int, capture: Sequence[str] = ()
+) -> list[TestsSummary]:
+    """One summary per tests root of the payload, each from its own ledger
+    (which names the application, toolchain and build) and the files beside
+    it. A root whose test stage the record's last run did not run is marked
+    carried over: the payload holds every tests root of the remote root,
+    whatever the run that was transferred selected."""
+    last = _last_run(record)
+    summaries: list[TestsSummary] = []
+    for root in roots_with_tests(transfer):
+        try:
+            ledger = read_test_ledger(root)
+        except ValueError:
+            # summarize_tests reports it as not evaluated, with the reason.
+            application, toolchain, build = root.name, None, None
+        else:
+            application, toolchain, build = (
+                ledger.application,
+                ledger.toolchain,
+                ledger.build,
+            )
+        lane = lane_outcomes(record, toolchain, application, build)
+        tested = lane.get(Stage.TEST)
+        summary = summarize_tests(
+            root,
+            application=application,
+            toolchain=toolchain,
+            build=build,
+            tail=tail,
+            lane=lane,
+            relocated=True,
+            capture=capture,
+        )
+        summaries.append(
+            summary.model_copy(
+                update={"carried_over": tested is not None and tested.run_id != last}
+            )
+        )
+    return summaries
+
+
+def _named(issues: list[Issue], transfer: Path, label: str) -> list[Issue]:
+    """The issues with their paths under the payload's name: a zip is read
+    in a scratch directory that is gone when the report is read, so a path
+    there is shown as <archive>:<name>/<path>."""
+    return [
+        issue.model_copy(
+            update={
+                "paths": [
+                    Path(label) / path.relative_to(transfer)
+                    if path.is_relative_to(transfer)
+                    else path
+                    for path in issue.paths
+                ]
+            }
+        )
+        for issue in issues
+    ]
+
+
+def report(
+    transfer: Path,
+    label: str,
+    shown: Path,
+    *,
+    tail: int,
+    capture: Sequence[str] = (),
+) -> RunReport:
+    """The report of a payload: its stages (every lane the stage record
+    has) and its test runs. No sessions: a transfer carries no output
+    roots. `transfer` and `label` are what `opened` gave; `shown` is the
+    payload as the user named it."""
+    record = stage_record(transfer)
+    lanes = list(
+        dict.fromkeys(
+            (outcome.toolchain, outcome.application, outcome.build)
+            for outcome in record.outcomes.values()
+        )
+    )
+    return RunReport(
+        root_dir=shown,
+        generated_at=datetime.now(UTC),
+        sessions=[],
+        tests=[
+            summary.model_copy(
+                update={"issues": _named(summary.issues, transfer, label)}
+            )
+            for summary in summaries_of_tests(
+                transfer, record, tail=tail, capture=capture
+            )
+        ],
+        stages=[
+            stage.model_copy(update={"issues": _named(stage.issues, transfer, label)})
+            for stage in stage_summaries(record, lanes, tail=tail)
+        ],
+    )
+
+
+# ── what changed since an earlier payload ────────────────────────────────────
+
+# The run-config keys compared per application: where its source came from,
+# and its test job's size.
+_SOURCE_KEYS = ("git_url", "ref")
+_JOB_KEYS = ("ntasks", "cpus", "minutes")
+# A whole run's wall time or peak memory is said to have changed beyond this
+# fraction; one test's duration beyond both of these.
+_RUN_MARGIN = 0.10
+_TEST_SECONDS = 5.0
+_TEST_FACTOR = 1.5
+
+
+class TransferRun(StrictModel):
+    """One tests root of a payload, as much of it as two payloads are
+    compared by."""
+
+    ledger: TestLedger = Field(description="The run's ledger, its paths in the payload")
+    row: TestBenchmarkRow | None = Field(
+        description="The run's benchmark row; None when the root's rows lack it"
+    )
+    cases: list[JunitCase] = Field(description="Every test of the run's junit reports")
+    carried_over: bool = Field(
+        description="The payload's last run did not run these tests"
+    )
+
+
+def _label(ledger: TestLedger) -> str:
+    parts = [ledger.application, ledger.toolchain, ledger.build]
+    return "tests " + "/".join(part for part in parts if part)
+
+
+def runs(transfer: Path) -> dict[str, TransferRun]:
+    """The payload's test runs by the label the report gives them. A root
+    whose ledger cannot be read has nothing to compare and is left out (the
+    report says what is wrong with it)."""
+    record = stage_record(transfer)
+    last = _last_run(record)
+    found: dict[str, TransferRun] = {}
+    for root in roots_with_tests(transfer):
+        try:
+            ledger = read_test_ledger(root)
+            rows = read_test_benchmarks_csv(root / CONVENTIONS.benchmarks)
+        except ValueError:
+            continue
+        ledger = ledger.model_copy(
+            update={
+                "out_path": root / ledger.out_path.name,
+                "junit_path": root / ledger.junit_path.name,
+            }
+        )
+        tested = lane_outcomes(
+            record, ledger.toolchain, ledger.application, ledger.build
+        ).get(Stage.TEST)
+        found[_label(ledger)] = TransferRun(
+            ledger=ledger,
+            row=next((r for r in rows if r.run_id == ledger.run_id), None),
+            cases=junit_details(ledger).cases,
+            carried_over=tested is not None and tested.run_id != last,
+        )
+    return found
+
+
+def _mapping(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _config_changes(new: dict[str, object], old: dict[str, object]) -> list[str]:
+    """Per application, in the newer config's order: the source keys and the
+    test job's size where the two effective configs differ."""
+    new_apps, old_apps = (
+        _mapping(new.get("applications")),
+        _mapping(old.get("applications")),
+    )
+    lines: list[str] = []
+    for name in dict.fromkeys([*new_apps, *old_apps]):
+        now, was = _mapping(new_apps.get(name)), _mapping(old_apps.get(name))
+        pairs = [(key, was.get(key), now.get(key)) for key in _SOURCE_KEYS]
+        now_tests, was_tests = _mapping(now.get("tests")), _mapping(was.get("tests"))
+        pairs += [
+            (f"tests.{key}", was_tests.get(key), now_tests.get(key))
+            for key in _JOB_KEYS
+        ]
+        lines += [
+            f"  {name} {key}: {before} -> {after}"
+            for key, before, after in pairs
+            if before != after
+        ]
+    return lines
+
+
+def _counts(run: TransferRun) -> str:
+    counts = run.ledger.tests
+    if counts is None:
+        return "no junit report"
+    return f"{counts.passed} passed / {counts.failed} failed / {counts.skipped} skipped"
+
+
+def _names(names: list[str], tail: int) -> str:
+    shown = names[:tail] if tail > 0 else []
+    more = len(names) - len(shown)
+    return ", ".join([*shown, *([f"and {more} more"] if more else [])])
+
+
+def _moved(
+    what: str, unit: str, before: float | None, after: float | None
+) -> list[str]:
+    if not before or not after or abs(after - before) / before <= _RUN_MARGIN:
+        return []
+    return [
+        (
+            f"{what}: {before:.0f} {unit} -> {after:.0f} {unit} "
+            f"({(after - before) / before:+.0%})"
+        )
+    ]
+
+
+def _captured(run: TransferRun, patterns: list[str]) -> list[CapturedLine]:
+    """The lines `patterns` are found in, over the run's junit reports: the
+    ledger's own when it kept exactly these, read from the reports now
+    otherwise (a ledger from before the run config had a pattern kept
+    nothing, and its reports still have the lines)."""
+    if patterns == run.ledger.capture:
+        return run.ledger.captured
+    return captured_lines(run.ledger.model_copy(update={"capture": patterns}))
+
+
+def _run_changes(
+    run: TransferRun, before: TransferRun, tail: int, capture: Sequence[str] = ()
+) -> list[str]:
+    """What differs between two runs of one tests root, the general before
+    the particular: what they ran against, how they ended, which tests came
+    and went, changed result or took much longer or shorter, and what the
+    capture patterns kept. Both runs are read with the same patterns, the
+    newer run's own and then `capture`: one question, asked of both."""
+    notes: list[str] = []
+    if before.carried_over:
+        job = before.ledger.job
+        which = (
+            f"job {job.job_id}'s"
+            if job is not None
+            else f"run {before.ledger.run_id}'s"
+        )
+        notes.append(
+            "the earlier transfer's own run did not run these tests: its numbers "
+            f"are {which}, from a run before it"
+        )
+    if run.ledger.run_id == before.ledger.run_id:
+        return [*notes, "the same run in both transfers: nothing to compare"]
+    found: list[str] = []
+    ran, had = run.ledger.provenance, before.ledger.provenance
+    for what, was, now in (
+        (
+            "commit",
+            short_commit(had.application_commit),
+            short_commit(ran.application_commit),
+        ),
+        ("harness", short_commit(had.harness_commit), short_commit(ran.harness_commit)),
+        ("cmake_args", had.cmake_args, ran.cmake_args),
+        ("exit", before.ledger.exit_status, run.ledger.exit_status),
+        (
+            "Slurm state",
+            before.row.slurm_state if before.row else None,
+            run.row.slurm_state if run.row else None,
+        ),
+    ):
+        if was != now:
+            found.append(f"{what}: {was} -> {now}")
+    if run.row is not None and before.row is not None:
+        found += _moved("wall time", "s", before.row.wall_s, run.row.wall_s)
+        found += _moved(
+            "job peak memory", "KB", before.row.max_rss_kb, run.row.max_rss_kb
+        )
+    now_cases = {case.key: case for case in run.cases}
+    was_cases = {case.key: case for case in before.cases}
+    added = [key for key in now_cases if key not in was_cases]
+    removed = [key for key in was_cases if key not in now_cases]
+    if added:
+        found.append(f"{len(added)} test(s) added: {_names(added, tail)}")
+    if removed:
+        found.append(f"{len(removed)} test(s) removed: {_names(removed, tail)}")
+    both = [key for key in now_cases if key in was_cases]
+    found += [
+        f"{key}: {was_cases[key].state} -> {now_cases[key].state}"
+        for key in both
+        if was_cases[key].state != now_cases[key].state
+    ]
+    for key in both:
+        was_s, now_s = was_cases[key].seconds, now_cases[key].seconds
+        if abs(now_s - was_s) > _TEST_SECONDS and (
+            now_s > _TEST_FACTOR * was_s or was_s > _TEST_FACTOR * now_s
+        ):
+            found.append(f"{key}: {was_s:.1f} s -> {now_s:.1f} s")
+    patterns = [*run.ledger.capture, *capture]
+    kept: dict[str, list[str]] = {}
+    for captured in _captured(before, patterns):
+        kept.setdefault(captured.test, []).append(captured.line)
+    seen: dict[str, int] = {}
+    for captured in _captured(run, patterns):
+        index = seen.get(captured.test, 0)
+        seen[captured.test] = index + 1
+        earlier = kept.get(captured.test, [])
+        if index < len(earlier) and earlier[index] != captured.line:
+            found.append(
+                f"captured {captured.test}: {earlier[index]} -> {captured.line}"
+            )
+    return [
+        *notes,
+        *(found or ["no change in commits, arguments, results or durations"]),
+    ]
+
+
+def changes(
+    new: Path, old: Path, old_shown: Path, *, tail: int, capture: Sequence[str] = ()
+) -> list[str]:
+    """What changed between two payloads, as lines: the run configs (refs,
+    test job sizes), then each tests root of the newer one against the same
+    root of the earlier one, then the roots only the earlier one has.
+    `old_shown` is the earlier payload as the user named it; `capture`,
+    more patterns than each newer run's own, for the captured lines."""
+    lines = [f"changes since {old_shown}:"]
+    lines += _config_changes(run_config(new), run_config(old)) or [
+        "  refs and test job sizes: unchanged"
+    ]
+    now, was = runs(new), runs(old)
+    for label, run in now.items():
+        before = was.get(label)
+        if before is None:
+            lines.append(f"  {label}: not in the earlier transfer")
+            continue
+        lines.append(f"  {label}: {_counts(before)} -> {_counts(run)}")
+        lines += [f"    {note}" for note in _run_changes(run, before, tail, capture)]
+    lines += [
+        f"  {label}: only in the earlier transfer" for label in was if label not in now
+    ]
+    return lines

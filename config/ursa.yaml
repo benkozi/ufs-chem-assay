@@ -37,12 +37,14 @@ applications:  # one section per application in the run, keyed by adapter name
     build_minutes: 10  # build_node: compute only: the time limit of each compile srun
     tests:  # CECE's own unit tests (ctest), one Slurm job; `watch` evaluates it, `report` summarizes it
       enabled: false  # true needs -DCMAKE_BUILD_TYPE=Debug and -DENABLE_ESMF=ON in cmake_args, and targets: [all]
+      labels:  # ctest -L regex over the tests' labels; null = every label
       filter:  # ctest -R regex; null = every test
       parallel:  # ctest -j N; null = one at a time
       ntasks: 4  # the test job's sbatch -n: the largest MPI rank count a test asks for
       cpus: 8  # the test job's sbatch -c
       minutes: 5  # the test job's time limit
       env: {}  # exported inside the test job before ctest, e.g. I_MPI_HYDRA_BOOTSTRAP: fork
+      capture: []  # regexes: matching lines of any test's output are kept in the test ledger and shown by `report`
     builds: {}  # named build variants, each an overlay with its own build-<name> directory; none: one build
 data:  # the data stage runs `ufs-chem-assay fetch` for the selected suites' inputs, then:
   warm_cartopy: true  # fetch the plots' Natural Earth coastlines and borders on the login node

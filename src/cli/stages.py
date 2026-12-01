@@ -205,11 +205,15 @@ def cmake_stage(
     gates: list[str],
     default_probe: str,
     offline: OfflineBuild | None = None,
+    prepare: list[str] | None = None,
 ) -> list[str]:
     """The build stage of a CMake application, in the three shapes of
     build_node. Always first: the node, the module block (`module_dir` is
     the checkout whose own modulefiles are the default path), the toolchain
-    probe, the build directory. Then, on the login node: one configure with
+    probe, the build directory, and `prepare`: the application's own lines
+    for the environment the configure and the build run in (they come after
+    the module load, so they can undo what it exported, and the compute
+    node's srun steps inherit them). Then, on the login node: one configure with
     `cmake_args`, teed to <build>/configure.log, the `gates` (shell lines
     over that log), the build. On a compute node: the configure and the
     build as two srun steps (two allocations, never one spanning both) in
@@ -246,6 +250,7 @@ def cmake_stage(
         *module_block(config, module_dir, section),
         toolchain_probe(section, default_probe),
         f"mkdir -p {q(build)}",
+        *(prepare or []),
     ]
     if not launcher:
         return [
@@ -279,11 +284,13 @@ def cmake_stage(
 def ctest_plan(tests: TestsSection, junit: str, build_dir: str = "build") -> TestPlan:
     """A CMake application's own tests: ctest over the build directory
     (`build_dir`, under the checkout: build, or build-<variant>), from the
-    checkout root, with the section's filter and parallelism. Every MPI
-    test launches its own ranks (the launcher is baked in at configure
+    checkout root, with the section's labels, filter and parallelism. Every
+    MPI test launches its own ranks (the launcher is baked in at configure
     time), so ctest itself is never behind one."""
     words = ["ctest", "--test-dir", build_dir, "--output-on-failure"]
     words += ["--output-junit", junit]
+    if tests.labels is not None:
+        words += ["-L", q(tests.labels)]
     if tests.filter is not None:
         words += ["-R", q(tests.filter)]
     if tests.parallel is not None:

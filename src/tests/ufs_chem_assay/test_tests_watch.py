@@ -5,6 +5,7 @@ line and issues from the tests root's files; the scancel; the committed
 per-application rows. Slurm is mocked; ledgers, reports and rows are real."""
 
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,9 +13,19 @@ import pytest
 import yaml
 from pytest_mock import MockerFixture
 
+from apptests import JunitFailure, evaluate
 from benchmarks import SlurmAccounting, read_test_benchmarks_csv
 from cli.main import main
-from cli.run_report import IssueKind, SessionState, summarize_tests
+from cli.run_report import (
+    FailureReason,
+    IssueKind,
+    RunReport,
+    SessionState,
+    TestsSummary,
+    reason_lines,
+    render,
+    summarize_tests,
+)
 from jobs import (
     TestJob,
     TestLedger,
@@ -449,6 +460,374 @@ def test_report_names_the_failed_tests_and_tails_the_output(
     assert tests["application"] == "cece"
     assert tests["issues"][0]["kind"] == "tests-failed"
     assert tests["issues"][0]["failed_tests"] == ["CeceIo.Write"]
+
+
+def test_report_names_the_failed_tests_of_every_report(
+    rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Two runners, two reports: the failed names of both, and both paths.
+    _submitted(rendered, junit_parts=["pytest"])
+    _finish(rendered, _FAILING)
+    root = _tests_root(rendered)
+    (root / "tests-4242.pytest.xml").write_text(
+        '<testsuites><testsuite><testcase name="test_b"><failure/></testcase>'
+        '<testcase name="test_a" time="1"/></testsuite></testsuites>'
+    )
+    _accounting(mocker, state="FAILED", exit_code=8)
+    mocker.patch("apptests.queue_states", return_value={})
+    assert main(["evaluate-tests", f"--root-dir={rendered}", "--application=cece"]) == 0
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _report(rendered, "--only", "tests", "--tail", "3") == 1
+    messages = _messages(caplog)
+    assert "  [tests-failed] 2 of 5 tests failed  job 4242 FAILED exit 8" in messages
+    assert "    failed (2): CeceIo.Write, test_b" in messages
+    assert (
+        f"    see: {root}/tests-4242.out, {root}/tests-4242.xml, "
+        f"{root}/tests-4242.pytest.xml"
+    ) in messages
+
+
+# A ctest failure as C7 wrote one: the message is the bare word, the reason
+# is in the captured output, and the line that says what was measured follows
+# the error line.
+_LOG_CHECK = (
+    "CMake Error at tests/log_check.cmake:99 (message):\n"
+    "  log_check: value 1639284 exceeds 1200000: below 1200000 run:\n"
+    "  memory per PET max virt [0-9]+ KB\n"
+)
+_FAILING_WITH_REASONS = (
+    "<testsuite>"
+    '<testcase name="CeceCore.Init" time="1.5"/>'
+    '<testcase name="log_check" time="0.4" status="fail">'
+    f'<failure message="Failed"/><system-out>{_LOG_CHECK}</system-out></testcase>'
+    '<testcase name="ring_np24" time="0" status="fail"><failure message="Failed"/>'
+    "<system-out>"
+    + "".join(f"step {i} ok\n" for i in range(20))
+    + "srun: error: Unable to create step for job 4242\nthe line after\n"
+    + "".join(f"more {i}\n" for i in range(20))
+    + "</system-out></testcase>"
+    '<testcase name="CeceMpi.Four" status="notrun"><skipped/></testcase>'
+    '<testcase name="CeceMpi.Six" status="disabled"/>'
+    "</testsuite>"
+)
+
+
+def render_tests(summary: TestsSummary, *, tail: int | None) -> list[str]:
+    """One test run's lines of a report: between the header and the verdict."""
+    report = RunReport(
+        root_dir=None, generated_at=datetime.now(UTC), sessions=[], tests=[summary]
+    )
+    return render(report, tail=tail)[1:-1]
+
+
+def _evaluated(
+    rendered: Path, mocker: MockerFixture, junit: str, *, failed: bool = True
+) -> None:
+    _submitted(rendered)
+    _finish(rendered, junit)
+    if failed:
+        _accounting(mocker, state="FAILED", exit_code=8)
+    else:
+        _accounting(mocker)
+    mocker.patch("apptests.queue_states", return_value={})
+    assert main(["evaluate-tests", f"--root-dir={rendered}", "--application=cece"]) == 0
+
+
+def test_report_says_why_each_test_failed(
+    rendered: Path,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    _evaluated(rendered, mocker, _FAILING_WITH_REASONS)
+    written = tmp_path / "report.yaml"
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _report(rendered, "--only", "tests", f"--write={written}") == 1
+    messages = _messages(caplog)
+    start = messages.index("    failed (2): log_check, ring_np24")
+    # A short output whole, ctest's bare "Failed" left out; a long one cut to
+    # the line that looks like a reason and the line after it, with what was
+    # left behind. Then the job's output, as before.
+    assert messages[start + 1 : start + 10] == [
+        "      log_check:",
+        "        | CMake Error at tests/log_check.cmake:99 (message):",
+        "        | log_check: value 1639284 exceeds 1200000: below 1200000 run:",
+        "        | memory per PET max virt [0-9]+ KB",
+        "      ring_np24:",
+        "        | srun: error: Unable to create step for job 4242",
+        "        | the line after",
+        "        | (42 lines of output in the junit report)",
+        "    .out tail (15):",
+    ]
+    (tests,) = yaml.safe_load(written.read_text())["tests"]
+    (issue,) = tests["issues"]
+    assert issue["failed_tests"] == ["log_check", "ring_np24"]
+    assert [reason["name"] for reason in issue["reasons"]] == ["log_check", "ring_np24"]
+    assert issue["reasons"][0]["lines"][1].startswith("log_check: value 1639284")
+
+
+def test_report_bounds_the_reasons_by_the_tail(
+    rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    _evaluated(rendered, mocker, _FAILING_WITH_REASONS)
+    # --tail 1: one failed test named, its three-line output cut to its one
+    # telling line.
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _report(rendered, "--only", "tests", "--tail", "1") == 1
+    messages = _messages(caplog)
+    start = messages.index("    failed (1): log_check")
+    assert messages[start + 1 : start + 5] == [
+        "      log_check:",
+        "        | CMake Error at tests/log_check.cmake:99 (message):",
+        "        | (3 lines of output in the junit report)",
+        "    .out tail (1):",
+    ]
+    # --tail 0: no names, no reasons, no output; --quiet: no issue block.
+    for flag in (("--tail", "0"), ("--quiet",)):
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+            assert _report(rendered, "--only", "tests", *flag) == 1
+        messages = _messages(caplog)
+        assert not any("log_check" in m or "skipped (" in m for m in messages)
+
+
+def test_report_names_a_failed_test_without_a_reason_only_once(
+    rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A junit record with no message and no output has nothing to add.
+    _evaluated(rendered, mocker, _FAILING)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _report(rendered, "--only", "tests") == 1
+    messages = _messages(caplog)
+    start = messages.index("    failed (1): CeceIo.Write")
+    assert messages[start + 1] == "    .out tail (15):"
+    (issue,) = summarize_tests(_tests_root(rendered), application="cece").issues
+    assert issue.reasons == []
+
+
+def test_report_names_the_skipped_tests(
+    rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    # On a green run too: a new skip is otherwise only a count that moved.
+    _evaluated(
+        rendered,
+        mocker,
+        _FAILING_WITH_REASONS.replace(
+            ' status="fail"><failure message="Failed"/>', ">"
+        ),
+        failed=False,
+    )
+    summary = summarize_tests(_tests_root(rendered), application="cece")
+    assert summary.ok
+    assert summary.skipped_tests == ["CeceMpi.Four", "CeceMpi.Six"]
+    # The renderer's own cap, over what the summary kept.
+    assert render_tests(summary, tail=1)[1] == "  skipped (2): CeceMpi.Four, and 1 more"
+    assert len(render_tests(summary, tail=0)) == 1
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _report(rendered, "--only", "tests") == 0
+    messages = _messages(caplog)
+    line = next(i for i, m in enumerate(messages) if m.startswith("tests cece  run"))
+    assert "3 passed / 0 failed / 2 skipped" in messages[line]
+    assert messages[line + 1] == "  skipped (2): CeceMpi.Four, CeceMpi.Six"
+    # Capped like everything else the report lists, with what was left out.
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _report(rendered, "--only", "tests", "--tail", "1") == 0
+    assert "  skipped (2): CeceMpi.Four, and 1 more" in _messages(caplog)
+    # A report gone since the evaluation: the count stands, without names.
+    (_tests_root(rendered) / "tests-4242.xml").unlink()
+    assert (
+        summarize_tests(_tests_root(rendered), application="cece").skipped_tests == []
+    )
+
+
+# Two passing tests that print what they measured, as the prototypes' log
+# checks do.
+_MEASURING = (
+    "<testsuite>"
+    '<testcase name="log_c48" time="0.2"><system-out>'
+    "-- log_check: below 2000000: largest value 839160 in 6 match(es)\n"
+    "-- log_check: 28 check(s) passed\n</system-out></testcase>"
+    '<testcase name="log_realistic" time="0.3"><system-out>'
+    "-- log_check: below 2000000: largest value 961832 in 6 match(es)\n"
+    "</system-out></testcase>"
+    "</testsuite>"
+)
+
+
+def test_report_shows_what_the_capture_patterns_kept(
+    rendered: Path,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    _submitted(rendered, capture=["log_check: below"])
+    _finish(rendered, _MEASURING)
+    _accounting(mocker)
+    mocker.patch("apptests.queue_states", return_value={})
+    assert main(["evaluate-tests", f"--root-dir={rendered}", "--application=cece"]) == 0
+    written = tmp_path / "report.yaml"
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _report(rendered, "--only", "tests", f"--write={written}") == 0
+    messages = _messages(caplog)
+    start = next(i for i, m in enumerate(messages) if m.startswith("tests cece  run"))
+    assert messages[start + 1 : start + 4] == [
+        "  captured (2):",
+        "    log_c48: -- log_check: below 2000000: largest value 839160 in 6 match(es)",
+        (
+            "    log_realistic: -- log_check: below 2000000: largest value 961832 in 6 "
+            "match(es)"
+        ),
+    ]
+    (tests,) = yaml.safe_load(written.read_text())["tests"]
+    assert tests["captured_total"] == 2
+    assert tests["captured"][0] == {
+        "test": "log_c48",
+        "line": "-- log_check: below 2000000: largest value 839160 in 6 match(es)",
+    }
+    # Capped by the tail, with what was left out; gone under --tail 0 and
+    # --quiet. The ledger has them all either way.
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _report(rendered, "--only", "tests", "--tail", "1") == 0
+    messages = _messages(caplog)
+    assert "  captured (2), the first 1:" in messages
+    assert not any(m.startswith("    log_realistic:") for m in messages)
+    for flag in (("--tail", "0"), ("--quiet",)):
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+            assert _report(rendered, "--only", "tests", *flag) == 0
+        assert not any("captured" in m for m in _messages(caplog))
+    summary = summarize_tests(_tests_root(rendered), application="cece")
+    assert render_tests(summary, tail=1)[1:3] == [
+        "  captured (2), the first 1:",
+        "    log_c48: -- log_check: below 2000000: largest value 839160 in 6 match(es)",
+    ]
+
+
+def test_report_says_when_the_tests_root_has_earlier_runs(
+    rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A root's benchmarks.csv keeps every evaluated run: a run on a root that
+    # ran before is not the evidence a fresh root is, and the report says so
+    # in one line, with the run before this one.
+    mocker.patch("apptests.queue_states", return_value={})
+    _evaluated(rendered, mocker, _FAILING)
+    summary = summarize_tests(_tests_root(rendered), application="cece")
+    assert (summary.earlier_runs, summary.previous_run) == (0, None)
+    assert not any("earlier run" in line for line in render_tests(summary, tail=15))
+    # A second run, in place this time (no job); then a third, green.
+    for run_id, job_id in (("01JTESTRUN2", None), ("01JTESTRUN3", "4300")):
+        job = (
+            None
+            if job_id is None
+            else TestJob(
+                job_id=job_id,
+                script=rendered / "x.sbatch",
+                timeout_s=300,
+                queue_wait_s=3600,
+                submitted_at=_SUBMITTED,
+            )
+        )
+        _submitted(rendered, job_id or "0", run_id=run_id, job=job)
+        _finish(rendered, _PASSING, job_id or "0")
+        _accounting(mocker)
+        if job is None:
+            evaluate(_tests_root(rendered), exit_status=0)
+        else:
+            assert (
+                main(["evaluate-tests", f"--root-dir={rendered}", "--application=cece"])
+                == 0
+            )
+    summary = summarize_tests(_tests_root(rendered), application="cece")
+    assert summary.ok  # a note, not an issue
+    assert summary.earlier_runs == 2
+    assert summary.previous_run is not None
+    assert (summary.previous_run.run_id, summary.previous_run.job_id) == (
+        "01JTESTRUN2",
+        None,
+    )
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _report(rendered, "--only", "tests") == 0
+    assert any(
+        m.startswith(
+            "  earlier runs on this root: 2, the last one run 01JTESTRUN2 exit 0, "
+            "2 of 3 passed, evaluated "
+        )
+        for m in _messages(caplog)
+    )
+    # The first run had a job and failed: as the last earlier one it reads so
+    # (the root's file with the second run's row taken out).
+    rows_file = _tests_root(rendered) / CONVENTIONS.benchmarks
+    assert len(read_test_benchmarks_csv(rows_file)) == 3
+    header, first, _second, third = rows_file.read_text().splitlines()
+    rows_file.write_text(f"{header}\n{first}\n{third}" + "\n")
+    summary = summarize_tests(_tests_root(rendered), application="cece")
+    line = render_tests(summary, tail=None)[2]
+    assert line.startswith(
+        "  earlier runs on this root: 1, the last one job 4242 exit 8, 1 of 3 passed "
+        "(failed: CeceIo.Write), evaluated "
+    )
+    # A dead job leaves a row without counts.
+    rows_file.write_text(
+        "\n".join([header, re.sub(r",3,1,1,1,[0-9.]+,[^,]*,", ",,,,,,,", first), third])
+        + "\n"
+    )
+    summary = summarize_tests(_tests_root(rendered), application="cece")
+    assert "exit 8, no junit report, evaluated" in render_tests(summary, tail=None)[2]
+    # A root whose rows cannot be read says nothing.
+    (_tests_root(rendered) / CONVENTIONS.benchmarks).write_text("not,the,columns\n")
+    summary = summarize_tests(_tests_root(rendered), application="cece")
+    assert (summary.earlier_runs, summary.previous_run, summary.wall_s) == (
+        0,
+        None,
+        None,
+    )
+
+
+def test_reason_lines_keep_a_message_and_cut_a_long_output() -> None:
+    noise = [f"step {i}" for i in range(40)]
+    # A message that is not ctest's bare word leads, three lines at most.
+    told = JunitFailure(
+        name="t",
+        message="AssertionError: ranks\nline 2\nline 3\nline 4",
+        output=[*noise[:20], "Fatal: no such file", *noise[20:], "x: timeout"],
+    )
+    assert reason_lines(told, 15) == [
+        "AssertionError: ranks",
+        "line 2",
+        "line 3",
+        "Fatal: no such file",
+        "step 20",
+        "x: timeout",
+        "(42 lines of output in the junit report)",
+    ]
+    # Nothing looks like a reason: the last lines, as many as the tail allows.
+    silent = JunitFailure(name="t", message="Failed", output=noise)
+    assert reason_lines(silent, 2) == [
+        "step 38",
+        "step 39",
+        "(40 lines of output in the junit report)",
+    ]
+    # More telling lines than the tail allows: the first ones.
+    loud = JunitFailure(name="t", message="", output=[f"error {i}" for i in range(9)])
+    assert reason_lines(loud, 3) == [
+        "error 0",
+        "error 1",
+        "error 2",
+        "(9 lines of output in the junit report)",
+    ]
+    # A line of any length is one line of the report.
+    wide = JunitFailure(name="t", message="", output=["e" * 500])
+    assert reason_lines(wide, 3) == ["e" * 240 + " ..."]
+    assert FailureReason(name="t", lines=["a"]).lines == ["a"]
 
 
 def test_report_tells_a_dead_job_from_failing_tests(

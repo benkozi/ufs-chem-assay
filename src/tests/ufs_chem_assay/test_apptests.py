@@ -12,9 +12,20 @@ import pytest
 from pytest_mock import MockerFixture
 
 import apptests
-from apptests import TestsStillQueued, evaluate, parse_junit, record_local, submit
+from applications.base import TestPlan
+from apptests import (
+    JunitFailure,
+    TestsStillQueued,
+    evaluate,
+    junit_details,
+    junit_reports,
+    parse_junit,
+    record_local,
+    submit,
+)
 from benchmarks import SlurmAccounting, read_test_benchmarks_csv
 from jobs import (
+    CapturedLine,
     JobRef,
     SlurmSubmissionError,
     TestCounts,
@@ -117,9 +128,32 @@ def _finish(root: Path, junit: str | None = _PASSING, job_id: str = "4242") -> N
 def test_parse_junit_counts_and_names_the_failures(tmp_path: Path) -> None:
     path = tmp_path / "tests.xml"
     path.write_text(_JUNIT)
-    counts, failed = parse_junit(path)
-    assert counts == TestCounts(total=4, passed=2, failed=1, skipped=1, ctest_s=3.75)
-    assert failed == ["CeceAxis.Decode"]
+    report = parse_junit(path)
+    assert report.counts == TestCounts(
+        total=4, passed=2, failed=1, skipped=1, ctest_s=3.75
+    )
+    # A failed test keeps what says why: ctest's message is empty or the bare
+    # word, the reason is in the captured output. A skipped one keeps its name.
+    assert report.failed == [
+        JunitFailure(
+            name="CeceAxis.Decode", message="", output=["expected 1.0, got 0.99"]
+        )
+    ]
+    assert report.skipped == ["CeceMpi.Four"]
+    # Every test, for comparing two runs: ctest's class is the name, so the
+    # key is the name alone.
+    assert [(c.key, c.state, c.seconds) for c in report.cases] == [
+        ("CeceCore.Init", "passed", 1.25),
+        ("CeceAxis.Decode", "failed", 0.5),
+        ("CeceMpi.Four", "skipped", 0.0),
+        ("CeceIo.Write", "passed", 2.0),
+    ]
+    (tmp_path / "pytest.xml").write_text(_PYTEST)
+    assert [c.key for c in parse_junit(tmp_path / "pytest.xml").cases] == [
+        "tools.tests.test_cli::test_a",
+        "tools.tests.test_cli::test_b",
+        "tools.tests.test_cli::test_c",
+    ]
 
 
 def test_parse_junit_refuses_what_is_not_a_report(tmp_path: Path) -> None:
@@ -141,9 +175,37 @@ def test_parse_junit_reads_errors_and_disabled_tests(tmp_path: Path) -> None:
         '<testcase name="c" time="not-a-number"/>'
         "</testsuite></testsuites>"
     )
-    counts, failed = parse_junit(path)
-    assert counts == TestCounts(total=3, passed=1, failed=1, skipped=1, ctest_s=1.0)
-    assert failed == ["a"]
+    report = parse_junit(path)
+    assert report.counts == TestCounts(
+        total=3, passed=1, failed=1, skipped=1, ctest_s=1.0
+    )
+    assert report.failed == [JunitFailure(name="a", message="segv", output=[])]
+    assert report.skipped == ["b"]
+
+
+def test_parse_junit_keeps_a_failures_message_text_and_output(tmp_path: Path) -> None:
+    # pytest writes the assertion as the message and the traceback as the
+    # element's text; ctest writes neither and the reason goes to the output.
+    # Blank lines carry nothing and are dropped; the order is the record's.
+    path = tmp_path / "tests.xml"
+    path.write_text(
+        "<testsuite>"
+        '<testcase name="test_b"><failure message="AssertionError: 1 != 2">'
+        "def test_b():\n\n&gt;   assert 1 == 2\n</failure>"
+        "<system-out>  printed  \n\n</system-out>"
+        "<system-err>warned</system-err></testcase>"
+        '<testcase name="unnamed_error"><error>segv\nat 0x0</error></testcase>'
+        "</testsuite>"
+    )
+    first, second = parse_junit(path).failed
+    assert first == JunitFailure(
+        name="test_b",
+        message="AssertionError: 1 != 2",
+        output=["def test_b():", ">   assert 1 == 2", "printed", "warned"],
+    )
+    assert second == JunitFailure(
+        name="unnamed_error", message="", output=["segv", "at 0x0"]
+    )
 
 
 # ── the ledger ───────────────────────────────────────────────────────────────
@@ -320,6 +382,7 @@ def test_evaluate_records_the_verdict_and_one_benchmark_row(tmp_path: Path) -> N
         "tests_failed": 0,
         "tests_skipped": 1,
         "ctest_s": 3.75,
+        "failed_tests": None,  # none failed
         "tests_root": tmp_path,
     }
     # Evaluating again changes nothing: one run, one row.
@@ -612,7 +675,230 @@ def test_a_test_without_a_usable_duration_is_still_counted(
         '<testcase name="c" time="0.5"><failure message=""/></testcase>'
         "</testsuite>"
     )
-    counts, failed = parse_junit(report)
+    counts = parse_junit(report).counts
     assert (counts.total, counts.passed, counts.failed) == (3, 2, 1)
     assert counts.ctest_s == 2.0
-    assert failed == ["c"]
+    assert [failure.name for failure in parse_junit(report).failed] == ["c"]
+
+
+# ── several reports for one run (junit parts) ────────────────────────────────
+
+# What pytest --junitxml writes: a second runner's report beside ctest's.
+_PYTEST = """<?xml version="1.0" encoding="utf-8"?>
+<testsuites name="pytest tests">
+  <testsuite name="pytest" errors="0" failures="1" skipped="1" tests="3" time="0.9">
+    <testcase classname="tools.tests.test_cli" name="test_a" time="0.25"/>
+    <testcase classname="tools.tests.test_cli" name="test_b" time="0.5">
+      <failure message="assert 1 == 2">boom</failure>
+    </testcase>
+    <testcase classname="tools.tests.test_cli" name="test_c" time="0">
+      <skipped message="no network"/>
+    </testcase>
+  </testsuite>
+</testsuites>
+"""
+
+
+@pytest.mark.usefixtures("slurm")
+def test_evaluate_sums_the_counts_of_every_declared_report(tmp_path: Path) -> None:
+    ledger = _submit(tmp_path, junit_parts=["pytest"])
+    assert ledger.junit_parts == ["pytest"]
+    # A part is named after the main report: <stem>.<part>.xml beside it.
+    assert junit_reports(ledger) == [
+        tmp_path / "tests-4242.xml",
+        tmp_path / "tests-4242.pytest.xml",
+    ]
+    _finish(tmp_path, _JUNIT)
+    (tmp_path / "tests-4242.pytest.xml").write_text(_PYTEST)
+    evaluated = evaluate(tmp_path, now=lambda: _T0)
+    assert evaluated.tests == TestCounts(
+        total=7, passed=3, failed=2, skipped=2, ctest_s=4.5
+    )
+    # sacct says COMPLETED 0, the reports say two tests failed.
+    assert evaluated.exit_status == 1
+    details = junit_details(evaluated)
+    assert [f.name for f in details.failed] == ["CeceAxis.Decode", "test_b"]
+    assert details.skipped == ["CeceMpi.Four", "test_c"]
+    (row,) = read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)
+    assert (row.tests_total, row.tests_passed, row.tests_failed) == (7, 3, 2)
+    # The row names them, report after report: how often a test fails can
+    # then be counted from rows alone.
+    assert row.failed_tests == "CeceAxis.Decode;test_b"
+    assert (row.tests_skipped, row.ctest_s) == (2, 4.5)
+
+
+@pytest.mark.usefixtures("slurm")
+def test_a_missing_part_leaves_the_run_without_counts(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The second runner died before it wrote its report: the first runner's
+    # counts alone would read as "nothing failed".
+    _submit(tmp_path, junit_parts=["pytest"])
+    _finish(tmp_path, _PASSING)
+    with caplog.at_level(logging.WARNING, logger=f"{LOGGER_NAME}.apptests"):
+        ledger = evaluate(tmp_path)
+    assert ledger.tests is None
+    assert ledger.exit_status == 0  # sacct: COMPLETED 0, as without a report
+    assert "tests-4242.pytest.xml is missing" in caplog.text
+    (row,) = read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)
+    assert row.tests_total is None
+
+
+@pytest.mark.usefixtures("slurm")
+def test_an_unreadable_part_leaves_the_run_without_counts(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _submit(tmp_path, junit_parts=["pytest"])
+    _finish(tmp_path, _PASSING)
+    (tmp_path / "tests-4242.pytest.xml").write_text("<testsuites><testsuite")
+    with caplog.at_level(logging.WARNING, logger=f"{LOGGER_NAME}.apptests"):
+        ledger = evaluate(tmp_path)
+    assert ledger.tests is None
+    assert "tests-4242.pytest.xml: not a junit report" in caplog.text
+
+
+def test_a_run_in_place_records_and_sums_its_parts(tmp_path: Path) -> None:
+    (tmp_path / "tests.out").write_text(
+        "tic: 2026-11-16T12:00:00Z\ntoc: 2026-11-16T12:00:30Z\n"
+    )
+    (tmp_path / "tests.xml").write_text(_PASSING)
+    (tmp_path / "tests.pytest.xml").write_text(_PYTEST)
+    started = record_local(
+        tmp_path,
+        application="cece",
+        toolchain=None,
+        provenance=_PROVENANCE,
+        junit_parts=["pytest"],
+    )
+    assert junit_reports(started) == [
+        tmp_path / "tests.xml",
+        tmp_path / "tests.pytest.xml",
+    ]
+    ledger = evaluate(tmp_path, exit_status=0)
+    assert ledger.tests is not None
+    assert (ledger.tests.total, ledger.tests.failed) == (7, 1)
+    # The command said 0 and a report says a test failed: not a pass.
+    assert ledger.exit_status == 1
+
+
+def test_a_ledger_from_before_the_parts_has_one_report(tmp_path: Path) -> None:
+    (tmp_path / "tests.xml").write_text(_PASSING)
+    record_local(tmp_path, application="cece", toolchain=None, provenance=_PROVENANCE)
+    path = path_of_test_ledger(tmp_path)
+    kept = [line for line in path.read_text().splitlines() if "junit_parts" not in line]
+    assert len(kept) < len(path.read_text().splitlines())  # the key was written
+    path.write_text("\n".join(kept) + "\n")
+    ledger = read_test_ledger(tmp_path)
+    assert ledger.junit_parts == []
+    assert junit_reports(ledger) == [tmp_path / "tests.xml"]
+
+
+def test_evaluate_keeps_the_lines_the_capture_patterns_match(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # ctest keeps a passing test's output in its junit record and nowhere
+    # else: a measured value a test printed is kept in the ledger, from every
+    # report of the run that is there and readable, whatever the test's
+    # result. A pattern is a search.
+    (tmp_path / "tests.xml").write_text(_JUNIT)
+    (tmp_path / "tests.pytest.xml").write_text(_PYTEST)
+    (tmp_path / "tests.other.xml").write_text("<not a report")
+    recorded = record_local(
+        tmp_path,
+        application="cece",
+        toolchain=None,
+        provenance=_PROVENANCE,
+        junit_parts=["pytest", "other", "gone"],
+        capture=["^ok$", "expected .* got", "boo"],
+    )
+    assert recorded.capture == ["^ok$", "expected .* got", "boo"]
+    assert recorded.captured == []
+    evaluated = evaluate(tmp_path, exit_status=1, now=lambda: _T0)
+    assert evaluated.captured == [
+        CapturedLine(test="CeceCore.Init", line="ok"),
+        CapturedLine(test="CeceAxis.Decode", line="expected 1.0, got 0.99"),
+        CapturedLine(test="test_b", line="boom"),
+    ]
+    assert read_test_ledger(tmp_path).captured == evaluated.captured
+    assert "capture" not in caplog.text
+
+
+def test_evaluate_bounds_what_it_captures(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A pattern that matches everything must not turn the ledger into the
+    # junit report: the first lines are kept and the rest is said.
+    mocker.patch("apptests.CAPTURE_LIMIT", 1)
+    (tmp_path / "tests.xml").write_text(_JUNIT)
+    record_local(
+        tmp_path,
+        application="cece",
+        toolchain=None,
+        provenance=_PROVENANCE,
+        capture=["."],
+    )
+    with caplog.at_level(logging.WARNING):
+        evaluated = evaluate(tmp_path, exit_status=1, now=lambda: _T0)
+    assert evaluated.captured == [CapturedLine(test="CeceCore.Init", line="ok")]
+    assert "tests.capture matched 2 lines; the first 1 are kept" in caplog.text
+
+
+@pytest.mark.usefixtures("slurm")
+def test_a_run_without_capture_patterns_captures_nothing(tmp_path: Path) -> None:
+    # Also what a ledger written before the key reads as.
+    ledger = _submit(tmp_path)
+    assert (ledger.capture, ledger.captured) == ([], [])
+    _finish(tmp_path)
+    assert evaluate(tmp_path, now=lambda: _T0).captured == []
+    assert _submit(tmp_path / "other", capture=["x"]).capture == ["x"]
+
+
+def test_the_rows_failed_names_are_one_bounded_cell(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    # Names are joined by ';' (one inside a name is written ','), and a run
+    # where everything failed does not write a cell of a thousand names.
+    mocker.patch("apptests.FAILED_NAMES_LIMIT", 2)
+    (tmp_path / "tests.xml").write_text(
+        "<testsuite>"
+        '<testcase name="a;b"><failure/></testcase>'
+        '<testcase name="c"><failure/></testcase>'
+        '<testcase name="d"><failure/></testcase>'
+        '<testcase name="e"><failure/></testcase>'
+        "</testsuite>"
+    )
+    record_local(tmp_path, application="cece", toolchain=None, provenance=_PROVENANCE)
+    evaluate(tmp_path, exit_status=8, now=lambda: _T0)
+    (row,) = read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)
+    assert row.failed_tests == "a,b;c;(+2 more)"
+
+
+def test_junit_details_reads_what_is_still_there(tmp_path: Path) -> None:
+    # The report command reads the names long after the evaluation: a report
+    # removed or rewritten since then is passed over, the others still speak.
+    (tmp_path / "tests.xml").write_text(_JUNIT)
+    ledger = record_local(
+        tmp_path,
+        application="cece",
+        toolchain=None,
+        provenance=_PROVENANCE,
+        junit_parts=["pytest", "other"],
+    )
+    (tmp_path / "tests.pytest.xml").write_text("<not a report")
+    assert [f.name for f in junit_details(ledger).failed] == ["CeceAxis.Decode"]
+    (tmp_path / "tests.other.xml").write_text(_PYTEST)
+    details = junit_details(ledger)
+    assert [f.name for f in details.failed] == ["CeceAxis.Decode", "test_b"]
+    assert details.skipped == ["CeceMpi.Four", "test_c"]
+
+
+def test_a_part_names_a_file_so_it_is_a_plain_word() -> None:
+    plan = TestPlan(requires="build/x", command="ctest", junit_parts=["pytest"])
+    assert plan.junit_parts == ["pytest"]
+    assert TestPlan(requires="build/x", command="ctest").junit_parts == []
+    for bad in ("", "py test", "../up", "a.b", "Pytest"):
+        with pytest.raises(ValueError, match="junit_parts"):
+            TestPlan(requires="build/x", command="ctest", junit_parts=[bad])
+    with pytest.raises(ValueError, match="junit_parts"):
+        TestPlan(requires="build/x", command="ctest", junit_parts=["a", "a"])
+    assert TestPlan.model_fields["junit_parts"].description

@@ -1,0 +1,61 @@
+"""The transfer-reading skill (.agents/skills/read-assay-transfer) as a
+document: generic, in step with its pointer, and naming commands and flags
+the harness has (`report --transfer` itself is tested in
+test_transfer_report.py)."""
+
+from pathlib import Path
+
+import pytest
+
+from cli.main import main
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_SKILL = _REPO_ROOT / ".agents" / "skills" / "read-assay-transfer" / "SKILL.md"
+_POINTER = _REPO_ROOT / ".claude" / "skills" / "read-assay-transfer" / "SKILL.md"
+
+
+def _front_matter(path: Path) -> str:
+    text = path.read_text()
+    assert text.startswith("---\n")
+    return text.split("---\n", 2)[1]
+
+
+def test_the_pointer_carries_the_skills_name_and_description() -> None:
+    # Agents that read .claude/skills trigger on the pointer's description,
+    # the others on the skill's own: one text, in two files.
+    assert _front_matter(_POINTER) == _front_matter(_SKILL)
+    assert "name: read-assay-transfer\n" in _front_matter(_POINTER)
+    assert ".agents/skills/read-assay-transfer/SKILL.md" in _POINTER.read_text()
+
+
+def test_the_skill_names_commands_and_flags_the_harness_has(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    text = _SKILL.read_text()
+    assert (
+        "ops/assay report --transfer <payload.zip> --against <earlier payload.zip>"
+        in text
+    )
+    assert "ops/assay report --transfer <payload> --against" in _POINTER.read_text()
+    assert "record-benchmarks --transfer <payload> --dry-run" in text
+    assert "ops/assay run --config-file <their run config>" in text
+    # Every flag of `report` the skill names is one `report --help` lists.
+    with pytest.raises(SystemExit):
+        main(["report", "--help"])
+    usage = capsys.readouterr().out
+    for flag in ("--transfer", "--against", "--capture", "--tail", "--quiet"):
+        assert flag in text
+        assert flag in usage
+    # The stopgap script the skill started with is gone, with its mentions.
+    assert not (_SKILL.parent / "scripts").exists()
+    assert "summarize_transfer" not in text + _POINTER.read_text()
+    ops = (_REPO_ROOT / "ops" / "README.md").read_text()
+    assert ".agents/skills/read-assay-transfer/SKILL.md" in ops
+    assert "summarize_transfer" not in ops
+
+
+@pytest.mark.parametrize("path", [_SKILL, _POINTER], ids=["skill", "pointer"])
+def test_the_skill_is_generic(path: Path) -> None:
+    text = path.read_text()
+    for needle in ("Benjamin.Koziol", "bkoziol", "/Users/", "benkozi-work", "design/"):
+        assert needle not in text, f"{path} contains {needle!r}"

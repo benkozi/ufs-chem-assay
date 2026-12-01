@@ -34,7 +34,8 @@ _ESMF = "ENABLE_ESMF"
 _ESMF_ON = f"-D{_ESMF}=ON"
 # CECE logs each dependency's provider at configure time: `system <version>`
 # for one found in the environment, `FetchContent (...)` for one it fetched.
-_ESMF_GATE = "CECE dependency ESMF: system"
+# Public: ufs-chem-coupling-protos builds CECE too and holds it to the same.
+ESMF_GATE = "CECE dependency ESMF: system"
 # GTest and RapidCheck are fetched at configure time when the test stack is on.
 _TESTING = "-DCECE_BUILD_TESTING"
 
@@ -115,7 +116,7 @@ def _build(config: RunConfigView, checkout: Path, section: CeceRunSection) -> li
             f'grep -q "Found MPI" {q(log)} || {{ echo "configure did not find MPI" >&2; exit 1; }}',
             f'grep -qi "netcdf" {q(log)} || {{ echo "configure did not mention netCDF" >&2; exit 1; }}',
             # With ESMF on, it must be the environment's, never a fetched one.
-            *gate_lines(log, [_ESMF_GATE] if section.cmake_on(_ESMF) else []),
+            *gate_lines(log, [ESMF_GATE] if section.cmake_on(_ESMF) else []),
             # The run config's gates: what this module environment claims to supply.
             *gate_lines(log, section.configure_gates),
         ],

@@ -1,6 +1,7 @@
-# Run config for Gaea C7 (RDHPCS): build and test CECE and CATChem against the spack-stack 2.2.0 environment the
-# way the UFS builds there — the harness's own UFS modulefile (modulefiles/ufs_gaeac7.oneapi.lua) on top of the
-# environment's modules/Core. One toolchain; CECE is one build, CATChem two. The standard run:
+# Run config for Gaea C7 (RDHPCS): build and test CECE, CATChem and the coupling prototypes against the
+# spack-stack 2.2.0 environment the way the UFS builds there — the harness's own UFS modulefile
+# (modulefiles/ufs_gaeac7.oneapi.lua) on top of the environment's modules/Core. One toolchain; CECE is one build,
+# CATChem two, the prototypes one that builds its own CECE and CATChem. The standard run:
 #   ufs-chem-assay run --config-file=config/gaea-c7.yaml --application all \
 #     --stage source --stage build --stage test [--dry-run]
 #   ufs-chem-assay watch --only tests  # evaluates the test job when it leaves the queue
@@ -15,8 +16,10 @@
 # test stack off (a compute node has no network), then a login-node finish that builds the test stack. To build on
 # the login node alone, add --override applications:cece:build_node=login. CATChem is two builds of one checkout:
 # compute (MUSICA off, built whole on a compute node) and musica (MUSICA fetches at configure time: the login node);
-# --build compute or --build musica runs one. The harness's Kokkos smoke project is not in this file
-# (config/ursa-kokkos.yaml has it).
+# --build compute or --build musica runs one. ufs-chem-coupling-protos is the prototypes' superbuild: the CECE and
+# CATChem its submodules pin, then the prototypes against those two trees, all inside its own checkout and on a
+# compute node; its test job runs the prototypes' Python suite and their CTest tests labelled ci and c96.
+# The harness's Kokkos smoke project is not in this file (config/ursa-kokkos.yaml has it).
 # Keys not listed keep their defaults (config/ursa.yaml lists every key); command-line overrides change any of
 # them: --override applications:cece:update_source=true slurm:qos=debug
 platform: gaea-c7  # optional: detected from the hostname (gaea7N) when absent; --platform wins
@@ -68,10 +71,11 @@ applications:  # one section per application in the run, keyed by adapter name
     build_minutes: 10  # each compile step's time limit
     tests:  # ctest, one Slurm job: ctest on the node, each MPI test launching its own ranks
       enabled: true
+      labels:  # ctest -L regex over the tests' labels; null = every label
       filter:  # ctest -R regex; null = every test
       parallel:  # ctest -j N; null = one at a time
-      ntasks: 4  # the largest MPI rank count a test asks for
-      cpus: 8
+      ntasks: 24  # the largest MPI rank count a test asks for: this branch's corner-ring tests run at 6, 12 and 24
+      cpus: 2  # 48 cores on the one node: the tests that are not behind srun share them
       minutes: 15
       env:
         PIP_NO_INDEX: '1'  # no network on a compute node: CECE's pip fixtures return at once instead of retrying
@@ -95,6 +99,7 @@ applications:  # one section per application in the run, keyed by adapter name
     build_minutes: 10  # each compile step's time limit under build_node: compute
     tests:  # ctest, one Slurm job; every CATChem test is single-rank, and none reaches the network
       enabled: true
+      labels:
       filter:
       parallel:
       ntasks: 1
@@ -116,6 +121,44 @@ applications:  # one section per application in the run, keyed by adapter name
         build_node: compute
       musica:  # the section as written: MUSICA on, on the login node
         build_node: login
+  ufs-chem-coupling-protos:
+    # The coupling prototypes (CECE, an analytic MET and CATChem under one NUOPC driver) with the CECE and CATChem
+    # their submodules pin, built by the prototypes' own superbuild (superbuild/CMakeLists.txt there) inside this
+    # checkout: never the cece or catchem builds above. The recipe of the two models is the superbuild's (CATChem:
+    # Kokkos on, MUSICA off, the environment's yaml-cpp). The source stage also syncs the prototypes' Python
+    # environment and fetches the FV3 fix files, which the tests would otherwise download on a compute node.
+    git_url: git@github.com:benkozi/ufs-chem-coupling-protos.git
+    ref: develop
+    update_source: false  # true: fetch, checkout ref, pull --ff-only, submodule update --init --recursive
+    cmake_args:  # the superbuild's configure, which forwards the build type, flags and MPI launcher to all three
+      - -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      # For the prototypes' configure alone: 800000 KB over the memory-per-PET ceilings their tests hold in the
+      # image (1.2 GB for the C48 runs, so 2.0 GB here). On some C7 runs rank 0 holds 0.8 GB more than the other
+      # ranks (1.64 GB against 0.83 GB; two runs in six on 2026-12-01, cause not found: the prototypes' runbook,
+      # section 20). Drop this line once that is explained.
+      - -DPROTOS_CMAKE_ARGS=-DPROTOS_MEMORY_CEILING_HEADROOM_KB=800000
+    build_jobs: 8
+    targets:  # the superbuild's: all, or cece / catchem / protos
+      - all
+    configure_gates:  # over the three sub-configure logs, after the build: the environment's packages, as for cece
+      - 'CECE dependency Kokkos: system'
+      - 'CECE dependency yaml-cpp: system'
+      - 'AXIS: ArborX .* found via find_package'
+    build_node: compute  # nothing is fetched: two srun steps, the configure and the whole build
+    build_minutes: 30  # one srun is all three builds: CECE, CATChem, the prototypes
+    tests:  # pytest tools/tests, then ctest, one Slurm job; every MPI test is an srun step of it
+      enabled: true
+      labels: ^(ci|c96)$  # ctest -L regex; null = every label (wm, probe, profile and local too)
+      filter:
+      parallel:  # the tests declare no processor counts: more than one at a time would oversubscribe the job
+      ntasks: 24  # the largest rank count of a test (proto_cece_met_c96_np24)
+      cpus: 1  # one thread per PET
+      minutes: 45
+      env:
+        OMP_NUM_THREADS: 1  # the prototypes' image sets both; CECE's cap takes its threads from the ESMF VM
+        OMP_PROC_BIND: 'false'
+      capture:  # kept in the test ledger and shown by `report`: what the memory-per-PET checks measured, pass or not
+        - 'log_check: below'  # "log_check: below 2000000: largest value 839160 in 6 match(es)"
 slurm:  # the account, QOS and partition of the test job
   account: epic
   qos: normal

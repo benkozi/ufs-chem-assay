@@ -9,6 +9,7 @@ from pathlib import Path
 
 import yaml
 
+from cli import transfers
 from cli.commands import Subparsers
 from cli.run_config import HARNESS_ROOT
 from cli.run_report import (
@@ -109,6 +110,40 @@ def register(subparsers: Subparsers, name: str) -> None:
             "(default: the ones the last `run` selected, else every variant)"
         ),
     )
+    roots.add_argument(
+        "--transfer",
+        type=Path,
+        default=None,
+        metavar="PAYLOAD",
+        help=(
+            "report a transfer payload where it is, on another machine than the "
+            "one that ran: the .zip `transfer` wrote (read in place) or the "
+            "directory it unzips to. Its stages and test runs, each from the "
+            "payload's own records and files; its sessions are in its report.txt"
+        ),
+    )
+    report_parser.add_argument(
+        "--against",
+        type=Path,
+        default=None,
+        metavar="PAYLOAD",
+        help=(
+            "with --transfer: an earlier payload, to say what changed since it "
+            "(refs, job sizes, commits, arguments, tests added, removed, with "
+            "another result or a much different duration, measured values)"
+        ),
+    )
+    report_parser.add_argument(
+        "--capture",
+        action="append",
+        default=[],
+        metavar="REGEX",
+        help=(
+            "also show the lines of any test's output that match (repeatable): "
+            "tests.capture after the fact, read from the junit reports now; with "
+            "--against, from the earlier payload's too"
+        ),
+    )
     report_parser.add_argument(
         "--only",
         choices=("sessions", "tests"),
@@ -151,6 +186,8 @@ def handler(args: argparse.Namespace) -> int:
     tests: list[TestsSummary] = []
     summaries: list[SessionSummary] = []
     stages: list[StageSummary] = []
+    if args.transfer is not None or args.against is not None:
+        return _report_transfer(args)
     if args.output_root is not None:
         if (
             args.application
@@ -226,17 +263,22 @@ def handler(args: argparse.Namespace) -> int:
                 )
                 if session_started(config, record, w)
             ]
-        tests = [
-            summarize_tests(
-                t.root,
-                application=t.application,
-                toolchain=t.toolchain,
-                build=t.build,
-                tail=args.tail,
-                lane=lane_outcomes(record, t.toolchain, t.application, t.build),
-            )
-            for t in watched_tests
-        ]
+        try:
+            tests = [
+                summarize_tests(
+                    t.root,
+                    application=t.application,
+                    toolchain=t.toolchain,
+                    build=t.build,
+                    tail=args.tail,
+                    lane=lane_outcomes(record, t.toolchain, t.application, t.build),
+                    capture=args.capture,
+                )
+                for t in watched_tests
+            ]
+        except ValueError as exc:  # a --capture that is not a pattern
+            logger.error("%s", exc)
+            return 1
     report = RunReport(
         root_dir=root_dir,
         generated_at=datetime.now(UTC),
@@ -244,6 +286,10 @@ def handler(args: argparse.Namespace) -> int:
         tests=tests,
         stages=stages,
     )
+    return _emit(report, args)
+
+
+def _emit(report: RunReport, args: argparse.Namespace) -> int:
     for line in render(report, quiet=args.quiet):
         logger.info("%s", line)
     if args.write is not None:
@@ -252,6 +298,49 @@ def handler(args: argparse.Namespace) -> int:
             yaml.safe_dump(report.model_dump(mode="json"), f, sort_keys=False)
         logger.info("wrote %s", args.write)
     return 0 if report.ok else 1
+
+
+def _report_transfer(args: argparse.Namespace) -> int:
+    """`report --transfer <payload> [--against <payload>]`: the payload's
+    stages and test runs from its own records, read where the payload is,
+    then what changed since the earlier one. Exit status as for a root:
+    the reported payload's."""
+    if args.transfer is None:
+        logger.error("--against compares with --transfer: name the payload to report")
+        return 1
+    if args.application or args.session or args.only or args.toolchain or args.build:
+        logger.error(
+            "--transfer reports the whole payload; --application/--session/--only/"
+            "--toolchain/--build select from a root's effective config (--root-dir)"
+        )
+        return 1
+    try:
+        with transfers.opened(args.transfer) as (transfer, label):
+            report = transfers.report(
+                transfer, label, args.transfer, tail=args.tail, capture=args.capture
+            )
+            if transfers.run_config(transfer).get("sessions"):
+                logger.info(
+                    "a transfer carries no output roots: its sessions are in its "
+                    "own report (%s/%s)",
+                    args.transfer,
+                    transfers.REPORT,
+                )
+            status = _emit(report, args)
+            if args.against is not None:
+                with transfers.opened(args.against) as (earlier, _earlier_label):
+                    for line in transfers.changes(
+                        transfer,
+                        earlier,
+                        args.against,
+                        tail=args.tail,
+                        capture=args.capture,
+                    ):
+                        logger.info("%s", line)
+    except ValueError as exc:
+        logger.error("%s", exc)
+        return 1
+    return status
 
 
 def report_to(root_dir: Path, path: Path) -> int:

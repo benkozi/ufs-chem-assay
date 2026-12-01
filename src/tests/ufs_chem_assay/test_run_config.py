@@ -388,13 +388,23 @@ def test_cece_test_rules_follow_the_runtime_and_the_targets(tmp_path: Path) -> N
 def test_tests_section_defaults_and_validation() -> None:
     assert TestsSection().model_dump() == {
         "enabled": False,
+        "labels": None,
         "filter": None,
         "parallel": None,
         "ntasks": 1,
         "cpus": 8,
         "minutes": 5,
         "env": {},
+        "capture": [],
     }
+    # Each capture pattern is a regular expression, refused by name when it
+    # is not one.
+    assert TestsSection(capture=["log_check: below", r"^\d+ KB$"]).capture == [
+        "log_check: below",
+        r"^\d+ KB$",
+    ]
+    with pytest.raises(ValidationError, match=r"tests\.capture: '\(' is not a regular"):
+        TestsSection(capture=["fine", "("])
     tests = TestsSection.model_validate({"env": {"OMP_NUM_THREADS": 8}})
     assert tests.env == {"OMP_NUM_THREADS": "8"}  # numbers are exported as strings
     for bad in (
