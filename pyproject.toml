@@ -64,9 +64,9 @@ package = true
 
 [tool.pytest.ini_options]
 testpaths = ["src/tests"]
-# The CI helper scripts (.github/workflows/scripts) import by module name
-# in the harness suite.
-pythonpath = ["src", ".github/workflows/scripts"]
+# The CI helper scripts (.github/workflows/scripts) and the transfer-reading
+# skill's script import by module name in the harness suite.
+pythonpath = ["src", ".github/workflows/scripts", ".agents/skills/read-assay-transfer/scripts"]
 # data_integration tests talk to the real private test bucket
 # (arn:aws:s3:::ufs-chem; credentials via the aws CLI's own chain); skipped (deselected)
 # unless asked for -- a command-line -m replaces this one:
@@ -77,7 +77,7 @@ markers = [
 ]
 
 [tool.mypy]
-files = ["src", ".github/workflows/scripts"]
+files = ["src", ".github/workflows/scripts", ".agents/skills/read-assay-transfer/scripts"]
 mypy_path = "src"
 explicit_package_bases = true
 # python_version deliberately unpinned: checking runs against the venv's
@@ -130,7 +130,7 @@ ignore-words-list = "siz,notin"  # notin: ast.NotIn
 # the driver's YAML schema -- its fields and enum members are read by
 # serialization and by the driver, never by name here -- so it is excluded.
 [tool.vulture]
-paths = ["src", ".github/workflows/scripts"]
+paths = ["src", ".github/workflows/scripts", ".agents/skills/read-assay-transfer/scripts"]
 min_confidence = 60
 ignore_names = ["model_config", "pytest_*", "settings_customise_sources"]
 ignore_decorators = [

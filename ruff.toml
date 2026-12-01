@@ -27,6 +27,9 @@ ignore = ["TRY004"]
 [lint.per-file-ignores]
 # Stdlib-only scripts that run on the bare CI runner: print is their output.
 ".github/workflows/scripts/*.py" = ["T20"]
+# The transfer-reading skill's script: stdlib-only, run with `python3 -I`
+# where the harness may not be installed; print is its output.
+".agents/skills/*/scripts/*.py" = ["T20"]
 # The captured driver output is re-emitted through pytest's capture model
 # (live with -s, in failure reports otherwise) on purpose: not a log line.
 "src/runner.py" = ["T20"]

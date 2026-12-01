@@ -1112,7 +1112,11 @@ pull`, then `run --watch`), and `ops/assay-transfer.sh <run config>`
 (`transfer --config-file` on the same file) sends the root's logs, records
 and report to the transfer repo.
 `ops/assay` runs any harness command with uv's cache and Pythons in the
-checkout's `.uv/`, for the assay alone; see [ops/](ops/README.md). The gcafs-anthro
+checkout's `.uv/`, for the assay alone; see [ops/](ops/README.md). Reading a
+transfer on another machine (what the run did, why something failed, what
+changed since the last one) is written down as an Agent Skill, for people
+and coding agents alike:
+[.agents/skills/read-assay-transfer/](.agents/skills/read-assay-transfer/SKILL.md). The gcafs-anthro
 configuration is the `gcafs-anthro` session of `config/ursa.yaml` (an
 overlay with the suite, a raised timeout cap, and one task on one bound
 core with the single-thread exports and `--mem=0`; its inputs' Ursa
