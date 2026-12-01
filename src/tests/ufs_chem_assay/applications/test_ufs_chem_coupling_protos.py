@@ -593,9 +593,13 @@ def test_the_gaea_c7_template_builds_and_tests_the_prototypes(
     configure, compile_ = [line for line in build if line.startswith(srun)]
     # What the superbuild forwards to CECE, CATChem and the prototypes: the
     # build type, the toolchain's flag, and srun as the tests' MPI launcher.
+    # And, for the prototypes alone, C7's headroom on their memory-per-PET
+    # ceilings: 0.8 GB over the image's, 2.0 GB for the C48 runs.
     assert configure.removeprefix(srun) == (
         f"cmake -S {clone}/superbuild -B {clone}/build "
-        "-DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS=-fp-model=precise "
+        "-DCMAKE_BUILD_TYPE=RelWithDebInfo "
+        "-DPROTOS_CMAKE_ARGS=-DPROTOS_MEMORY_CEILING_HEADROOM_KB=800000 "
+        "-DCMAKE_CXX_FLAGS=-fp-model=precise "
         '-DMPIEXEC_EXECUTABLE="$(command -v srun)" -DMPIEXEC_NUMPROC_FLAG=-n '
         f"2>&1 | tee {clone}/build/configure.log"
     )

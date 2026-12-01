@@ -778,7 +778,13 @@ builds under the docker runtime.
   `tests.parallel`; both run whatever the first says. The two junit
   reports are counted together (`tests-<job id>.xml` and
   `tests-<job id>.pytest.xml`). `tests.ntasks` is the largest rank
-  count of an MPI test (24 for the `c96` label), `tests.cpus` 1.
+  count of an MPI test (24 for the `c96` label), `tests.cpus` 1. An
+  argument for the prototypes' own configure travels through the
+  superbuild as `-DPROTOS_CMAKE_ARGS=<argument>` in `cmake_args`;
+  `config/gaea-c7.yaml` raises the prototypes' memory-per-PET ceilings
+  that way (`-DPROTOS_MEMORY_CEILING_HEADROOM_KB=800000`: 2.0 GB where
+  the prototypes' image holds 1.2 GB), because rank 0 holds 0.8 GB more
+  than the other ranks on some C7 runs.
 
 ```yaml
 applications:

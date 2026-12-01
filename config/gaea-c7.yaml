@@ -132,6 +132,11 @@ applications:  # one section per application in the run, keyed by adapter name
     update_source: false  # true: fetch, checkout ref, pull --ff-only, submodule update --init --recursive
     cmake_args:  # the superbuild's configure, which forwards the build type, flags and MPI launcher to all three
       - -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      # For the prototypes' configure alone: 800000 KB over the memory-per-PET ceilings their tests hold in the
+      # image (1.2 GB for the C48 runs, so 2.0 GB here). On some C7 runs rank 0 holds 0.8 GB more than the other
+      # ranks (1.64 GB against 0.83 GB; two runs in six on 2026-12-01, cause not found: the prototypes' runbook,
+      # section 20). Drop this line once that is explained.
+      - -DPROTOS_CMAKE_ARGS=-DPROTOS_MEMORY_CEILING_HEADROOM_KB=800000
     build_jobs: 8
     targets:  # the superbuild's: all, or cece / catchem / protos
       - all

@@ -144,3 +144,4 @@ It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` dire
 | `transfer: ... sets no transfer_dir` | Add `transfer_dir:` to your file. |
 | `transfer: ... already exists: pass another --name` | Two transfers in one minute, or a reused name. |
 | uv downloads into `$HOME` | It was called as plain `uv run`, not `ops/assay`: on C7, always `ops/assay`. |
+| the prototypes' `log_cece_met_catchem` fails on `value <KB> exceeds 2000000` | A PET held more than C7's known extra: on some runs rank 0 holds 0.8 GB over the other ranks, which the template's `-DPROTOS_MEMORY_CEILING_HEADROOM_KB=800000` allows for. Keep the run's PET logs; the prototypes' runbook, section 20, has what to sample. |
