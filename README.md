@@ -1144,7 +1144,16 @@ procedure for reading a transfer with these is
 The
 CLI never deletes anything except the harness output root
 (`clean_root`), and never mutates an existing checkout without
-`update_source`. `baselines.store` (`ASSAY_BASELINE_STORE`),
+`update_source`. An application's `ref` is a branch, a tag, or a commit
+written as its full forty-character id. A commit is a pin: the source
+stage checks it out detached (`git checkout --detach`, then the
+submodule update) and never pulls, and `update_source: true` moves an
+existing checkout to it with `git fetch` and the same checkout. With
+`update_source: false` an existing checkout is still left alone, but
+the stage fails when its `HEAD` is another commit and names both, so a
+run config that pins a commit never builds a different one. An
+abbreviated id is not a pin; git reads it as a branch name.
+`baselines.store` (`ASSAY_BASELINE_STORE`),
 `harness.publish_baselines`, and `harness.no_suite_update` carry the
 [publishing](#publishing-baselines) options into the harness stage;
 `baselines.atol` / `baselines.rtol` (`ASSAY_BASELINE_ATOL` /

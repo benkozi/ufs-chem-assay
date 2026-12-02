@@ -307,25 +307,50 @@ def source_lines(
     recurse_submodules: bool = False,
     extra_checks: list[str] | None = None,
 ) -> list[str]:
-    """Clone or update an application checkout from `section`."""
+    """Clone or update an application checkout from `section`. A ref that is
+    a commit (section.commit) is a pin: checked out detached and never
+    pulled, and an existing clone that is used as-is must already be at it —
+    a config that pins a commit does not build another one silently."""
     clone = q(checkout)
-    ref = q(section.ref)
-    submodules = "--recurse-submodules " if recurse_submodules else ""
-    lines = [
-        f"if [ ! -d {clone}/.git ]; then",
-        f"  git clone {submodules}--branch {ref} {q(section.git_url)} {clone}",
-    ]
-    if section.update_source:
-        lines += [
-            "else",
+    commit = section.commit
+    submodules = (
+        [f"  git -C {clone} submodule update --init --recursive"]
+        if recurse_submodules
+        else []
+    )
+    lines = [f"if [ ! -d {clone}/.git ]; then"]
+    if commit is None:
+        ref = q(section.ref)
+        flag = "--recurse-submodules " if recurse_submodules else ""
+        lines.append(f"  git clone {flag}--branch {ref} {q(section.git_url)} {clone}")
+        update = [
             f"  git -C {clone} fetch origin",
             f"  git -C {clone} checkout {ref}",
             f"  git -C {clone} pull --ff-only origin {ref}",
+            *submodules,
         ]
-        if recurse_submodules:
-            lines.append(f"  git -C {clone} submodule update --init --recursive")
+        as_is: list[str] = []
     else:
-        lines += ["else", f"  echo {q(f'using existing clone at {checkout} as-is')}"]
+        # The submodules after the checkout: the commit's, not the ones of
+        # the branch a clone starts on.
+        checkout_commit = [f"  git -C {clone} checkout --detach {commit}", *submodules]
+        lines += [f"  git clone {q(section.git_url)} {clone}", *checkout_commit]
+        update = [f"  git -C {clone} fetch origin", *checkout_commit]
+        message = (
+            "%s is at %s and the run config pins %s: set update_source: true "
+            "to check the pin out, or move the checkout to it yourself\\n"
+        )
+        as_is = [
+            f'  head="$(git -C {clone} rev-parse HEAD)"',
+            f'  if [ "$head" != {commit} ]; then',
+            f'    printf {q(message)} {clone} "$head" {commit} >&2; exit 1',
+            "  fi",
+        ]
+    lines.append("else")
+    if section.update_source:
+        lines += update
+    else:
+        lines += [f"  echo {q(f'using existing clone at {checkout} as-is')}", *as_is]
     lines.append("fi")
     if extra_checks:
         lines += extra_checks

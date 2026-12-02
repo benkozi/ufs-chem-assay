@@ -535,13 +535,24 @@ class BuildOverlay(StrictModel):
     )
 
 
+# A commit id written in full (SHA-1); see ApplicationRunSection.commit.
+_COMMIT_ID = re.compile(r"[0-9a-fA-F]{40}")
+
+
 class ApplicationRunSection(StrictModel):
     """An application's section of the run config (`applications.<name>:`):
     where its checkout comes from, plus the mirror of ApplicationSettings —
     null means "not exported; the setting's default applies"."""
 
     git_url: str = Field(description="Repository cloned when clone_dir is missing")
-    ref: str = Field(description="Branch or commit checked out")
+    ref: str = Field(
+        description=(
+            "What is checked out: a branch, a tag, or a commit by its full "
+            "forty-character id. A commit is a pin: checked out detached and "
+            "never pulled, and an existing clone that is used as-is must "
+            "already be at it"
+        )
+    )
     clone_dir: Path | None = Field(
         default=None,
         description=(
@@ -553,10 +564,12 @@ class ApplicationRunSection(StrictModel):
     update_source: bool = Field(
         default=False,
         description=(
-            "false: an existing clone is used as-is, no git command touches it. "
-            "true: git fetch, checkout ref, pull --ff-only, then submodule update "
-            "--init --recursive. Never destructive — a dirty or diverged clone "
-            "makes git fail. A missing clone is always cloned --recurse-submodules"
+            "false: an existing clone is used as-is, no git command touches it "
+            "(with a commit for ref, the stage fails when HEAD is another "
+            "commit). true: git fetch, checkout ref, pull --ff-only (a commit: "
+            "checkout --detach, no pull), then submodule update --init "
+            "--recursive. Never destructive — a dirty or diverged clone makes "
+            "git fail. A missing clone is always cloned with its submodules"
         ),
     )
     modulefile: str | None = Field(
@@ -661,6 +674,13 @@ class ApplicationRunSection(StrictModel):
                         "a script)"
                     )
         return value
+
+    @property
+    def commit(self) -> str | None:
+        """ref as a commit id, lowercase as git prints it, when ref is one
+        written in full; None for a branch or a tag. An abbreviated id is
+        not a pin (git resolves it as a name first), so it is not one here."""
+        return self.ref.lower() if _COMMIT_ID.fullmatch(self.ref) else None
 
     @property
     def build_name(self) -> str | None:
