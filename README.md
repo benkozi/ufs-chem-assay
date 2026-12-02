@@ -882,6 +882,37 @@ its own Slurm step; `mpiexec` leaves CMake's default. A section's rules
 are checked as each toolchain builds it (a flag CECE's tests require
 may be the toolchain's).
 
+A toolchain can take its modulefile from a repository instead of from a
+directory that is already on disk:
+
+```yaml
+toolchains:
+  oneapi:
+    modulefile: ufs_ursa.oneapi
+    modulefiles_repo:
+      git_url: https://github.com/ufs-community/ufs-weather-model.git
+      ref: develop         # a branch, a tag or a full commit id
+      subdir: modulefiles  # the default
+    modulepath: []         # this file names its own stack root
+```
+
+Every application's source stage for that toolchain first brings a
+sparse, shallow checkout of that one directory to `ref`, under
+`<root_dir>/<toolchain>/<the repository's name>` (here
+`.../oneapi/ufs-weather-model`), and prints the commit
+(`modulefiles: <commit> <date> <subject>`), so each run records which
+commit its environment came from. A branch is followed: the checkout is
+fetched on every source stage, whatever `update_source` says. The stage
+fails when `<subdir>/<modulefile>.lua` is not there. The build stage and
+the test job `module use` the fetched directory after the toolchain's
+`modulepath` entries. `module use` prepends, so the fetched directory is
+the first Lmod searches: its file wins over one of the same name
+elsewhere (the harness's own `modulefiles/` has a `ufs_ursa.oneapi.lua`
+and a `ufs_common.lua`), and so do the files it loads by name. A build
+or test stage run without the source stage uses the checkout as it is;
+without one, `module load` fails with Lmod's own message. A repository
+whose name is an application's checkout directory is refused.
+
 `--toolchain NAME` (several, or `all`) selects what a `run` builds; it
 is required when the config names more than one. Each toolchain is its
 own build: its checkouts, build directories and tests roots are under

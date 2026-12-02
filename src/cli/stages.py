@@ -358,6 +358,50 @@ def source_lines(
     return lines
 
 
+def modulefiles_lines(config: RunConfig) -> list[str]:
+    """Bring the toolchain's fetched modulefiles (modulefiles_repo) to their
+    ref: a sparse, shallow, blobless checkout of the one directory, cloned
+    when missing and always fetched — the same lines serve a branch, a tag
+    and a commit. The commit goes to the stage log, so a run records which
+    commit of the repository its environment came from. Nothing without a
+    toolchain or without the key."""
+    repo = config.modulefiles_repo
+    directory = config.modulefiles_dir
+    if repo is None or directory is None or config.toolchain is None:
+        return []
+    clone = q(directory)
+    modulefile = f"{config.toolchains[config.toolchain].modulefile}.lua"
+    missing = f"{modulefile} is not in {repo.subdir} of {repo.git_url} at {repo.ref}"
+    sparse = "--no-checkout --depth 1 --filter=blob:none --sparse"
+    return [
+        f"if [ ! -d {clone}/.git ]; then",
+        f"  git clone {sparse} {q(repo.git_url)} {clone}",
+        "fi",
+        f"git -C {clone} sparse-checkout set {q(repo.subdir)}",
+        f"git -C {clone} fetch --depth 1 origin {q(repo.ref)}",
+        f"git -C {clone} checkout --detach FETCH_HEAD",
+        f"git -C {clone} log -1 --format={q('modulefiles: %H %cs %s')}",
+        f"if [ ! -f {q(directory / repo.subdir / modulefile)} ]; then",
+        f"  echo {q(missing)} >&2; exit 1",
+        "fi",
+    ]
+
+
+def _source(
+    config: RunConfig, app: Application, section: ApplicationRunSection
+) -> list[str]:
+    """The source stage: the toolchain's modulefiles first (any application's
+    source stage can then run alone), then the adapter's own lines."""
+    directory = config.modulefiles_dir
+    if directory is not None and directory == config.checkout_dir(app):
+        raise ValueError(
+            f"toolchains.{config.toolchain}.modulefiles_repo: its checkout "
+            f"{directory} is also the checkout of {app.name}; the modulefiles "
+            "are a sparse checkout of one directory and cannot share it"
+        )
+    return [*modulefiles_lines(config), *app.stage_lines(Stage.SOURCE, config, section)]
+
+
 def clean_python_env(
     config: RunConfigView, section: ApplicationRunSection
 ) -> list[str]:
@@ -822,6 +866,9 @@ def render_stage(
         name = stage_name(stage, app.name, config.toolchain)
     elif stage is Stage.TEST:
         body, attachments = _test(config, app, section)
+        name = stage_name(stage, app.name, config.toolchain, build=section.build_name)
+    elif stage is Stage.SOURCE:
+        body = _source(config, app, section)
         name = stage_name(stage, app.name, config.toolchain, build=section.build_name)
     else:
         body = app.stage_lines(stage, config, section)

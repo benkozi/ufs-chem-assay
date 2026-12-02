@@ -24,6 +24,7 @@ from applications.base import (
     Application,
     ApplicationRunSection,
     BuildNode,
+    ModulefilesRepo,
     MpiLauncher,
     Stage,
     ToolchainSection,
@@ -457,7 +458,7 @@ class RunConfig(StrictModel):
                 f"no toolchain {name!r} in the run config "
                 f"(toolchains: {list(self.toolchains)})"
             )
-        toolchain = self.toolchains[name]
+        toolchain = self._toolchain_as_built(name)
         derived = self.model_copy(
             update={
                 "applications": {
@@ -469,6 +470,36 @@ class RunConfig(StrictModel):
         derived._toolchain = name
         derived._loaded = self._loaded or self
         return derived
+
+    def _toolchain_as_built(self, name: str) -> ToolchainSection:
+        """The toolchain an application section is overlaid with: the one
+        written, its fetched modulefiles directory (modulefiles_repo) added
+        to modulepath. Last, because `module use` prepends: the last
+        directory named is the first Lmod searches, so the repository's
+        file wins over one of the same name in another directory."""
+        toolchain = self.toolchains[name]
+        repo = toolchain.modulefiles_repo
+        if repo is None:
+            return toolchain
+        fetched = self.root_dir / name / repo.name / repo.subdir
+        return toolchain.model_copy(
+            update={"modulepath": [*toolchain.modulepath, fetched]}
+        )
+
+    @property
+    def modulefiles_repo(self) -> ModulefilesRepo | None:
+        """The repository this config's toolchain fetches its modulefile
+        from; None without a toolchain or without the key."""
+        if self._toolchain is None:
+            return None
+        return self.toolchains[self._toolchain].modulefiles_repo
+
+    @property
+    def modulefiles_dir(self) -> Path | None:
+        """The checkout of modulefiles_repo:
+        <root_dir>/<toolchain>/<the repository's name>; None without one."""
+        repo = self.modulefiles_repo
+        return None if repo is None else self._build_root / repo.name
 
     # ── build variants ───────────────────────────────────────────────────
 
@@ -488,7 +519,7 @@ class RunConfig(StrictModel):
         loaded = self._loaded or self
         section = loaded.applications[app_name].with_build(name)
         if self._toolchain is not None:
-            section = section.with_toolchain(self.toolchains[self._toolchain])
+            section = section.with_toolchain(self._toolchain_as_built(self._toolchain))
         derived = self.model_copy(
             update={"applications": {**self.applications, app_name: section}}
         )

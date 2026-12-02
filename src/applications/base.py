@@ -277,6 +277,71 @@ class MpiLauncher(StrEnum):
     SRUN = "srun"  # Slurm: every MPI test is its own job step
 
 
+# What a repository's name may be made of: it names a directory.
+_REPOSITORY_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+
+class ModulefilesRepo(StrictModel):
+    """Where a toolchain's modulefile is fetched from
+    (`toolchains.<name>.modulefiles_repo:`): one directory of a repository
+    that is the authority on the environment — the weather model's own
+    modulefiles — checked out sparsely under <root_dir>/<toolchain>/<the
+    repository's name> and brought to `ref` by every source stage."""
+
+    git_url: str = Field(
+        description=(
+            "The repository that holds the modulefiles; its last path segment, "
+            "without .git, names the checkout"
+        )
+    )
+    ref: str = Field(
+        description=(
+            "A branch, a tag or a full commit id. Every source stage fetches it "
+            "again and checks it out, so a branch is followed: the environment "
+            "is the one the repository names today"
+        )
+    )
+    subdir: Path = Field(
+        default=Path("modulefiles"),
+        description=(
+            "The directory of the repository that holds the toolchain's "
+            "modulefile as <modulefile>.lua, relative to its root; the only "
+            "directory checked out, and the last one `module use`d"
+        ),
+    )
+
+    @field_validator("git_url")
+    @classmethod
+    def _url_names_a_repository(cls, value: str) -> str:
+        name = _repository_name(value)
+        if not _REPOSITORY_NAME.fullmatch(name) or name in {".", ".."}:
+            raise ValueError(
+                f"git_url: {value!r} does not end in a repository name (the "
+                "checkout is named after it)"
+            )
+        return value
+
+    @field_validator("subdir")
+    @classmethod
+    def _subdir_is_inside_the_repository(cls, value: Path) -> Path:
+        if value.is_absolute() or ".." in value.parts or not value.parts:
+            raise ValueError(
+                f"subdir: {str(value)!r} is not a directory inside the "
+                "repository (a relative path without '..')"
+            )
+        return value
+
+    @property
+    def name(self) -> str:
+        """The repository's name: the directory its checkout is cloned to."""
+        return _repository_name(self.git_url)
+
+
+def _repository_name(url: str) -> str:
+    """The last segment of a git URL (scp-like ones included), without .git."""
+    return re.split(r"[/:]", url.rstrip("/"))[-1].removesuffix(".git")
+
+
 class ToolchainSection(StrictModel):
     """One compiler suite of a run config (`toolchains.<name>:`): everything
     that must change together when the compiler does — the module
@@ -293,6 +358,16 @@ class ToolchainSection(StrictModel):
             "section: relative entries are under the harness checkout "
             "(`modulefiles`), absolute ones are used as written (the "
             "environment's modules/Core)"
+        ),
+    )
+    modulefiles_repo: ModulefilesRepo | None = Field(
+        default=None,
+        description=(
+            "A repository the modulefile is fetched from, unchanged: every "
+            "source stage brings a sparse checkout of its subdir to its ref, "
+            "and that directory is `module use`d after modulepath's, so its "
+            "file wins over one of the same name there. null: the modulefile "
+            "is in a modulepath directory"
         ),
     )
     module_env: dict[str, str] = Field(
