@@ -358,6 +358,40 @@ def source_lines(
     return lines
 
 
+# What a model's fetch script leaves in its checkout (fetch_deps): the
+# directory its own CMake reads, and the list of what was checked out.
+_DEPS_MANIFEST = Path("deps") / "manifest.txt"
+_DISCONNECTED = "-DFETCHCONTENT_FULLY_DISCONNECTED"
+
+
+def fetch_deps_lines(checkout: Path, script: str) -> list[str]:
+    """The source stage's lines under an application's `fetch_deps`: run the
+    model's own fetch script (`script`, relative to the checkout), which
+    puts dependency sources in <checkout>/deps where the model's CMake reads
+    them by itself, then print the manifest it wrote, so the stage log has
+    the commit of each. A checkout from before the script fails by name."""
+    path = checkout / script
+    missing = (
+        f"{script} is not in {checkout}: fetch_deps needs a commit that has the script"
+    )
+    return [
+        f"if [ ! -f {q(path)} ]; then",
+        f"  echo {q(missing)} >&2; exit 1",
+        "fi",
+        f"bash {q(path)}",
+        f"cat {q(checkout / _DEPS_MANIFEST)}",
+    ]
+
+
+def disconnected_arg(*, offline: bool) -> str:
+    """The configure argument that tells FetchContent whether this configure
+    has a network: ON where it has none, so a source the fetch script did
+    not bring stops the configure at once instead of waiting on a download;
+    OFF where it has one, said out loud because the build directory's cache
+    keeps the last value given."""
+    return f"{_DISCONNECTED}={'ON' if offline else 'OFF'}"
+
+
 def modulefiles_lines(config: RunConfig) -> list[str]:
     """Bring the toolchain's fetched modulefiles (modulefiles_repo) to their
     ref: a sparse, shallow, blobless checkout of the one directory, cloned

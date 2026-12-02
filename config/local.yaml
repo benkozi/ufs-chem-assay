@@ -44,6 +44,7 @@ applications:  # one section per application in the run, keyed by adapter name
     ref: develop
     clone_dir:  # default <root_dir>/CECE; point at your sandbox checkout instead
     update_source: false  # true: fetch, checkout ref, pull --ff-only, submodule update --init --recursive
+    fetch_deps: false  # native builds only: the container image has CECE's dependencies
     modulefile:  # CECE_MODULEFILE; none locally
     modulepath: []  # CECE_MODULEPATH; unused without a modulefile
     module_env: {}  # CECE_MODULE_ENV; unused without a modulefile

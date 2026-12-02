@@ -844,6 +844,56 @@ applications:
 `--application all` on such a config clones, builds and tests all three
 and runs the data and harness stages for `cece` alone.
 
+**Building against fetched sources (`fetch_deps`).** For a module
+environment that lacks the packages a model would otherwise find
+(Kokkos, kokkos-kernels and ArborX for CECE; Kokkos for CATChem, whose
+MUSICA build downloads four more sources in any case), `cece` and
+`catchem` take one more key:
+
+```yaml
+applications:
+  cece:
+    fetch_deps: true     # CECE's scripts/fetch_deps.sh
+    build_node: compute
+  catchem:
+    fetch_deps: true     # CATChem's util/fetch_deps.sh
+    build_node: compute  # with -DCATCHEM_BUILD_MUSICA=ON too
+```
+
+The source stage then runs the model's own fetch script after the clone
+and prints `<checkout>/deps/manifest.txt` (each source's repository,
+ref and commit) into the stage log; a checkout from before the script
+fails there and names the file. The build passes nothing that points at
+the sources: each model's `CMakeLists.txt` reads its own `deps/`, which
+is how a host model that adds it as a subdirectory will build it. What
+the key adds to a build:
+
+- a configure gate on the line that says the configure read `deps/`
+  (`CECE dependency fetched sources:`; for CATChem `Using fetched
+  dependency sources`, and `fetching and building Kokkos` in place of
+  `Using system Kokkos`). A `fetch_deps` build on a machine whose
+  environment does have Kokkos fails CATChem's second gate: the key is
+  out of date there.
+- `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` on a compute-node configure, so
+  a source the script did not bring stops the configure at once; `=OFF`
+  on a login-node configure and on CECE's login-node finish, which
+  still fetches GTest and RapidCheck.
+- for CECE, `-DKokkosKernels_ENABLE_SUPERNODAL_SPTRSV=OFF` on every
+  configure. kokkos-kernels 5.1.1, built from source the way CECE's
+  HELM asks, turns that feature off by itself and in doing so leaves a
+  cache entry that fails the next configure of the same build
+  directory (`You provided KOKKOSKERNELS_ENABLE_SUPERNODAL_SPTRSV but
+  Kokkos Kernels understands ...`): the login-node finish, or a second
+  run of the build stage. Stated off, the entry is not written.
+- for CATChem, a MUSICA build on a compute node, refused without the
+  key: with the five sources on disk it is the whole build, tests
+  included.
+
+Which package came from where is the run config's to state, in
+`configure_gates` (`CECE dependency Kokkos: FetchContent`). The key is
+for native builds; `cece` refuses it under the docker runtime. No other
+application has it.
+
 **Toolchains.** `toolchains:` is a map of toolchain name → a compiler
 suite: everything that must change together when the compiler does, so
 no application can pair one suite's modulefile with another's flags.

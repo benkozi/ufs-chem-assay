@@ -20,6 +20,8 @@ from applications.base import (
 from cli.stages import (
     cmake_stage,
     ctest_plan,
+    disconnected_arg,
+    fetch_deps_lines,
     gate_lines,
     q,
     source_lines,
@@ -35,6 +37,13 @@ _DEBUG = f"-D{_BUILD_TYPE}=Debug"
 _KOKKOS = "CATCHEM_ENABLE_KOKKOS"
 _KOKKOS_ON = f"-D{_KOKKOS}=ON"
 KOKKOS_GATE = "Using system Kokkos"
+# fetch_deps: CATChem's own script, the line its configure prints when it
+# read what the script fetched (<checkout>/deps/catchem-deps.cmake), and the
+# line it prints when it builds Kokkos from source: the premise of the key
+# is an environment without Kokkos, so that line is required too.
+_FETCH_SCRIPT = "util/fetch_deps.sh"
+FETCHED_SOURCES_GATE = "Using fetched dependency sources"
+_KOKKOS_FETCHED_GATE = "fetching and building Kokkos"
 # MUSICA fetches its own dependencies (micm, tuv-x, MechanismConfiguration)
 # at configure time: a MUSICA build is the login node's.
 _MUSICA = "-DCATCHEM_BUILD_MUSICA"  # as written in cmake_args, without a value
@@ -64,10 +73,26 @@ class CatchemRunSection(CMakeRunSection):
         description="CMake targets to build; `all` includes CATChem's test stack",
     )
 
+    fetch_deps: bool = Field(
+        default=False,
+        description=(
+            "true: the source stage runs CATChem's util/fetch_deps.sh, which "
+            "fetches the sources CATChem would download at configure time "
+            "(Kokkos, and MUSICA's MechanismConfiguration, micm, miam and "
+            "TUV-x) into <checkout>/deps; the build passes nothing for them "
+            "(CATChem's CMake reads its deps/ by itself), requires the configure "
+            "lines that say it did and that Kokkos was built from source, and "
+            "configures a compute-node build fully disconnected, which is what "
+            "lets a MUSICA build run there. For a module environment without "
+            "Kokkos"
+        ),
+    )
+
     def runtime_problems(self, runtime: Runtime) -> list[str]:
         """CATChem's rules: no container build; Kokkos always on; MUSICA,
-        which fetches at configure time, on the login node only; and its own
-        tests need a Debug build with the test stack (part of `all`)."""
+        which fetches at configure time, on the login node only unless its
+        sources were fetched before (fetch_deps); and its own tests need a
+        Debug build with the test stack (part of `all`)."""
         problems: list[str] = []
         if runtime is Runtime.DOCKER:
             problems.append(
@@ -76,13 +101,17 @@ class CatchemRunSection(CMakeRunSection):
                 "build for it"
             )
         if not self.cmake_on(_KOKKOS):
+            kokkos = (
+                "with fetch_deps it is built from the fetched source"
+                if self.fetch_deps
+                else "the harness builds it against the environment's Kokkos"
+            )
             problems.append(
-                f"every CATChem build needs {_KOKKOS_ON} in cmake_args: the "
-                "harness builds it against the environment's Kokkos (and MUSICA "
-                "requires it)"
+                f"every CATChem build needs {_KOKKOS_ON} in cmake_args: {kokkos} "
+                "(and MUSICA requires it)"
             )
         musica = self.cmake_on(_MUSICA.removeprefix("-D"))
-        if musica and self.build_node is BuildNode.COMPUTE:
+        if musica and self.build_node is BuildNode.COMPUTE and not self.fetch_deps:
             problems.append(
                 f"{_MUSICA}=ON needs the network at configure time: build it on "
                 "the login node (build_node: login), or turn MUSICA off for a "
@@ -131,18 +160,30 @@ def _build(
     build = checkout / section.build_dirname
     log = build / "configure.log"
     system_yaml_cpp = section.cmake_on(_SYSTEM_YAML_CPP.removeprefix("-D"))
+    if section.fetch_deps:
+        # No argument names the sources. The configure is told whether its
+        # node has a network: on a compute node a source the script did not
+        # bring stops it at once. The configure must have read
+        # <checkout>/deps, and Kokkos must have come from there: where the
+        # environment has one, the key is out of date and the gate says so.
+        compute = section.build_node is BuildNode.COMPUTE
+        fetch_args = [disconnected_arg(offline=compute)]
+        kokkos_gates = [FETCHED_SOURCES_GATE, _KOKKOS_FETCHED_GATE]
+    else:
+        # With Kokkos on, it must be the environment's, never a fetched one.
+        fetch_args = []
+        kokkos_gates = [KOKKOS_GATE]
     return cmake_stage(
         config,
         section,
         module_dir=checkout,
         source=checkout,
         build=build,
-        cmake_args=section.cmake_args,
+        cmake_args=[*section.cmake_args, *fetch_args],
         targets=section.targets,
         build_jobs=section.build_jobs,
         gates=[
-            # With Kokkos on, it must be the environment's, never a fetched one.
-            *gate_lines(log, [KOKKOS_GATE]),
+            *gate_lines(log, kokkos_gates),
             # The run config's gates: what this module environment claims to supply.
             *gate_lines(log, section.configure_gates),
             *(
@@ -152,9 +193,10 @@ def _build(
             ),
         ],
         default_probe="which cmake ${CC:-} ${CXX:-} ${FC:-}",
-        # Nothing is fetched once MUSICA is off (a MUSICA build is refused on
-        # a compute node), so a compute-node build is the whole build, its
-        # test stack included: no offline arguments, no login-node finish.
+        # Nothing is fetched once MUSICA is off, or once fetch_deps has put
+        # its sources on disk (a MUSICA build is refused on a compute node
+        # otherwise), so a compute-node build is the whole build, its test
+        # stack included: no login-node finish.
     )
 
 
@@ -169,7 +211,7 @@ def stage_lines(
 ) -> list[str]:
     catchem = _as_catchem(section)
     if stage is Stage.SOURCE:
-        return source_lines(
+        lines = source_lines(
             checkout,
             catchem,
             recurse_submodules=True,
@@ -181,6 +223,8 @@ def stage_lines(
                 "fi",
             ],
         )
+        fetch = fetch_deps_lines(checkout, _FETCH_SCRIPT) if catchem.fetch_deps else []
+        return [*lines, *fetch]
     if stage is Stage.BUILD:
         return _build(config, checkout, catchem)
     raise ValueError(f"the {stage.value} stage is shared, not the adapter's")
