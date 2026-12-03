@@ -44,12 +44,6 @@ _TESTING = "-DCECE_BUILD_TESTING"
 # read what the script fetched (<checkout>/deps/cece-deps.cmake).
 _FETCH_SCRIPT = "scripts/fetch_deps.sh"
 FETCHED_SOURCES_GATE = "CECE dependency fetched sources:"
-# kokkos-kernels 5.1.1 built from source without its default instantiations
-# (HELM asks for that) turns this feature off by caching the option under an
-# upper-case spelling, which its own option check refuses on the next
-# configure of the same build directory: the login-node finish, or a second
-# run of this stage. Stated off, nothing is cached; the feature is off either way.
-_RECONFIGURABLE = "-DKokkosKernels_ENABLE_SUPERNODAL_SPTRSV=OFF"
 
 
 class CeceRunSection(CMakeRunSection):
@@ -72,10 +66,8 @@ class CeceRunSection(CMakeRunSection):
             "fetches the sources of the dependencies CECE would download at "
             "configure time (Kokkos, kokkos-kernels, ArborX) into <checkout>/deps; "
             "the build passes nothing for them (CECE's CMake reads its deps/ by "
-            "itself), requires the configure line that says it did, "
-            "configures a compute-node build fully disconnected, and turns off "
-            "one kokkos-kernels feature (SUPERNODAL_SPTRSV) so that the build "
-            "directory can be configured a second time. For a module "
+            "itself), requires the configure line that says it did, and "
+            "configures a compute-node build fully disconnected. For a module "
             "environment that lacks those packages; native builds only"
         ),
     )
@@ -138,12 +130,8 @@ def _build(config: RunConfigView, checkout: Path, section: CeceRunSection) -> li
     log = build / "configure.log"
     # fetch_deps: no argument names the sources; each configure is told
     # whether its node has a network, and must have read <checkout>/deps.
-    online = (
-        [_RECONFIGURABLE, disconnected_arg(offline=False)] if section.fetch_deps else []
-    )
-    offline = (
-        [_RECONFIGURABLE, disconnected_arg(offline=True)] if section.fetch_deps else []
-    )
+    online = [disconnected_arg(offline=False)] if section.fetch_deps else []
+    offline = [disconnected_arg(offline=True)] if section.fetch_deps else []
     return cmake_stage(
         config,
         section,

@@ -29,7 +29,6 @@ _BUILD_SRUN = (
 )
 _ON = "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"
 _OFF = "-DFETCHCONTENT_FULLY_DISCONNECTED=OFF"
-_SPTRSV = "-DKokkosKernels_ENABLE_SUPERNODAL_SPTRSV=OFF"
 _CECE_ARGS = "-DCMAKE_BUILD_TYPE=Debug -DENABLE_ESMF=ON"
 _CECE_TESTED: dict[str, object] = {
     "applications.cece.cmake_args": _CECE_ARGS.split(),
@@ -184,7 +183,7 @@ def test_cece_login_build_gates_on_the_fetched_sources(tmp_path: Path) -> None:
     # No argument names the sources. The one argument says this node has a
     # network, whatever an earlier compute-node configure left in the cache.
     configure = lines.index(
-        f"cmake -S {clone} -B {clone}/build -DCMAKE_BUILD_TYPE=Release {_SPTRSV} {_OFF} "
+        f"cmake -S {clone} -B {clone}/build -DCMAKE_BUILD_TYPE=Release {_OFF} "
         f"2>&1 | tee {log}"
     )
     gate = lines.index(_gate("CECE dependency fetched sources:", log))
@@ -207,11 +206,11 @@ def test_cece_compute_build_is_disconnected_and_the_finish_is_not(
     # once; the login-node finish fetches GTest and RapidCheck, as before.
     assert lines[probe_configure] == (
         f"{_BUILD_SRUN} cmake -S {clone} -B {clone}/build {_CECE_ARGS} "
-        f"-DCECE_BUILD_TESTING=OFF {_SPTRSV} {_ON} 2>&1 | tee {log}"
+        f"-DCECE_BUILD_TESTING=OFF {_ON} 2>&1 | tee {log}"
     )
     assert lines[finish_configure] == (
         f"cmake -S {clone} -B {clone}/build {_CECE_ARGS} "
-        f"-DCECE_BUILD_TESTING=ON {_SPTRSV} {_OFF} 2>&1 | tee {log}"
+        f"-DCECE_BUILD_TESTING=ON {_OFF} 2>&1 | tee {log}"
     )
     # The gate after each configure, with the adapter's own.
     fetched = _gate("CECE dependency fetched sources:", log)
@@ -238,22 +237,17 @@ def test_cece_without_the_key_renders_as_before(tmp_path: Path) -> None:
     assert "KokkosKernels" not in text
 
 
-def test_cece_every_configure_can_be_followed_by_another(tmp_path: Path) -> None:
-    """kokkos-kernels 5.1.1, built from source without its default
-    instantiations (HELM's request), turns SUPERNODAL_SPTRSV off by caching a
-    spelling of the option that its own check refuses on the next configure
-    of the same build directory. The login-node finish is such a configure,
-    and so is a second run of the build stage."""
+def test_cece_configures_get_no_option_of_a_dependency(tmp_path: Path) -> None:
+    """The harness configures CECE as the weather model will: what a fetched
+    dependency needs in order to build (and to be configured a second time,
+    which the login-node finish is) is CECE's own CMake to state."""
     config = _cece(
         tmp_path, **{"applications.cece.build_node": "compute", **_CECE_TESTED}
     )
     lines = _lines(config, Stage.BUILD, _CECE)
     configures = [line for line in lines if "cmake -S " in line]
     assert len(configures) == 2
-    assert all(f" {_SPTRSV} " in line for line in configures)
-    # CATChem builds no kokkos-kernels: the argument is CECE's alone.
-    catchem = _catchem(tmp_path, cmake_args=_CATCHEM_ARGS.split())
-    assert _SPTRSV not in "\n".join(_lines(catchem, Stage.BUILD, _CATCHEM))
+    assert not any("KokkosKernels" in line for line in configures)
 
 
 def test_cece_fetch_deps_is_a_native_build(tmp_path: Path) -> None:

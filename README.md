@@ -878,13 +878,6 @@ the key adds to a build:
   a source the script did not bring stops the configure at once; `=OFF`
   on a login-node configure and on CECE's login-node finish, which
   still fetches GTest and RapidCheck.
-- for CECE, `-DKokkosKernels_ENABLE_SUPERNODAL_SPTRSV=OFF` on every
-  configure. kokkos-kernels 5.1.1, built from source the way CECE's
-  HELM asks, turns that feature off by itself and in doing so leaves a
-  cache entry that fails the next configure of the same build
-  directory (`You provided KOKKOSKERNELS_ENABLE_SUPERNODAL_SPTRSV but
-  Kokkos Kernels understands ...`): the login-node finish, or a second
-  run of the build stage. Stated off, the entry is not written.
 - for CATChem, a MUSICA build on a compute node, refused without the
   key: with the five sources on disk it is the whole build, tests
   included.
