@@ -749,7 +749,7 @@ nothing. `report` and `watch` read it:
 
 A failed or skipped stage and a stale result make the report's exit 1.
 
-**Applications that are built and tested, never swept.** Three registered
+**Applications that are built and tested, never swept.** Four registered
 applications have no driver, so no suite and no pytest session: a run
 gives them the stages they take part in and skips the rest, saying so
 (`catchem takes no part in the data, harness, resume stage(s)`), and
@@ -825,6 +825,35 @@ builds under the docker runtime.
   that way (`-DPROTOS_MEMORY_CEILING_HEADROOM_KB=800000`: 2.0 GB where
   the prototypes' image holds 1.2 GB), because rank 0 holds 0.8 GB more
   than the other ranks on some C7 runs.
+- `wm-tree` (build): CECE and CATChem as subdirectories of one CMake
+  project, the way the weather model adds its components: one Kokkos,
+  one set of target names, one FetchContent cache. The project ships
+  with the harness (`src/applications/wm_tree/cmake/CMakeLists.txt`):
+  it does what the weather model's top level does before its component
+  blocks (MPI, NetCDF, a static ESMF found through `$ESMF_ROOT/cmake`
+  or `$esmf_ROOT/cmake`), sets what the weather model's CATChem block
+  sets and what a CECE block will have to (the NUOPC caps on, both test
+  stacks off), and adds the two checkouts. It clones and fetches
+  nothing: the checkouts are the `cece` and `catchem` applications'
+  own (`clone_dir` and the toolchain's directory included), so a config
+  with a `wm-tree` section must have those two sections, and their
+  source stages must have run. Its section needs no `git_url` or `ref`.
+  `order` is the order of the two `add_subdirectory` calls (default
+  `[cece, catchem]`; the first model added decides which Kokkos and
+  which yaml-cpp target both use). `cmake_args` (default
+  `-DCMAKE_BUILD_TYPE=Release`) follow the adapter's own
+  `-DCECE_DIR`, `-DCATCHEM_DIR` and `-DWM_TREE_ORDER`, and are where
+  `-DCATCHEM_ENABLE_KOKKOS=ON -DCATCHEM_BUILD_MUSICA=ON` go. Before the
+  configure the stage requires both checkouts and, when both models
+  have a `deps/manifest.txt` (`fetch_deps`), that their `kokkos` rows
+  name one commit, since one tree builds one Kokkos. Every configure
+  states `-DFETCHCONTENT_FULLY_DISCONNECTED`, `=ON` under `build_node:
+  compute`, where the build is the whole build. It has no gates of its
+  own (`configure_gates` are the run config's) and no tests
+  (`tests.enabled` is refused): its result is the build stage's. What
+  it does not do: apply the weather model's compiler flags
+  (`cmake/<suite>.cmake` there, `-real-size 64` among them), link an
+  executable that holds both models, or run anything.
 
 ```yaml
 applications:

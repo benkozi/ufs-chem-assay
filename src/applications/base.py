@@ -920,6 +920,11 @@ class Application(ABC):
     # Everything driver-shaped — a suite, a pytest session, `fetch` — asks
     # for Stage.HARNESS here first.
     stages: ClassVar[frozenset[Stage]] = frozenset(Stage)
+    # The applications whose checkouts this one builds from, by name: it has
+    # no source of its own, so a run config that has its section must have
+    # theirs (checked when the config loads). None for every application
+    # that clones what it builds.
+    requires_applications: ClassVar[tuple[str, ...]] = ()
 
     def no_driver_suite(self) -> NoDriverSuite:
         """The refusal an application without a driver suite gives, naming

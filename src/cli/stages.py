@@ -360,7 +360,9 @@ def source_lines(
 
 # What a model's fetch script leaves in its checkout (fetch_deps): the
 # directory its own CMake reads, and the list of what was checked out.
-_DEPS_MANIFEST = Path("deps") / "manifest.txt"
+# Where a model's fetch script lists what it fetched, under its checkout:
+# one row per source (name, repository, ref, commit).
+DEPS_MANIFEST = Path("deps") / "manifest.txt"
 _DISCONNECTED = "-DFETCHCONTENT_FULLY_DISCONNECTED"
 
 
@@ -379,7 +381,7 @@ def fetch_deps_lines(checkout: Path, script: str) -> list[str]:
         f"  echo {q(missing)} >&2; exit 1",
         "fi",
         f"bash {q(path)}",
-        f"cat {q(checkout / _DEPS_MANIFEST)}",
+        f"cat {q(checkout / DEPS_MANIFEST)}",
     ]
 
 

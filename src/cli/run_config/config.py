@@ -372,6 +372,7 @@ class RunConfig(StrictModel):
             )
         resolve = (info.context or {}).get("resolve_application")
         sections: dict[str, ApplicationRunSection] = {}
+        resolved: list[Application] = []
         for name, raw in value.items():
             if isinstance(raw, ApplicationRunSection):
                 sections[name] = raw
@@ -383,6 +384,17 @@ class RunConfig(StrictModel):
                 )
             app = resolve(name)
             sections[app.name] = app.run_section_model.model_validate(raw)
+            resolved.append(app)
+        # An application with no source of its own builds from other
+        # applications' checkouts: their sections must be here too.
+        for app in resolved:
+            missing = [n for n in app.requires_applications if n not in sections]
+            if missing:
+                raise ValueError(
+                    f"applications.{app.name}: needs the "
+                    f"{' and '.join(app.requires_applications)} sections too (it "
+                    f"builds from their checkouts); missing: {', '.join(missing)}"
+                )
         return sections
 
     @classmethod
