@@ -26,6 +26,10 @@ foreach(_model IN LISTS WM_TREE_ORDER)
 endforeach()
 
 # --- The weather model's top level, before its component blocks -------------
+# The next two lines are the weather model's own, as they are there, on
+# purpose: one of the two variables unset appends /cmake in its build too, and
+# this tree is to look for ESMF where the weather model does. A guard belongs
+# in the weather model first.
 list(APPEND CMAKE_MODULE_PATH $ENV{ESMF_ROOT}/cmake)
 list(APPEND CMAKE_MODULE_PATH $ENV{esmf_ROOT}/cmake)
 # The weather model appends ${CMAKE_SOURCE_DIR}/CMakeModules/Modules, a

@@ -358,8 +358,6 @@ def source_lines(
     return lines
 
 
-# What a model's fetch script leaves in its checkout (fetch_deps): the
-# directory its own CMake reads, and the list of what was checked out.
 # Where a model's fetch script lists what it fetched, under its checkout:
 # one row per source (name, repository, ref, commit).
 DEPS_MANIFEST = Path("deps") / "manifest.txt"
@@ -398,9 +396,12 @@ def modulefiles_lines(config: RunConfig) -> list[str]:
     """Bring the toolchain's fetched modulefiles (modulefiles_repo) to their
     ref: a sparse, shallow, blobless checkout of the one directory, cloned
     when missing and always fetched — the same lines serve a branch, a tag
-    and a commit. The commit goes to the stage log, so a run records which
-    commit of the repository its environment came from. Nothing without a
-    toolchain or without the key."""
+    and a commit. The fetch is from origin, which is set to git_url each
+    time: the checkout is named after the repository, so a fork has the same
+    one, and a checkout made from another repository of that name would
+    otherwise be fetched from where it was cloned. The commit goes to the
+    stage log, so a run records which commit of the repository its
+    environment came from. Nothing without a toolchain or without the key."""
     repo = config.modulefiles_repo
     directory = config.modulefiles_dir
     if repo is None or directory is None or config.toolchain is None:
@@ -413,6 +414,7 @@ def modulefiles_lines(config: RunConfig) -> list[str]:
         f"if [ ! -d {clone}/.git ]; then",
         f"  git clone {sparse} {q(repo.git_url)} {clone}",
         "fi",
+        f"git -C {clone} remote set-url origin {q(repo.git_url)}",
         f"git -C {clone} sparse-checkout set {q(repo.subdir)}",
         f"git -C {clone} fetch --depth 1 origin {q(repo.ref)}",
         f"git -C {clone} checkout --detach FETCH_HEAD",

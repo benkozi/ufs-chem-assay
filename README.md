@@ -977,7 +977,10 @@ sparse, shallow checkout of that one directory to `ref`, under
 `.../oneapi/ufs-weather-model`), and prints the commit
 (`modulefiles: <commit> <date> <subject>`), so each run records which
 commit its environment came from. A branch is followed: the checkout is
-fetched on every source stage, whatever `update_source` says. The stage
+fetched on every source stage, whatever `update_source` says. A changed
+`git_url` is followed as well: a fork has the repository's name and so
+the same checkout, and its remote is set to `git_url` before each fetch.
+The stage
 fails when `<subdir>/<modulefile>.lua` is not there. The build stage and
 the test job `module use` the fetched directory after the toolchain's
 `modulepath` entries. `module use` prepends, so the fetched directory is

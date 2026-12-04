@@ -291,7 +291,9 @@ class ModulefilesRepo(StrictModel):
     git_url: str = Field(
         description=(
             "The repository that holds the modulefiles; its last path segment, "
-            "without .git, names the checkout"
+            "without .git, names the checkout. An existing checkout follows a "
+            "changed value (a fork has the same name): every source stage sets "
+            "the checkout's remote to it before fetching"
         )
     )
     ref: str = Field(

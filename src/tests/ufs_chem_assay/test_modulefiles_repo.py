@@ -173,10 +173,12 @@ def test_every_source_stage_brings_the_modulefiles_to_their_ref(
     start = lines.index(f"if [ ! -d {_DIR}/.git ]; then")
     assert start == 3  # before the application's own clone
     sparse = "--no-checkout --depth 1 --filter=blob:none --sparse"
-    assert lines[start : start + 7] == [
+    assert lines[start : start + 8] == [
         f"if [ ! -d {_DIR}/.git ]; then",
         f"  git clone {sparse} {_URL} {_DIR}",
         "fi",
+        # An existing checkout follows git_url: the fetch is from origin.
+        f"git -C {_DIR} remote set-url origin {_URL}",
         f"git -C {_DIR} sparse-checkout set modulefiles",
         f"git -C {_DIR} fetch --depth 1 origin develop",
         f"git -C {_DIR} checkout --detach FETCH_HEAD",
@@ -234,9 +236,12 @@ class _Origin:
     modulefiles/ directory and a second directory the checkout must not
     hold."""
 
-    def __init__(self, tmp_path: Path) -> None:
-        self.path = tmp_path / "wm.git"
-        self.path.mkdir()
+    def __init__(self, parent: Path, label: str = "") -> None:
+        # `label` goes into every commit: two stand-ins made in the same
+        # second would otherwise have the same commits.
+        self.label = label
+        self.path = parent / "wm.git"
+        self.path.mkdir(parents=True)
         self._git("init", "-q", "-b", "main")
         self.first = self._commit("first")
         self.second = self._commit("second")
@@ -254,6 +259,7 @@ class _Origin:
         return done.stdout.strip()
 
     def _commit(self, text: str) -> str:
+        text = f"{self.label}{text}"
         for name in ("modulefiles/ufs_x.oneapi.lua", "FV3/big.F90"):
             (self.path / name).parent.mkdir(exist_ok=True)
             (self.path / name).write_text(f"-- {text}\n")
@@ -333,6 +339,30 @@ def test_modulefiles_lines_run_follow_the_branch_and_take_a_commit(
     assert done.returncode == 0, done.stderr
     assert _head(checkout) == origin.first
     assert (checkout / "modulefiles" / "ufs_x.oneapi.lua").read_text() == "-- first\n"
+
+
+def test_modulefiles_lines_run_follow_git_url_to_another_repository_of_the_name(
+    tmp_path: Path,
+) -> None:
+    # A fork has the repository's name, so it has the same checkout. Without
+    # the remote moved, the second fetch would be from the first repository:
+    # its commit under the fork's name, or a failure on a fork-only ref.
+    origin = _Origin(tmp_path)
+    fork = _Origin(tmp_path / "fork", label="fork ")
+    checkout = tmp_path / "run" / "oneapi" / "wm"
+    assert _fetch(tmp_path, origin, "main").returncode == 0
+    assert _head(checkout) == origin.second
+    done = _fetch(tmp_path, fork, "main")
+    assert done.returncode == 0, done.stderr
+    assert _head(checkout) == fork.second != origin.second
+    modulefile = checkout / "modulefiles" / "ufs_x.oneapi.lua"
+    assert modulefile.read_text() == "-- fork second\n"
+    assert f"modulefiles: {fork.second}" in done.stdout
+    # And back: the remote is whatever the run config names now.
+    done = _fetch(tmp_path, origin, "main")
+    assert done.returncode == 0, done.stderr
+    assert _head(checkout) == origin.second
+    assert modulefile.read_text() == "-- second\n"
 
 
 def test_modulefiles_lines_run_fail_when_the_modulefile_is_not_there(

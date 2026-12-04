@@ -100,6 +100,10 @@ def test_the_project_ships_with_the_harness() -> None:
     # What the weather model's top level does before its component blocks.
     assert "project(wm_tree LANGUAGES C CXX Fortran)" in cmake
     preamble = [
+        # Its own two lines, as they are there: an unset variable gives
+        # /cmake in the weather model's build too.
+        "list(APPEND CMAKE_MODULE_PATH $ENV{ESMF_ROOT}/cmake)\n",
+        "list(APPEND CMAKE_MODULE_PATH $ENV{esmf_ROOT}/cmake)\n",
         "find_package(MPI REQUIRED)",
         "find_package(NetCDF 4.7.4 REQUIRED C Fortran)",
         "set(USE_ESMF_STATIC_LIBS ON)",
