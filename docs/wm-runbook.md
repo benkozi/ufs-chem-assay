@@ -193,7 +193,9 @@ Before the configure the stage requires both checkouts and that the two
 `deps/manifest.txt` files name one Kokkos commit: one tree builds one
 Kokkos, the first model's. The configure log,
 `$ROOT/<toolchain>/wm-tree/build/configure.log`, must hold both models'
-fetched-sources lines.
+fetched-sources lines and `CECE libraries: STATIC`: as a component of a
+host, CECE builds `cece_core` and `cece_driver` as static libraries and
+leaves its standalone C++ driver out.
 
 Reading a failure, from the top of the log down:
 
@@ -231,6 +233,15 @@ executable or run anything. The flags can be tried through
 - **`configure gate failed: … fetched sources`.** The model did not read
   its `deps/`: the checkout is at a commit without the lines in its
   `CMakeLists.txt`, or the source stage did not run for this toolchain.
+- **`configure gate failed: CECE libraries: STATIC`.** CECE is at a
+  commit from before it built static libraries inside a host, or
+  something set `BUILD_SHARED_LIBS` or `CECE_LIBRARY_TYPE`. With shared
+  libraries the oneapi build stops at `Linking CXX shared library
+  libcece_core.so` with `icpx: error: unknown argument: '-cxxlib'`: the
+  weather model finds ESMF as a static library with ESMF's own
+  `FindESMF.cmake`, which puts the Fortran driver's link options on the
+  `ESMF::ESMF` target, and a shared library is linked by the C++ driver.
+  The gnu build does not show it.
 - **The source stage stops in a fetch script.** The script names the
   directory and both refs when a `deps/<name>` is at another commit than
   its table says (a `deps/` kept from before a pin moved): delete that

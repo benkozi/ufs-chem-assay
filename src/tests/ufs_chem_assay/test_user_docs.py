@@ -405,6 +405,7 @@ def test_wm_runbook_covers_the_use_case() -> None:
         "watch --only tests",
         "report --only tests",
         "--application wm-tree --toolchain all --stage build",
+        "CECE libraries: STATIC",
         "01-source-cece-oneapi.sh",
         "02-build-catchem-gnu.sh",
         "02-build-wm-tree-oneapi.sh",
