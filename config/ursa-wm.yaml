@@ -61,7 +61,7 @@ toolchains:
 applications:  # one section per application in the run, keyed by adapter name
   cece:
     git_url: git@github.com:benkozi/CECE.git
-    ref: c7bec411313d0b0cbbdf8a17a5e0c3754f0147fb  # one commit, in full: it has scripts/fetch_deps.sh
+    ref: 85bbfa4e69ee85f66119ad5ad905b02e32bd60fa  # one commit, in full: it has scripts/fetch_deps.sh
     fetch_deps: true  # the source stage runs CECE's scripts/fetch_deps.sh: Kokkos, kokkos-kernels and ArborX
     cmake_args:  # CECE's unit tests are built against a Debug build with ESMF: tests.enabled requires both
       - -DCMAKE_BUILD_TYPE=Debug
