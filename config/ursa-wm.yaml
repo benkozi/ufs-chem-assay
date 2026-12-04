@@ -61,7 +61,7 @@ toolchains:
 applications:  # one section per application in the run, keyed by adapter name
   cece:
     git_url: git@github.com:benkozi/CECE.git
-    ref: d77cafbc25fe2b479854e342d8290b37005ddb27  # one commit, in full: it has scripts/fetch_deps.sh
+    ref: c7bec411313d0b0cbbdf8a17a5e0c3754f0147fb  # one commit, in full: it has scripts/fetch_deps.sh
     fetch_deps: true  # the source stage runs CECE's scripts/fetch_deps.sh: Kokkos, kokkos-kernels and ArborX
     cmake_args:  # CECE's unit tests are built against a Debug build with ESMF: tests.enabled requires both
       - -DCMAKE_BUILD_TYPE=Debug
@@ -86,7 +86,7 @@ applications:  # one section per application in the run, keyed by adapter name
         PIP_NO_INDEX: '1'  # no network on a compute node: CECE's pip fixtures return at once instead of retrying
   catchem:
     git_url: git@github.com:benkozi/CATChem.git
-    ref: 0fcb2878129a7517ec85e578f32013dbf7d80d15  # one commit, in full: it has util/fetch_deps.sh
+    ref: a723072e9011e113400dd6c34ef1d21f1c7cdc56  # one commit, in full: it has util/fetch_deps.sh
     # The source stage runs CATChem's util/fetch_deps.sh: Kokkos and MUSICA's four (MechanismConfiguration, micm,
     # miam, TUV-x).
     fetch_deps: true
