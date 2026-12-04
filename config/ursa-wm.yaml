@@ -61,7 +61,7 @@ toolchains:
 applications:  # one section per application in the run, keyed by adapter name
   cece:
     git_url: git@github.com:benkozi/CECE.git
-    ref: 5349a0806e11db8accbe38a4e436a5387e99e6e2  # one commit, in full: it has scripts/fetch_deps.sh
+    ref: cdd7f4bec21fd56e9b83f691c9dd7e61a580e4f5  # one commit, in full: it has scripts/fetch_deps.sh
     fetch_deps: true  # the source stage runs CECE's scripts/fetch_deps.sh: Kokkos, kokkos-kernels and ArborX
     cmake_args:  # CECE's unit tests are built against a Debug build with ESMF: tests.enabled requires both
       - -DCMAKE_BUILD_TYPE=Debug
@@ -126,6 +126,9 @@ applications:  # one section per application in the run, keyed by adapter name
       # As a component CECE builds static libraries, as the weather model's components are. Shared, the C++ link
       # of libcece_core.so meets the Fortran link line on the host's static ESMF target and stops under oneapi.
       - 'CECE libraries: STATIC'
+      # The tree's one yaml-cpp is the one CECE builds, and CATChem and MUSICA link it too. The static ESMF holds a
+      # yaml-cpp of its own in the namespace YAML: in that namespace CECE's collides with it at the oneapi link.
+      - 'CECE yaml-cpp namespace: cece_yaml'
     build_node: compute
     build_minutes: 30  # the debug QOS's cap
     tests:

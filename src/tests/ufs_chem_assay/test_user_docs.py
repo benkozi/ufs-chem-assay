@@ -406,6 +406,8 @@ def test_wm_runbook_covers_the_use_case() -> None:
         "report --only tests",
         "--application wm-tree --toolchain all --stage build",
         "CECE libraries: STATIC",
+        "CECE yaml-cpp namespace: cece_yaml",
+        "multiple definition of",
         "01-source-cece-oneapi.sh",
         "02-build-catchem-gnu.sh",
         "02-build-wm-tree-oneapi.sh",

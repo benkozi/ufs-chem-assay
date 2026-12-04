@@ -195,7 +195,11 @@ Kokkos, the first model's. The configure log,
 `$ROOT/<toolchain>/wm-tree/build/configure.log`, must hold both models'
 fetched-sources lines and `CECE libraries: STATIC`: as a component of a
 host, CECE builds `cece_core` and `cece_driver` as static libraries and
-leaves its standalone C++ driver out.
+leaves its standalone C++ driver out. It must also hold
+`CECE yaml-cpp namespace: cece_yaml`: the tree has one yaml-cpp, the one
+CECE builds from its submodule, CATChem and MUSICA link it too, and it is
+compiled into a namespace of its own so that it can be linked beside the
+yaml-cpp inside the static ESMF.
 
 Reading a failure, from the top of the log down:
 
@@ -242,6 +246,14 @@ executable or run anything. The flags can be tried through
   `FindESMF.cmake`, which puts the Fortran driver's link options on the
   `ESMF::ESMF` target, and a shared library is linked by the C++ driver.
   The gnu build does not show it.
+- **`configure gate failed: CECE yaml-cpp namespace: cece_yaml`.** CECE
+  is at a commit from before it named its yaml-cpp, or something set
+  `CECE_YAML_CPP_NAMESPACE`. The static `libesmf.a` holds a yaml-cpp of
+  its own in the namespace `YAML`; with CECE's in the same namespace the
+  oneapi build stops at `Linking Fortran executable bin/cece_nuopc_app`
+  with `multiple definition of` `YAML::Tag::Tag(YAML::Token const&)`,
+  naming `libyaml-cpp.a(tag.cpp.o)` and `libesmf.a(tag.o)`. The gnu
+  build passes, by which archive members its linker takes.
 - **The source stage stops in a fetch script.** The script names the
   directory and both refs when a `deps/<name>` is at another commit than
   its table says (a `deps/` kept from before a pin moved): delete that

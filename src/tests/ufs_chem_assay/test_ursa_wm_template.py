@@ -102,13 +102,16 @@ def test_the_wm_template_loads_as_shipped() -> None:
             "-DCATCHEM_ENABLE_KOKKOS=ON",
             "-DCATCHEM_BUILD_MUSICA=ON",
         ]
-        # Each model read its own deps/, and CECE built its libraries the way a
+        # Each model read its own deps/, CECE built its libraries the way a
         # host's components are built (shared, they do not link in this tree
-        # with the Intel compilers).
+        # with the Intel compilers), and the tree's one yaml-cpp, CECE's, is
+        # in a namespace of its own (in YAML it collides with the copy inside
+        # the static ESMF).
         assert tree.configure_gates == [
             "CECE dependency fetched sources:",
             "Using fetched dependency sources",
             "CECE libraries: STATIC",
+            "CECE yaml-cpp namespace: cece_yaml",
         ]
         assert tree.build_minutes == 30
         assert tree.tests.enabled is False
@@ -289,6 +292,7 @@ def test_the_wm_template_renders_the_one_tree_build(
             "CECE dependency fetched sources:",
             "Using fetched dependency sources",
             "CECE libraries: STATIC",
+            "CECE yaml-cpp namespace: cece_yaml",
         ]
     # With every application selected the tree is built after the two models,
     # and takes no part in the source and test stages.
