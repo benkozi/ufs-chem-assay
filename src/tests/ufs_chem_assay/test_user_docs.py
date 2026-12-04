@@ -15,11 +15,12 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _RUNBOOK = _REPO_ROOT / "docs" / "ursa-runbook.md"
 _GCAFS_RUNBOOK = _REPO_ROOT / "docs" / "gcafs-anthro-runbook.md"
 _KOKKOS_RUNBOOK = _REPO_ROOT / "docs" / "kokkos-runbook.md"
+_WM_RUNBOOK = _REPO_ROOT / "docs" / "wm-runbook.md"
 _README = _REPO_ROOT / "README.md"
 
 
 def _user_facing_files() -> list[Path]:
-    files = [_README, _RUNBOOK, _GCAFS_RUNBOOK, _KOKKOS_RUNBOOK]
+    files = [_README, _RUNBOOK, _GCAFS_RUNBOOK, _KOKKOS_RUNBOOK, _WM_RUNBOOK]
     files += sorted((_REPO_ROOT / "ops").glob("*.md"))
     files += sorted((_REPO_ROOT / "config").glob("*.yaml"))
     files += sorted((_REPO_ROOT / "modulefiles").glob("*.lua"))
@@ -32,6 +33,7 @@ def test_templates_live_in_config() -> None:
         "gaea-c7.yaml",
         "local.yaml",
         "ursa-kokkos.yaml",
+        "ursa-wm.yaml",
         "ursa.yaml",
     ]
     assert not (_REPO_ROOT / "scripts").exists()  # nothing hand-written ships there
@@ -74,7 +76,12 @@ _DOCUMENTS = [p for p in _user_facing_files() if p.suffix == ".md"]
 
 def test_the_ops_documents_are_user_facing() -> None:
     names = {path.name for path in _DOCUMENTS}
-    assert {"README.md", "c7-runbook.md", "kokkos-runbook.md"} <= names
+    assert {
+        "README.md",
+        "c7-runbook.md",
+        "kokkos-runbook.md",
+        "wm-runbook.md",
+    } <= names
 
 
 @pytest.mark.parametrize("path", _DOCUMENTS, ids=lambda p: f"{p.parent.name}/{p.name}")
@@ -257,6 +264,8 @@ def test_readme_documents_the_new_surfaces() -> None:
         "-DMPIEXEC_EXECUTABLE",
         "config/ursa-kokkos.yaml",
         "kokkos-runbook.md",
+        "config/ursa-wm.yaml",
+        "wm-runbook.md",
     ):
         assert needle in text, needle
     assert "buid-test-tweaks" not in text
@@ -367,3 +376,79 @@ def test_kokkos_runbook_names_scripts_the_template_renders(
     ):
         assert pattern in text
         assert pattern.replace("<toolchain>", "oneapi") in rendered
+
+
+def test_wm_runbook_covers_the_use_case() -> None:
+    # The runbook of config/ursa-wm.yaml: what the template builds and why,
+    # the checks before a first run, the commands, how to read each gate and
+    # a wm-tree failure, and when the file is no longer needed. No user's
+    # paths, no forks by name.
+    text = _WM_RUNBOOK.read_text()
+    for needle in (
+        "ursa-runbook.md",
+        "config/ursa-wm.yaml",
+        "ufs-weather-model",
+        "modulefiles_repo",
+        "fetch_deps",
+        "scripts/fetch_deps.sh",
+        "util/fetch_deps.sh",
+        "deps/manifest.txt",
+        "module purge",
+        "module load ufs_ursa.oneapi",
+        "module load ufs_ursa.gnu",
+        "module avail kokkos kokkos-kernels arborx yaml-cpp",
+        "esmf_ROOT",
+        "git ls-remote",
+        '--application "cece catchem" --toolchain all',
+        "--stage source --stage build --stage test",
+        "--dry-run",
+        "watch --only tests",
+        "report --only tests",
+        "--application wm-tree --toolchain all --stage build",
+        "01-source-cece-oneapi.sh",
+        "02-build-catchem-gnu.sh",
+        "02-build-wm-tree-oneapi.sh",
+        "04-test-cece-oneapi.sbatch",
+        "modulefiles: ",
+        "CECE dependency fetched sources:",
+        "CECE dependency Kokkos: FetchContent",
+        "CECE dependency yaml-cpp: submodule",
+        "Using fetched dependency sources",
+        "fetching and building Kokkos",
+        "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
+        "-DCECE_BUILD_TESTING=OFF",
+        "configure.log",
+        "order",
+        "build_minutes",
+        "slurm:qos=batch",
+        "ops/assay-transfer.sh",
+    ):
+        assert needle in text, needle
+    for absent in ("benkozi", "Richard.Grubin", "/scratch3", "/scratch4"):
+        assert absent not in text, absent
+    assert "example" not in text.lower()
+
+
+def test_wm_runbook_names_scripts_the_template_renders(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    # Every script the runbook cites is one a dry run of its two commands
+    # writes: the standard run, then the one-tree build.
+    mocker.patch("cli.commands.run.run_bash")
+    root = tmp_path / "root"
+    command = [
+        "run",
+        f"--config-file={TEMPLATES_DIR / 'ursa-wm.yaml'}",
+        f"--root-dir={root}",
+        "--toolchain=all",
+        "--dry-run",
+    ]
+    standard = ["--stage=source", "--stage=build", "--stage=test"]
+    assert main([*command, "--application", "cece catchem", *standard]) == 0
+    rendered = {p.name for p in (root / "scripts").iterdir()}
+    assert main([*command, "--application=wm-tree", "--stage=build"]) == 0
+    rendered |= {p.name for p in (root / "scripts").iterdir()}
+    text = _WM_RUNBOOK.read_text()
+    cited = set(re.findall(r"\b0\d-[a-z0-9-]+\.(?:sh|sbatch)\b", text))
+    assert "02-build-wm-tree-gnu.sh" in cited
+    assert cited <= rendered, sorted(cited - rendered)

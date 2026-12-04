@@ -435,7 +435,10 @@ the Kokkos smoke project against a spack-stack environment with two
 toolchains (below; its runbook is
 [docs/kokkos-runbook.md](docs/kokkos-runbook.md)). A fourth,
 `config/gaea-c7.yaml`, builds and tests CECE on Gaea C7 the same way,
-with one toolchain (also below):
+with one toolchain (also below). A fifth, `config/ursa-wm.yaml`, builds
+and tests CECE and CATChem on Ursa in the UFS weather model's own module
+environment, which has no Kokkos, and then builds both in one CMake tree
+(also below; its runbook is [docs/wm-runbook.md](docs/wm-runbook.md)):
 
 ```yaml
 platform: ursa
@@ -1023,6 +1026,35 @@ build, the module keys on the application section, today's paths.
 `oneapi` and `gnu` toolchains on Ursa, the three applications built as
 the offline compile probe and tested, the driver sessions left to be
 asked for.
+
+`config/ursa-wm.yaml` is the same two toolchains on Ursa against
+another environment: the one the UFS weather model builds in. Each
+toolchain's modulefile is the weather model's own (`ufs_ursa.oneapi`,
+`ufs_ursa.gnu`), fetched from `ufs-community/ufs-weather-model` at
+`develop` (`modulefiles_repo`, with an empty `modulepath`), so nothing
+of this checkout's `modulefiles/` is used. That environment (spack-stack
+2.1.1) has no Kokkos, kokkos-kernels, ArborX or yaml-cpp, so the `cece`
+and `catchem` sections each name one commit, in full, that has the
+model's fetch script, and set `fetch_deps: true`; CECE's
+`configure_gates` require that Kokkos was built in tree
+(`CECE dependency Kokkos: FetchContent`) and that yaml-cpp is CECE's own
+submodule, which is the premise of the file and the sign that it is no
+longer needed once a gate fails. CATChem is one build there, not two
+variants: with `fetch_deps` its MUSICA build runs on a compute node. A
+third section, `wm-tree`, builds both models in one CMake tree in a
+Release build, and is run by name after the other two:
+
+```sh
+uv run ufs-chem-assay run --config-file=config/ursa-wm.yaml --application "cece catchem" \
+  --toolchain all --stage source --stage build --stage test
+uv run ufs-chem-assay watch --only tests
+uv run ufs-chem-assay report --only tests
+uv run ufs-chem-assay run --config-file=config/ursa-wm.yaml --application wm-tree --toolchain all --stage build
+```
+
+[docs/wm-runbook.md](docs/wm-runbook.md) has the checks to make on Ursa
+before the first run, what each gate says, and how to read a `wm-tree`
+failure.
 
 `config/gaea-c7.yaml` is the same idea on Gaea C7, for what has been
 built and tested there: one toolchain (`oneapi`: Intel's `icx` / `icpx` /
