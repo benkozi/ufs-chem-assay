@@ -310,9 +310,17 @@ def source_lines(
     """Clone or update an application checkout from `section`. A ref that is
     a commit (section.commit) is a pin: checked out detached and never
     pulled, and an existing clone that is used as-is must already be at it —
-    a config that pins a commit does not build another one silently."""
+    a config that pins a commit does not build another one silently. An
+    update is from git_url: the clone's remote is set to it first, because
+    the checkout is the application's whatever the repository, and a clone
+    made from another one (the upstream, before git_url moved to a fork)
+    would otherwise be updated from where it was cloned."""
     clone = q(checkout)
     commit = section.commit
+    fetch = [
+        f"  git -C {clone} remote set-url origin {q(section.git_url)}",
+        f"  git -C {clone} fetch origin",
+    ]
     submodules = (
         [f"  git -C {clone} submodule update --init --recursive"]
         if recurse_submodules
@@ -324,7 +332,7 @@ def source_lines(
         flag = "--recurse-submodules " if recurse_submodules else ""
         lines.append(f"  git clone {flag}--branch {ref} {q(section.git_url)} {clone}")
         update = [
-            f"  git -C {clone} fetch origin",
+            *fetch,
             f"  git -C {clone} checkout {ref}",
             f"  git -C {clone} pull --ff-only origin {ref}",
             *submodules,
@@ -335,7 +343,7 @@ def source_lines(
         # the branch a clone starts on.
         checkout_commit = [f"  git -C {clone} checkout --detach {commit}", *submodules]
         lines += [f"  git clone {q(section.git_url)} {clone}", *checkout_commit]
-        update = [f"  git -C {clone} fetch origin", *checkout_commit]
+        update = [*fetch, *checkout_commit]
         message = (
             "%s is at %s and the run config pins %s: set update_source: true "
             "to check the pin out, or move the checkout to it yourself\\n"

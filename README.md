@@ -1286,7 +1286,10 @@ CLI never deletes anything except the harness output root
 written as its full forty-character id. A commit is a pin: the source
 stage checks it out detached (`git checkout --detach`, then the
 submodule update) and never pulls, and `update_source: true` moves an
-existing checkout to it with `git fetch` and the same checkout. With
+existing checkout to it with `git fetch` and the same checkout. An
+update is always from `git_url`: the checkout's remote is set to it
+before the fetch, so a `git_url` moved to a fork is followed in a
+checkout that was cloned from somewhere else. With
 `update_source: false` an existing checkout is still left alone, but
 the stage fails when its `HEAD` is another commit and names both, so a
 run config that pins a commit never builds a different one. An

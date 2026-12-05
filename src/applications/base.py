@@ -643,9 +643,10 @@ class ApplicationRunSection(StrictModel):
         description=(
             "false: an existing clone is used as-is, no git command touches it "
             "(with a commit for ref, the stage fails when HEAD is another "
-            "commit). true: git fetch, checkout ref, pull --ff-only (a commit: "
-            "checkout --detach, no pull), then submodule update --init "
-            "--recursive. Never destructive — a dirty or diverged clone makes "
+            "commit). true: set the clone's remote to git_url, git fetch, "
+            "checkout ref, pull --ff-only (a commit: checkout --detach, no "
+            "pull), then submodule update --init --recursive, so a git_url "
+            "moved to a fork is followed. Never destructive — a dirty or diverged clone makes "
             "git fail. A missing clone is always cloned with its submodules"
         ),
     )
