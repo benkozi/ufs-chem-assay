@@ -21,6 +21,8 @@ from cli.stages import (
     OfflineBuild,
     cmake_stage,
     ctest_plan,
+    disconnected_arg,
+    fetch_deps_lines,
     gate_lines,
     q,
     source_lines,
@@ -38,6 +40,10 @@ _ESMF_ON = f"-D{_ESMF}=ON"
 ESMF_GATE = "CECE dependency ESMF: system"
 # GTest and RapidCheck are fetched at configure time when the test stack is on.
 _TESTING = "-DCECE_BUILD_TESTING"
+# fetch_deps: CECE's own script, and the line its configure prints when it
+# read what the script fetched (<checkout>/deps/cece-deps.cmake).
+_FETCH_SCRIPT = "scripts/fetch_deps.sh"
+FETCHED_SOURCES_GATE = "CECE dependency fetched sources:"
 
 
 class CeceRunSection(CMakeRunSection):
@@ -53,13 +59,33 @@ class CeceRunSection(CMakeRunSection):
         ),
     )
 
+    fetch_deps: bool = Field(
+        default=False,
+        description=(
+            "true: the source stage runs CECE's scripts/fetch_deps.sh, which "
+            "fetches the sources of the dependencies CECE would download at "
+            "configure time (Kokkos, kokkos-kernels, ArborX) into <checkout>/deps; "
+            "the build passes nothing for them (CECE's CMake reads its deps/ by "
+            "itself), requires the configure line that says it did, and "
+            "configures a compute-node build fully disconnected. For a module "
+            "environment that lacks those packages; native builds only"
+        ),
+    )
+
     def runtime_problems(self, runtime: Runtime) -> list[str]:
-        """The rules of CECE's own tests. Under docker the container build
-        script owns the configure, so the flags are not this section's to
-        require there; the test stack is part of `all` everywhere."""
-        if not self.tests.enabled:
-            return []
+        """The rules of fetch_deps and of CECE's own tests. Under docker the
+        container build script owns the configure, so the flags are not this
+        section's to require there, and there is nothing to fetch for; the
+        test stack is part of `all` everywhere."""
         problems: list[str] = []
+        if self.fetch_deps and runtime is Runtime.DOCKER:
+            problems.append(
+                "fetch_deps is for a native build against a module environment "
+                "that lacks CECE's dependencies; the docker runtime builds in "
+                "CECE's own image, which has them"
+            )
+        if not self.tests.enabled:
+            return problems
         # As CMake reads the arguments: the last definition of each.
         missing = [
             flag
@@ -102,13 +128,17 @@ def _build(config: RunConfigView, checkout: Path, section: CeceRunSection) -> li
         ]
     build = clone / section.build_dirname
     log = build / "configure.log"
+    # fetch_deps: no argument names the sources; each configure is told
+    # whether its node has a network, and must have read <checkout>/deps.
+    online = [disconnected_arg(offline=False)] if section.fetch_deps else []
+    offline = [disconnected_arg(offline=True)] if section.fetch_deps else []
     return cmake_stage(
         config,
         section,
         module_dir=clone,
         source=clone,
         build=build,
-        cmake_args=section.cmake_args,
+        cmake_args=[*section.cmake_args, *online],
         targets=section.targets,
         build_jobs=section.build_jobs,
         gates=[
@@ -117,6 +147,7 @@ def _build(config: RunConfigView, checkout: Path, section: CeceRunSection) -> li
             f'grep -qi "netcdf" {q(log)} || {{ echo "configure did not mention netCDF" >&2; exit 1; }}',
             # With ESMF on, it must be the environment's, never a fetched one.
             *gate_lines(log, [ESMF_GATE] if section.cmake_on(_ESMF) else []),
+            *gate_lines(log, [FETCHED_SOURCES_GATE] if section.fetch_deps else []),
             # The run config's gates: what this module environment claims to supply.
             *gate_lines(log, section.configure_gates),
         ],
@@ -124,12 +155,12 @@ def _build(config: RunConfigView, checkout: Path, section: CeceRunSection) -> li
         # A compute node cannot fetch: the test stack is off for the probe
         # and back on for the login-node finish; the test stage never compiles.
         offline=OfflineBuild(
-            args=[*section.cmake_args, f"{_TESTING}=OFF"],
+            args=[*section.cmake_args, f"{_TESTING}=OFF", *offline],
             note=(
                 f"compute-node configure with {_TESTING}=OFF: GTest and RapidCheck "
                 "are fetched at configure time and a compute node has no network"
             ),
-            finish_args=[*section.cmake_args, f"{_TESTING}=ON"],
+            finish_args=[*section.cmake_args, f"{_TESTING}=ON", *online],
             finish_note=(
                 f"login-node finish with {_TESTING}=ON: the test stack, built "
                 "into the same build directory"
@@ -151,7 +182,7 @@ def stage_lines(
     module never names the adapter, so the registry is not needed here."""
     cece = _as_cece(section)
     if stage is Stage.SOURCE:
-        return source_lines(
+        lines = source_lines(
             checkout,
             cece,
             recurse_submodules=True,
@@ -163,6 +194,8 @@ def stage_lines(
                 "fi",
             ],
         )
+        fetch = fetch_deps_lines(checkout, _FETCH_SCRIPT) if cece.fetch_deps else []
+        return [*lines, *fetch]
     if stage is Stage.BUILD:
         return _build(config, checkout, cece)
     if stage is Stage.DATA:

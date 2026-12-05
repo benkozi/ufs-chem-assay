@@ -18,13 +18,14 @@ from applications.registry import (
 )
 
 
-def test_registry_holds_the_five_applications() -> None:
+def test_registry_holds_the_six_applications() -> None:
     assert list(REGISTRY) == [
         "cece",
         "monetio",
         "catchem",
         "kokkos-smoke",
         "ufs-chem-coupling-protos",
+        "wm-tree",
     ]
     assert isinstance(get_application("cece"), Application)
     assert get_application("cece").name == "cece"
@@ -37,7 +38,7 @@ def test_unknown_application_lists_the_registry() -> None:
         ValueError,
         match=(
             r"unknown application 'nope'.*\['catchem', 'cece', 'kokkos-smoke', "
-            r"'monetio', 'ufs-chem-coupling-protos'\]"
+            r"'monetio', 'ufs-chem-coupling-protos', 'wm-tree'\]"
         ),
     ):
         get_application("nope")
@@ -176,6 +177,7 @@ def test_stages_say_what_each_application_takes_part_in() -> None:
     assert get_application("monetio").stages == everything
     assert get_application("catchem").stages == {Stage.SOURCE, Stage.BUILD, Stage.TEST}
     assert get_application("kokkos-smoke").stages == {Stage.BUILD, Stage.TEST}
+    assert get_application("wm-tree").stages == {Stage.BUILD}
 
 
 def test_driver_application_refuses_one_without_a_driver_suite() -> None:
@@ -186,7 +188,7 @@ def test_driver_application_refuses_one_without_a_driver_suite() -> None:
         driver_application("nope")
 
 
-@pytest.mark.parametrize("name", ["catchem", "kokkos-smoke"])
+@pytest.mark.parametrize("name", ["catchem", "kokkos-smoke", "wm-tree"])
 def test_a_suite_naming_an_application_without_a_driver_is_refused(
     tmp_path: Path, name: str
 ) -> None:

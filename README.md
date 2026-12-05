@@ -435,7 +435,10 @@ the Kokkos smoke project against a spack-stack environment with two
 toolchains (below; its runbook is
 [docs/kokkos-runbook.md](docs/kokkos-runbook.md)). A fourth,
 `config/gaea-c7.yaml`, builds and tests CECE on Gaea C7 the same way,
-with one toolchain (also below):
+with one toolchain (also below). A fifth, `config/ursa-wm.yaml`, builds
+and tests CECE and CATChem on Ursa in the UFS weather model's own module
+environment, which has no Kokkos, and then builds both in one CMake tree
+(also below; its runbook is [docs/wm-runbook.md](docs/wm-runbook.md)):
 
 ```yaml
 platform: ursa
@@ -749,7 +752,7 @@ nothing. `report` and `watch` read it:
 
 A failed or skipped stage and a stale result make the report's exit 1.
 
-**Applications that are built and tested, never swept.** Three registered
+**Applications that are built and tested, never swept.** Four registered
 applications have no driver, so no suite and no pytest session: a run
 gives them the stages they take part in and skips the rest, saying so
 (`catchem takes no part in the data, harness, resume stage(s)`), and
@@ -825,6 +828,35 @@ builds under the docker runtime.
   that way (`-DPROTOS_MEMORY_CEILING_HEADROOM_KB=800000`: 2.0 GB where
   the prototypes' image holds 1.2 GB), because rank 0 holds 0.8 GB more
   than the other ranks on some C7 runs.
+- `wm-tree` (build): CECE and CATChem as subdirectories of one CMake
+  project, the way the weather model adds its components: one Kokkos,
+  one set of target names, one FetchContent cache. The project ships
+  with the harness (`src/applications/wm_tree/cmake/CMakeLists.txt`):
+  it does what the weather model's top level does before its component
+  blocks (MPI, NetCDF, a static ESMF found through `$ESMF_ROOT/cmake`
+  or `$esmf_ROOT/cmake`), sets what the weather model's CATChem block
+  sets and what a CECE block will have to (the NUOPC caps on, both test
+  stacks off), and adds the two checkouts. It clones and fetches
+  nothing: the checkouts are the `cece` and `catchem` applications'
+  own (`clone_dir` and the toolchain's directory included), so a config
+  with a `wm-tree` section must have those two sections, and their
+  source stages must have run. Its section needs no `git_url` or `ref`.
+  `order` is the order of the two `add_subdirectory` calls (default
+  `[cece, catchem]`; the first model added decides which Kokkos and
+  which yaml-cpp target both use). `cmake_args` (default
+  `-DCMAKE_BUILD_TYPE=Release`) follow the adapter's own
+  `-DCECE_DIR`, `-DCATCHEM_DIR` and `-DWM_TREE_ORDER`, and are where
+  `-DCATCHEM_ENABLE_KOKKOS=ON -DCATCHEM_BUILD_MUSICA=ON` go. Before the
+  configure the stage requires both checkouts and, when both models
+  have a `deps/manifest.txt` (`fetch_deps`), that their `kokkos` rows
+  name one commit, since one tree builds one Kokkos. Every configure
+  states `-DFETCHCONTENT_FULLY_DISCONNECTED`, `=ON` under `build_node:
+  compute`, where the build is the whole build. It has no gates of its
+  own (`configure_gates` are the run config's) and no tests
+  (`tests.enabled` is refused): its result is the build stage's. What
+  it does not do: apply the weather model's compiler flags
+  (`cmake/<suite>.cmake` there, `-real-size 64` among them), link an
+  executable that holds both models, or run anything.
 
 ```yaml
 applications:
@@ -843,6 +875,49 @@ applications:
 
 `--application all` on such a config clones, builds and tests all three
 and runs the data and harness stages for `cece` alone.
+
+**Building against fetched sources (`fetch_deps`).** For a module
+environment that lacks the packages a model would otherwise find
+(Kokkos, kokkos-kernels and ArborX for CECE; Kokkos for CATChem, whose
+MUSICA build downloads four more sources in any case), `cece` and
+`catchem` take one more key:
+
+```yaml
+applications:
+  cece:
+    fetch_deps: true     # CECE's scripts/fetch_deps.sh
+    build_node: compute
+  catchem:
+    fetch_deps: true     # CATChem's util/fetch_deps.sh
+    build_node: compute  # with -DCATCHEM_BUILD_MUSICA=ON too
+```
+
+The source stage then runs the model's own fetch script after the clone
+and prints `<checkout>/deps/manifest.txt` (each source's repository,
+ref and commit) into the stage log; a checkout from before the script
+fails there and names the file. The build passes nothing that points at
+the sources: each model's `CMakeLists.txt` reads its own `deps/`, which
+is how a host model that adds it as a subdirectory will build it. What
+the key adds to a build:
+
+- a configure gate on the line that says the configure read `deps/`
+  (`CECE dependency fetched sources:`; for CATChem `Using fetched
+  dependency sources`, and `fetching and building Kokkos` in place of
+  `Using system Kokkos`). A `fetch_deps` build on a machine whose
+  environment does have Kokkos fails CATChem's second gate: the key is
+  out of date there.
+- `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` on a compute-node configure, so
+  a source the script did not bring stops the configure at once; `=OFF`
+  on a login-node configure and on CECE's login-node finish, which
+  still fetches GTest and RapidCheck.
+- for CATChem, a MUSICA build on a compute node, refused without the
+  key: with the five sources on disk it is the whole build, tests
+  included.
+
+Which package came from where is the run config's to state, in
+`configure_gates` (`CECE dependency Kokkos: FetchContent`). The key is
+for native builds; `cece` refuses it under the docker runtime. No other
+application has it.
 
 **Toolchains.** `toolchains:` is a map of toolchain name → a compiler
 suite: everything that must change together when the compiler does, so
@@ -882,6 +957,40 @@ its own Slurm step; `mpiexec` leaves CMake's default. A section's rules
 are checked as each toolchain builds it (a flag CECE's tests require
 may be the toolchain's).
 
+A toolchain can take its modulefile from a repository instead of from a
+directory that is already on disk:
+
+```yaml
+toolchains:
+  oneapi:
+    modulefile: ufs_ursa.oneapi
+    modulefiles_repo:
+      git_url: https://github.com/ufs-community/ufs-weather-model.git
+      ref: develop         # a branch, a tag or a full commit id
+      subdir: modulefiles  # the default
+    modulepath: []         # this file names its own stack root
+```
+
+Every application's source stage for that toolchain first brings a
+sparse, shallow checkout of that one directory to `ref`, under
+`<root_dir>/<toolchain>/<the repository's name>` (here
+`.../oneapi/ufs-weather-model`), and prints the commit
+(`modulefiles: <commit> <date> <subject>`), so each run records which
+commit its environment came from. A branch is followed: the checkout is
+fetched on every source stage, whatever `update_source` says. A changed
+`git_url` is followed as well: a fork has the repository's name and so
+the same checkout, and its remote is set to `git_url` before each fetch.
+The stage
+fails when `<subdir>/<modulefile>.lua` is not there. The build stage and
+the test job `module use` the fetched directory after the toolchain's
+`modulepath` entries. `module use` prepends, so the fetched directory is
+the first Lmod searches: its file wins over one of the same name
+elsewhere (the harness's own `modulefiles/` has a `ufs_ursa.oneapi.lua`
+and a `ufs_common.lua`), and so do the files it loads by name. A build
+or test stage run without the source stage uses the checkout as it is;
+without one, `module load` fails with Lmod's own message. A repository
+whose name is an application's checkout directory is refused.
+
 `--toolchain NAME` (several, or `all`) selects what a `run` builds; it
 is required when the config names more than one. Each toolchain is its
 own build: its checkouts, build directories and tests roots are under
@@ -920,6 +1029,35 @@ build, the module keys on the application section, today's paths.
 `oneapi` and `gnu` toolchains on Ursa, the three applications built as
 the offline compile probe and tested, the driver sessions left to be
 asked for.
+
+`config/ursa-wm.yaml` is the same two toolchains on Ursa against
+another environment: the one the UFS weather model builds in. Each
+toolchain's modulefile is the weather model's own (`ufs_ursa.oneapi`,
+`ufs_ursa.gnu`), fetched from `ufs-community/ufs-weather-model` at
+`develop` (`modulefiles_repo`, with an empty `modulepath`), so nothing
+of this checkout's `modulefiles/` is used. That environment (spack-stack
+2.1.1) has no Kokkos, kokkos-kernels, ArborX or yaml-cpp, so the `cece`
+and `catchem` sections each name one commit, in full, that has the
+model's fetch script, and set `fetch_deps: true`; CECE's
+`configure_gates` require that Kokkos was built in tree
+(`CECE dependency Kokkos: FetchContent`) and that yaml-cpp is CECE's own
+submodule, which is the premise of the file and the sign that it is no
+longer needed once a gate fails. CATChem is one build there, not two
+variants: with `fetch_deps` its MUSICA build runs on a compute node. A
+third section, `wm-tree`, builds both models in one CMake tree in a
+Release build, and is run by name after the other two:
+
+```sh
+uv run ufs-chem-assay run --config-file=config/ursa-wm.yaml --application "cece catchem" \
+  --toolchain all --stage source --stage build --stage test
+uv run ufs-chem-assay watch --only tests
+uv run ufs-chem-assay report --only tests
+uv run ufs-chem-assay run --config-file=config/ursa-wm.yaml --application wm-tree --toolchain all --stage build
+```
+
+[docs/wm-runbook.md](docs/wm-runbook.md) has the checks to make on Ursa
+before the first run, what each gate says, and how to read a `wm-tree`
+failure.
 
 `config/gaea-c7.yaml` is the same idea on Gaea C7, for what has been
 built and tested there: one toolchain (`oneapi`: Intel's `icx` / `icpx` /
@@ -1144,7 +1282,19 @@ procedure for reading a transfer with these is
 The
 CLI never deletes anything except the harness output root
 (`clean_root`), and never mutates an existing checkout without
-`update_source`. `baselines.store` (`ASSAY_BASELINE_STORE`),
+`update_source`. An application's `ref` is a branch, a tag, or a commit
+written as its full forty-character id. A commit is a pin: the source
+stage checks it out detached (`git checkout --detach`, then the
+submodule update) and never pulls, and `update_source: true` moves an
+existing checkout to it with `git fetch` and the same checkout. An
+update is always from `git_url`: the checkout's remote is set to it
+before the fetch, so a `git_url` moved to a fork is followed in a
+checkout that was cloned from somewhere else. With
+`update_source: false` an existing checkout is still left alone, but
+the stage fails when its `HEAD` is another commit and names both, so a
+run config that pins a commit never builds a different one. An
+abbreviated id is not a pin; git reads it as a branch name.
+`baselines.store` (`ASSAY_BASELINE_STORE`),
 `harness.publish_baselines`, and `harness.no_suite_update` carry the
 [publishing](#publishing-baselines) options into the harness stage;
 `baselines.atol` / `baselines.rtol` (`ASSAY_BASELINE_ATOL` /
