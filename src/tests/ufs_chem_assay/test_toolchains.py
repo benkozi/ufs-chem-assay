@@ -60,6 +60,7 @@ def test_toolchain_section_defaults() -> None:
     assert section.model_dump() == {
         "modulefile": "ufs_ursa.oneapi",
         "modulepath": [],
+        "modulefiles_repo": None,
         "module_env": {},
         "toolchain_tools": [],
         "cmake_args": [],

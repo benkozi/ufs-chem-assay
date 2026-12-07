@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from applications.base import Application, Stage
+from applications.base import Application, ApplicationRunSection, Stage
 from applications.registry import REGISTRY, get_application
 from cli.run_config import HARNESS_ROOT, ResolvedSession, RunConfig
-from cli.stages import HARNESS_VENV_OFF, SCRIPT_INDEX, render_stage
+from cli.stages import HARNESS_VENV_OFF, SCRIPT_INDEX, render_stage, source_lines
 from platforms import Platform
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
@@ -110,6 +110,7 @@ def test_source_stage_clones_when_missing_and_guards_submodules(
     assert f"{clone}/extern/helm/libs" in script.text
     assert "log -1 --oneline" in script.text
     assert "pull --ff-only" not in script.text  # as-is without update_source
+    assert "set-url" not in script.text  # as-is: the remote too
 
 
 def test_source_stage_quotes_a_checkout_path_whole(tmp_path: Path) -> None:
@@ -131,7 +132,260 @@ def test_source_stage_update_source_fast_forwards(tmp_path: Path) -> None:
     assert "fetch origin" in script.text
     assert "checkout develop" in script.text
     assert "pull --ff-only origin develop" in script.text
+    # The clone's remote first: origin is whatever git_url says today.
+    lines = script.text.splitlines()
+    clone = str(config.checkout_dir(_CECE))
+    start = lines.index("else")
+    assert lines[start + 1 : start + 3] == [
+        f"  git -C {clone} remote set-url origin git@github.com:ufs-community/CECE.git",
+        f"  git -C {clone} fetch origin",
+    ]
     assert "submodule update --init --recursive" in script.text
+
+
+# A ref of forty hex characters is a commit: checked out detached, never
+# pulled, and an existing clone that is used as-is must already be at it.
+_PIN = "0123456789abcdef0123456789abcdef01234567"
+
+
+def test_source_stage_commit_ref_clones_then_checks_the_commit_out(
+    tmp_path: Path,
+) -> None:
+    config = _ursa(tmp_path, {"applications.cece.ref": _PIN})
+    lines = render_stage(Stage.SOURCE, config, _CECE).text.splitlines()
+    clone = str(config.checkout_dir(_CECE))
+    start = lines.index(f"if [ ! -d {clone}/.git ]; then")
+    # No --branch (a commit is not one), and the submodules after the
+    # checkout: they are the commit's, not the default branch's.
+    assert lines[start + 1 : start + 4] == [
+        f"  git clone git@github.com:ufs-community/CECE.git {clone}",
+        f"  git -C {clone} checkout --detach {_PIN}",
+        f"  git -C {clone} submodule update --init --recursive",
+    ]
+    assert not any("--branch" in line or "pull" in line for line in lines)
+
+
+def test_source_stage_commit_ref_update_source_fetches_without_a_pull(
+    tmp_path: Path,
+) -> None:
+    config = _ursa(
+        tmp_path,
+        {"applications.cece.ref": _PIN, "applications.cece.update_source": True},
+    )
+    lines = render_stage(Stage.SOURCE, config, _CECE).text.splitlines()
+    clone = str(config.checkout_dir(_CECE))
+    start = lines.index("else")
+    assert lines[start + 1 : start + 6] == [
+        f"  git -C {clone} remote set-url origin git@github.com:ufs-community/CECE.git",
+        f"  git -C {clone} fetch origin",
+        f"  git -C {clone} checkout --detach {_PIN}",
+        f"  git -C {clone} submodule update --init --recursive",
+        "fi",
+    ]
+    assert not any("pull" in line for line in lines)
+
+
+def test_source_stage_commit_ref_as_is_changes_nothing_and_checks_head(
+    tmp_path: Path,
+) -> None:
+    config = _ursa(tmp_path, {"applications.cece.ref": _PIN})
+    lines = render_stage(Stage.SOURCE, config, _CECE).text.splitlines()
+    clone = str(config.checkout_dir(_CECE))
+    branch = lines[lines.index("else") : lines.index("fi", lines.index("else"))]
+    assert f"  echo {shlex.quote(f'using existing clone at {clone} as-is')}" in branch
+    # The one git command of the branch reads; none writes.
+    assert [line for line in branch if "git -C" in line] == [
+        f'  head="$(git -C {clone} rev-parse HEAD)"'
+    ]
+
+
+def test_source_stage_without_submodules_leaves_them_out_for_a_commit_too() -> None:
+    section = ApplicationRunSection(git_url="URL", ref=_PIN, update_source=True)
+    lines = source_lines(Path("/clone"), section)
+    assert "  git clone URL /clone" in lines
+    assert not any("submodule" in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("ref", "commit"),
+    [
+        (_PIN, _PIN),
+        (_PIN.upper(), _PIN),  # git prints lowercase; so does the stage
+        ("develop", None),
+        ("v1.2.3", None),
+        (_PIN[:7], None),  # an abbreviation is not a pin: git reads it as a name
+        (_PIN + "0", None),
+    ],
+)
+def test_a_ref_of_forty_hex_characters_is_a_commit(
+    ref: str, commit: str | None
+) -> None:
+    assert ApplicationRunSection(git_url="URL", ref=ref).commit == commit
+
+
+class _Origin:
+    """A stand-in repository with a submodule: two commits, the first of
+    which (the pin) holds the submodule at its own first commit."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.env = {
+            **os.environ,
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "protocol.file.allow",  # a submodule from a path
+            "GIT_CONFIG_VALUE_0": "always",
+        }
+        sub = tmp_path / "origin-sub"
+        self.sub_pin = self._commit(sub, "one")
+        self.path = tmp_path / "origin"
+        self.path.mkdir()
+        self._git("init", "-q", "-b", "main", cwd=self.path)
+        self._git("submodule", "add", "-q", str(sub), "extern/sub", cwd=self.path)
+        self.pin = self._commit(self.path, "pin")
+        self.sub_tip = self._commit(sub, "two")
+        self._git("-C", "extern/sub", "pull", "-q", "origin", "main", cwd=self.path)
+        self.tip = self._commit(self.path, "tip")
+        self.url = str(self.path)
+
+    def _git(self, *args: str, cwd: Path) -> str:
+        identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+        done = subprocess.run(
+            ["git", *identity, *args],
+            cwd=cwd,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.strip()
+
+    def _commit(self, repo: Path, text: str) -> str:
+        if not repo.exists():
+            repo.mkdir()
+            self._git("init", "-q", "-b", "main", cwd=repo)
+        (repo / "file.txt").write_text(f"{text}\n")
+        self._git("add", "-A", cwd=repo)
+        self._git("commit", "-q", "-m", text, cwd=repo)
+        return self._git("rev-parse", "HEAD", cwd=repo)
+
+    def head(self, clone: Path) -> str:
+        return self._git("rev-parse", "HEAD", cwd=clone)
+
+    def remote(self, clone: Path) -> str:
+        return self._git("remote", "get-url", "origin", cwd=clone)
+
+    def fork(self, path: Path, text: str) -> str:
+        """A commit of its own on main in the fork at `path`, which is a
+        clone of the repository when it is not there yet; that commit."""
+        if not path.exists():
+            self._git("clone", "-q", self.url, str(path), cwd=self.path)
+        return self._commit(path, text)
+
+    def source(
+        self,
+        clone: Path,
+        ref: str,
+        update_source: bool = False,
+        url: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """The source stage's lines for `clone`, run; from `url` when the
+        run config names another repository than this one."""
+        section = ApplicationRunSection(
+            git_url=url or self.url, ref=ref, update_source=update_source
+        )
+        lines = source_lines(clone, section, recurse_submodules=True)
+        script = "\n".join(["set -euo pipefail", *lines])
+        return subprocess.run(
+            ["/bin/bash", "-c", script],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+
+@pytest.fixture
+def origin(tmp_path: Path) -> _Origin:
+    return _Origin(tmp_path)
+
+
+def test_source_stage_run_clones_a_commit_with_its_submodules(
+    tmp_path: Path, origin: _Origin
+) -> None:
+    clone = tmp_path / "clone"
+    done = origin.source(clone, origin.pin)
+    assert done.returncode == 0, done.stderr
+    assert origin.head(clone) == origin.pin
+    assert origin.head(clone / "extern/sub") == origin.sub_pin
+    assert origin.pin[:7] in done.stdout.splitlines()[-1]  # log -1 --oneline
+
+
+def test_source_stage_run_as_is_passes_at_the_commit_and_fails_elsewhere(
+    tmp_path: Path, origin: _Origin
+) -> None:
+    clone = tmp_path / "clone"
+    assert origin.source(clone, "main").returncode == 0  # a clone at the tip
+    assert origin.head(clone) == origin.tip
+
+    done = origin.source(clone, origin.pin)
+    assert done.returncode == 1
+    # Both commits and the way out, and nothing moved.
+    for expected in (str(clone), origin.tip, origin.pin, "update_source: true"):
+        assert expected in done.stderr
+    assert origin.head(clone) == origin.tip
+
+    assert origin.source(clone, origin.tip).returncode == 0
+
+
+def test_source_stage_run_update_source_moves_a_clone_to_the_commit(
+    tmp_path: Path, origin: _Origin
+) -> None:
+    clone = tmp_path / "clone"
+    assert origin.source(clone, "main").returncode == 0
+    assert origin.head(clone / "extern/sub") == origin.sub_tip
+
+    done = origin.source(clone, origin.pin, update_source=True)
+    assert done.returncode == 0, done.stderr
+    assert origin.head(clone) == origin.pin
+    assert origin.head(clone / "extern/sub") == origin.sub_pin
+    # A second run finds it there: the checkout is detached, and stays so.
+    assert origin.source(clone, origin.pin, update_source=True).returncode == 0
+    assert origin.head(clone) == origin.pin
+
+
+def test_source_stage_run_update_source_follows_git_url_to_a_fork(
+    tmp_path: Path, origin: _Origin
+) -> None:
+    # The checkout is the application's whatever the repository: a git_url
+    # moved to a fork finds the clone made from the first one.
+    clone = tmp_path / "clone"
+    assert origin.source(clone, "main").returncode == 0
+    fork = tmp_path / "fork"
+    fork_tip = origin.fork(fork, "the fork's branch")
+    assert fork_tip != origin.tip
+
+    # As-is changes nothing, the remote included.
+    done = origin.source(clone, "main", url=str(fork))
+    assert done.returncode == 0, done.stderr
+    assert origin.head(clone) == origin.tip
+    assert origin.remote(clone) == origin.url
+
+    # A branch: the fork's, not the branch of that name where the clone
+    # came from.
+    done = origin.source(clone, "main", update_source=True, url=str(fork))
+    assert done.returncode == 0, done.stderr
+    assert origin.head(clone) == fork_tip
+    assert origin.remote(clone) == str(fork)
+
+    # A commit only the fork has.
+    only = origin.fork(fork, "a commit only the fork has")
+    done = origin.source(clone, only, update_source=True, url=str(fork))
+    assert done.returncode == 0, done.stderr
+    assert origin.head(clone) == only
+
+    # And back to the first repository.
+    done = origin.source(clone, "main", update_source=True)
+    assert done.returncode == 0, done.stderr
+    assert origin.remote(clone) == origin.url
 
 
 def test_native_build_stage_loads_modules_and_gates_configure(ursa: RunConfig) -> None:

@@ -187,7 +187,8 @@ checkout (`$ROOT`), so `$ROOT/CECE` is the checkout it uses. Nothing in
 the YAML needs editing; pass `--root-dir` only if your layout differs,
 and override any other key from the command line instead of editing —
 `--override slurm:account=<yours>` if your Slurm account is not `epic`,
-`--override applications:cece:ref=<branch>` for another CECE ref. The
+`--override applications:cece:ref=<branch or full commit id>` for another
+CECE ref (a commit is checked out detached and never pulled). The
 effective configuration (file plus overrides) is written to
 `$ROOT/scripts/run-config.yaml` on every invocation.
 

@@ -1,0 +1,141 @@
+# Run config for Ursa (RDHPCS): build and test CECE and CATChem against the environment the UFS weather model
+# builds in — the weather model's own modulefiles (ufs_ursa.oneapi, ufs_ursa.gnu), fetched from its repository and
+# used unchanged — with two compilers. That environment (spack-stack 2.1.1) has no Kokkos, kokkos-kernels, ArborX
+# or yaml-cpp, so each model's own script fetches the sources of what it would otherwise download at configure
+# time into <checkout>/deps (fetch_deps), and the model builds them in tree. The runbook is docs/wm-runbook.md.
+# The standard run is the two models, the three build-and-test stages for every toolchain:
+#   ufs-chem-assay run --config-file=config/ursa-wm.yaml --application "cece catchem" \
+#     --toolchain all --stage source --stage build --stage test [--dry-run]
+#   ufs-chem-assay watch --only tests  # evaluates each test job when it leaves the queue
+#   ufs-chem-assay report --only tests
+# Then both models as subdirectories of one CMake tree, the way the weather model adds its components, from the
+# checkouts and the fetched sources the standard run left:
+#   ufs-chem-assay run --config-file=config/ursa-wm.yaml --application wm-tree --toolchain all --stage build
+# Each toolchain is its own build under <root_dir>/<toolchain>/ (the fetched modulefiles, checkouts, build
+# directories, tests roots); its scripts are <root_dir>/scripts/<NN>-<stage>-<application>-<toolchain>.sh.
+# Keys not listed keep their defaults (config/ursa.yaml lists every key); command-line overrides change any of
+# them: --override applications:catchem:build_minutes=60 slurm:qos=batch
+platform: ursa  # optional: detected from the hostname when absent; --platform wins
+# root_dir is derived: the parent of this harness checkout. Set it here, or pass --root-dir, only if your layout
+# differs.
+# toolchains: one entry per compiler suite, overlaid on every application section below. Under this map an
+# application section may not set modulefile, modulepath, module_env, toolchain_tools or clone_dir itself.
+toolchains:
+  oneapi:
+    modulefile: ufs_ursa.oneapi  # the weather model's own file, not this checkout's modulefiles/ufs_ursa.oneapi.lua
+    modulefiles_repo:  # every source stage brings <root_dir>/oneapi/ufs-weather-model/modulefiles to this ref
+      git_url: https://github.com/ufs-community/ufs-weather-model.git
+      ref: develop  # followed: the source-stage log names the commit; a full commit id here holds it still
+    modulepath: []  # nothing else: the file names its own stack root, and the fetched directory is added last
+    module_env: {}  # exported before the load; a <name>_ver here overrides one of the file's pins without editing it
+    toolchain_tools:  # located with `which` after the load, so the log names the compilers the configure will see
+      - mpiicx
+      - mpiicpx
+      - mpiifx
+      - cmake
+      - ctest
+    cmake_args:  # appended to every application's configure arguments
+      - -DCMAKE_CXX_FLAGS=-fp-model=precise  # IntelLLVM: value-safe floating point, which CECE's axis tests need
+    mpi_launcher: mpiexec  # Intel MPI does not bootstrap through Slurm's PMI here: mpiexec forks inside the job
+    tests_env:  # merged into every application's tests.env
+      I_MPI_HYDRA_BOOTSTRAP: fork
+    configure_gates: []  # added to every application's own: only what every application's configure prints
+  gnu:
+    modulefile: ufs_ursa.gnu
+    modulefiles_repo:
+      git_url: https://github.com/ufs-community/ufs-weather-model.git
+      ref: develop
+    modulepath: []
+    module_env: {}
+    toolchain_tools:
+      - mpicc
+      - mpic++
+      - mpifort
+      - cmake
+      - ctest
+    cmake_args: []
+    mpi_launcher: srun  # OpenMPI / PMIx: every MPI test is its own `srun -n <ranks>` step of the test job
+    tests_env:
+      OMPI_MCA_plm: isolated
+    configure_gates: []
+applications:  # one section per application in the run, keyed by adapter name
+  cece:
+    git_url: git@github.com:benkozi/CECE.git
+    ref: cdd7f4bec21fd56e9b83f691c9dd7e61a580e4f5  # one commit, in full: it has scripts/fetch_deps.sh
+    fetch_deps: true  # the source stage runs CECE's scripts/fetch_deps.sh: Kokkos, kokkos-kernels and ArborX
+    cmake_args:  # CECE's unit tests are built against a Debug build with ESMF: tests.enabled requires both
+      - -DCMAKE_BUILD_TYPE=Debug
+      - -DENABLE_ESMF=ON
+    build_jobs: 8
+    targets:  # `all` includes the test stack, which tests.enabled requires
+      - all
+    # The premise of this file: the environment has none of these. With ESMF on the adapter already requires
+    # `CECE dependency ESMF: system`, and under fetch_deps `CECE dependency fetched sources:`.
+    configure_gates:
+      - 'CECE dependency Kokkos: FetchContent'  # built in tree from <checkout>/deps/kokkos
+      - 'CECE dependency mdspan: bundled with fetched Kokkos'
+      - 'CECE dependency yaml-cpp: submodule'  # CECE's own extern/yaml-cpp
+    build_node: compute  # configure and compile offline on a compute node, then a login-node finish (the test stack)
+    build_minutes: 20  # Kokkos, kokkos-kernels and ArborX are part of the build
+    tests:  # ctest, one Slurm job: ctest on the node, each MPI test launching its own ranks
+      enabled: true
+      ntasks: 24  # the largest MPI rank count a test asks for: the corner-ring tests run at 6, 12 and 24 ranks
+      cpus: 2
+      minutes: 15
+      env:
+        PIP_NO_INDEX: '1'  # no network on a compute node: CECE's pip fixtures return at once instead of retrying
+  catchem:
+    git_url: git@github.com:benkozi/CATChem.git
+    ref: a723072e9011e113400dd6c34ef1d21f1c7cdc56  # one commit, in full: it has util/fetch_deps.sh
+    # The source stage runs CATChem's util/fetch_deps.sh: Kokkos and MUSICA's four (MechanismConfiguration, micm,
+    # miam, TUV-x).
+    fetch_deps: true
+    cmake_args:  # a Debug build (what its tests need) with all three components
+      - -DCMAKE_BUILD_TYPE=Debug
+      - -DCATCHEM_ENABLE_KOKKOS=ON
+      - -DCATCHEM_BUILD_MUSICA=ON  # on a compute node only because fetch_deps is on: nothing is left to download
+      - -DCATCHEM_BUILD_NUOPC=ON
+    build_jobs: 8
+    targets:
+      - all
+    # Under fetch_deps the adapter requires `Using fetched dependency sources` and `fetching and building Kokkos`.
+    configure_gates: []
+    build_node: compute  # the whole build, MUSICA and the tests included: one build, no variants
+    build_minutes: 30  # the debug QOS's cap: Kokkos, micm and TUV-x are part of the build
+    tests:
+      enabled: true
+      ntasks: 1  # every CATChem test is single-rank
+      cpus: 8  # for its OpenMP Kokkos tests
+      minutes: 15
+      env:
+        OMP_PROC_BIND: 'false'  # silences the warning of Kokkos's OpenMP backend without pinning threads
+  wm-tree:  # ships with the harness: nothing to clone; built under <root_dir>/<toolchain>/wm-tree/build; build only
+    order:  # the order of the two add_subdirectory calls: the first model configures the tree's one Kokkos
+      - cece
+      - catchem
+    cmake_args:
+      - -DCMAKE_BUILD_TYPE=Release  # the weather model's compile is not a Debug build
+      - -DCATCHEM_ENABLE_KOKKOS=ON  # these two are what the weather model's compile turns on
+      - -DCATCHEM_BUILD_MUSICA=ON
+    build_jobs: 8
+    targets:
+      - all
+    configure_gates:
+      - 'CECE dependency fetched sources:'  # each model read its own deps/
+      - Using fetched dependency sources
+      # As a component CECE builds static libraries, as the weather model's components are. Shared, the C++ link
+      # of libcece_core.so meets the Fortran link line on the host's static ESMF target and stops under oneapi.
+      - 'CECE libraries: STATIC'
+      # The tree's one yaml-cpp is the one CECE builds, and CATChem and MUSICA link it too. The static ESMF holds a
+      # yaml-cpp of its own in the namespace YAML: in that namespace CECE's collides with it at the oneapi link.
+      - 'CECE yaml-cpp namespace: cece_yaml'
+    build_node: compute
+    build_minutes: 30  # the debug QOS's cap
+    tests:
+      enabled: false  # the adapter has no test stage
+slurm:  # the account, QOS and partition of the compile sruns and the test jobs
+  account: epic
+  qos: debug  # 30 min cap per job; the compile steps take build_minutes, the test jobs tests.minutes
+  partition: u1-compute
+  queue_wait_s: 3600  # queue allowance per test job before the harness cancels it
+  poll_s: 30

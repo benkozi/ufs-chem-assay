@@ -307,30 +307,145 @@ def source_lines(
     recurse_submodules: bool = False,
     extra_checks: list[str] | None = None,
 ) -> list[str]:
-    """Clone or update an application checkout from `section`."""
+    """Clone or update an application checkout from `section`. A ref that is
+    a commit (section.commit) is a pin: checked out detached and never
+    pulled, and an existing clone that is used as-is must already be at it —
+    a config that pins a commit does not build another one silently. An
+    update is from git_url: the clone's remote is set to it first, because
+    the checkout is the application's whatever the repository, and a clone
+    made from another one (the upstream, before git_url moved to a fork)
+    would otherwise be updated from where it was cloned."""
     clone = q(checkout)
-    ref = q(section.ref)
-    submodules = "--recurse-submodules " if recurse_submodules else ""
-    lines = [
-        f"if [ ! -d {clone}/.git ]; then",
-        f"  git clone {submodules}--branch {ref} {q(section.git_url)} {clone}",
+    commit = section.commit
+    fetch = [
+        f"  git -C {clone} remote set-url origin {q(section.git_url)}",
+        f"  git -C {clone} fetch origin",
     ]
-    if section.update_source:
-        lines += [
-            "else",
-            f"  git -C {clone} fetch origin",
+    submodules = (
+        [f"  git -C {clone} submodule update --init --recursive"]
+        if recurse_submodules
+        else []
+    )
+    lines = [f"if [ ! -d {clone}/.git ]; then"]
+    if commit is None:
+        ref = q(section.ref)
+        flag = "--recurse-submodules " if recurse_submodules else ""
+        lines.append(f"  git clone {flag}--branch {ref} {q(section.git_url)} {clone}")
+        update = [
+            *fetch,
             f"  git -C {clone} checkout {ref}",
             f"  git -C {clone} pull --ff-only origin {ref}",
+            *submodules,
         ]
-        if recurse_submodules:
-            lines.append(f"  git -C {clone} submodule update --init --recursive")
+        as_is: list[str] = []
     else:
-        lines += ["else", f"  echo {q(f'using existing clone at {checkout} as-is')}"]
+        # The submodules after the checkout: the commit's, not the ones of
+        # the branch a clone starts on.
+        checkout_commit = [f"  git -C {clone} checkout --detach {commit}", *submodules]
+        lines += [f"  git clone {q(section.git_url)} {clone}", *checkout_commit]
+        update = [*fetch, *checkout_commit]
+        message = (
+            "%s is at %s and the run config pins %s: set update_source: true "
+            "to check the pin out, or move the checkout to it yourself\\n"
+        )
+        as_is = [
+            f'  head="$(git -C {clone} rev-parse HEAD)"',
+            f'  if [ "$head" != {commit} ]; then',
+            f'    printf {q(message)} {clone} "$head" {commit} >&2; exit 1',
+            "  fi",
+        ]
+    lines.append("else")
+    if section.update_source:
+        lines += update
+    else:
+        lines += [f"  echo {q(f'using existing clone at {checkout} as-is')}", *as_is]
     lines.append("fi")
     if extra_checks:
         lines += extra_checks
     lines.append(f"git -C {clone} log -1 --oneline")
     return lines
+
+
+# Where a model's fetch script lists what it fetched, under its checkout:
+# one row per source (name, repository, ref, commit).
+DEPS_MANIFEST = Path("deps") / "manifest.txt"
+_DISCONNECTED = "-DFETCHCONTENT_FULLY_DISCONNECTED"
+
+
+def fetch_deps_lines(checkout: Path, script: str) -> list[str]:
+    """The source stage's lines under an application's `fetch_deps`: run the
+    model's own fetch script (`script`, relative to the checkout), which
+    puts dependency sources in <checkout>/deps where the model's CMake reads
+    them by itself, then print the manifest it wrote, so the stage log has
+    the commit of each. A checkout from before the script fails by name."""
+    path = checkout / script
+    missing = (
+        f"{script} is not in {checkout}: fetch_deps needs a commit that has the script"
+    )
+    return [
+        f"if [ ! -f {q(path)} ]; then",
+        f"  echo {q(missing)} >&2; exit 1",
+        "fi",
+        f"bash {q(path)}",
+        f"cat {q(checkout / DEPS_MANIFEST)}",
+    ]
+
+
+def disconnected_arg(*, offline: bool) -> str:
+    """The configure argument that tells FetchContent whether this configure
+    has a network: ON where it has none, so a source the fetch script did
+    not bring stops the configure at once instead of waiting on a download;
+    OFF where it has one, said out loud because the build directory's cache
+    keeps the last value given."""
+    return f"{_DISCONNECTED}={'ON' if offline else 'OFF'}"
+
+
+def modulefiles_lines(config: RunConfig) -> list[str]:
+    """Bring the toolchain's fetched modulefiles (modulefiles_repo) to their
+    ref: a sparse, shallow, blobless checkout of the one directory, cloned
+    when missing and always fetched — the same lines serve a branch, a tag
+    and a commit. The fetch is from origin, which is set to git_url each
+    time: the checkout is named after the repository, so a fork has the same
+    one, and a checkout made from another repository of that name would
+    otherwise be fetched from where it was cloned. The commit goes to the
+    stage log, so a run records which commit of the repository its
+    environment came from. Nothing without a toolchain or without the key."""
+    repo = config.modulefiles_repo
+    directory = config.modulefiles_dir
+    if repo is None or directory is None or config.toolchain is None:
+        return []
+    clone = q(directory)
+    modulefile = f"{config.toolchains[config.toolchain].modulefile}.lua"
+    missing = f"{modulefile} is not in {repo.subdir} of {repo.git_url} at {repo.ref}"
+    sparse = "--no-checkout --depth 1 --filter=blob:none --sparse"
+    return [
+        f"if [ ! -d {clone}/.git ]; then",
+        f"  git clone {sparse} {q(repo.git_url)} {clone}",
+        "fi",
+        f"git -C {clone} remote set-url origin {q(repo.git_url)}",
+        f"git -C {clone} sparse-checkout set {q(repo.subdir)}",
+        f"git -C {clone} fetch --depth 1 origin {q(repo.ref)}",
+        f"git -C {clone} checkout --detach FETCH_HEAD",
+        f"git -C {clone} log -1 --format={q('modulefiles: %H %cs %s')}",
+        f"if [ ! -f {q(directory / repo.subdir / modulefile)} ]; then",
+        f"  echo {q(missing)} >&2; exit 1",
+        "fi",
+    ]
+
+
+def _source(
+    config: RunConfig, app: Application, section: ApplicationRunSection
+) -> list[str]:
+    """The source stage: the toolchain's modulefiles first (any application's
+    source stage can then run alone), then the adapter's own lines."""
+    directory = config.modulefiles_dir
+    if directory is not None and directory == config.checkout_dir(app):
+        raise ValueError(
+            f"toolchains.{config.toolchain}.modulefiles_repo: its checkout "
+            f"{directory} is also the checkout of {app.name}; the modulefiles "
+            "are a sparse checkout of one directory and cannot share it"
+        )
+    return [*modulefiles_lines(config), *app.stage_lines(Stage.SOURCE, config, section)]
 
 
 def clean_python_env(
@@ -797,6 +912,9 @@ def render_stage(
         name = stage_name(stage, app.name, config.toolchain)
     elif stage is Stage.TEST:
         body, attachments = _test(config, app, section)
+        name = stage_name(stage, app.name, config.toolchain, build=section.build_name)
+    elif stage is Stage.SOURCE:
+        body = _source(config, app, section)
         name = stage_name(stage, app.name, config.toolchain, build=section.build_name)
     else:
         body = app.stage_lines(stage, config, section)

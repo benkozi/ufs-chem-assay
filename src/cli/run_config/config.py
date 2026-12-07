@@ -24,6 +24,7 @@ from applications.base import (
     Application,
     ApplicationRunSection,
     BuildNode,
+    ModulefilesRepo,
     MpiLauncher,
     Stage,
     ToolchainSection,
@@ -371,6 +372,7 @@ class RunConfig(StrictModel):
             )
         resolve = (info.context or {}).get("resolve_application")
         sections: dict[str, ApplicationRunSection] = {}
+        resolved: list[Application] = []
         for name, raw in value.items():
             if isinstance(raw, ApplicationRunSection):
                 sections[name] = raw
@@ -382,6 +384,17 @@ class RunConfig(StrictModel):
                 )
             app = resolve(name)
             sections[app.name] = app.run_section_model.model_validate(raw)
+            resolved.append(app)
+        # An application with no source of its own builds from other
+        # applications' checkouts: their sections must be here too.
+        for app in resolved:
+            missing = [n for n in app.requires_applications if n not in sections]
+            if missing:
+                raise ValueError(
+                    f"applications.{app.name}: needs the "
+                    f"{' and '.join(app.requires_applications)} sections too (it "
+                    f"builds from their checkouts); missing: {', '.join(missing)}"
+                )
         return sections
 
     @classmethod
@@ -457,7 +470,7 @@ class RunConfig(StrictModel):
                 f"no toolchain {name!r} in the run config "
                 f"(toolchains: {list(self.toolchains)})"
             )
-        toolchain = self.toolchains[name]
+        toolchain = self._toolchain_as_built(name)
         derived = self.model_copy(
             update={
                 "applications": {
@@ -469,6 +482,36 @@ class RunConfig(StrictModel):
         derived._toolchain = name
         derived._loaded = self._loaded or self
         return derived
+
+    def _toolchain_as_built(self, name: str) -> ToolchainSection:
+        """The toolchain an application section is overlaid with: the one
+        written, its fetched modulefiles directory (modulefiles_repo) added
+        to modulepath. Last, because `module use` prepends: the last
+        directory named is the first Lmod searches, so the repository's
+        file wins over one of the same name in another directory."""
+        toolchain = self.toolchains[name]
+        repo = toolchain.modulefiles_repo
+        if repo is None:
+            return toolchain
+        fetched = self.root_dir / name / repo.name / repo.subdir
+        return toolchain.model_copy(
+            update={"modulepath": [*toolchain.modulepath, fetched]}
+        )
+
+    @property
+    def modulefiles_repo(self) -> ModulefilesRepo | None:
+        """The repository this config's toolchain fetches its modulefile
+        from; None without a toolchain or without the key."""
+        if self._toolchain is None:
+            return None
+        return self.toolchains[self._toolchain].modulefiles_repo
+
+    @property
+    def modulefiles_dir(self) -> Path | None:
+        """The checkout of modulefiles_repo:
+        <root_dir>/<toolchain>/<the repository's name>; None without one."""
+        repo = self.modulefiles_repo
+        return None if repo is None else self._build_root / repo.name
 
     # ── build variants ───────────────────────────────────────────────────
 
@@ -488,7 +531,7 @@ class RunConfig(StrictModel):
         loaded = self._loaded or self
         section = loaded.applications[app_name].with_build(name)
         if self._toolchain is not None:
-            section = section.with_toolchain(self.toolchains[self._toolchain])
+            section = section.with_toolchain(self._toolchain_as_built(self._toolchain))
         derived = self.model_copy(
             update={"applications": {**self.applications, app_name: section}}
         )

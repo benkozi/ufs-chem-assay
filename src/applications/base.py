@@ -277,6 +277,73 @@ class MpiLauncher(StrEnum):
     SRUN = "srun"  # Slurm: every MPI test is its own job step
 
 
+# What a repository's name may be made of: it names a directory.
+_REPOSITORY_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+
+class ModulefilesRepo(StrictModel):
+    """Where a toolchain's modulefile is fetched from
+    (`toolchains.<name>.modulefiles_repo:`): one directory of a repository
+    that is the authority on the environment — the weather model's own
+    modulefiles — checked out sparsely under <root_dir>/<toolchain>/<the
+    repository's name> and brought to `ref` by every source stage."""
+
+    git_url: str = Field(
+        description=(
+            "The repository that holds the modulefiles; its last path segment, "
+            "without .git, names the checkout. An existing checkout follows a "
+            "changed value (a fork has the same name): every source stage sets "
+            "the checkout's remote to it before fetching"
+        )
+    )
+    ref: str = Field(
+        description=(
+            "A branch, a tag or a full commit id. Every source stage fetches it "
+            "again and checks it out, so a branch is followed: the environment "
+            "is the one the repository names today"
+        )
+    )
+    subdir: Path = Field(
+        default=Path("modulefiles"),
+        description=(
+            "The directory of the repository that holds the toolchain's "
+            "modulefile as <modulefile>.lua, relative to its root; the only "
+            "directory checked out, and the last one `module use`d"
+        ),
+    )
+
+    @field_validator("git_url")
+    @classmethod
+    def _url_names_a_repository(cls, value: str) -> str:
+        name = _repository_name(value)
+        if not _REPOSITORY_NAME.fullmatch(name) or name in {".", ".."}:
+            raise ValueError(
+                f"git_url: {value!r} does not end in a repository name (the "
+                "checkout is named after it)"
+            )
+        return value
+
+    @field_validator("subdir")
+    @classmethod
+    def _subdir_is_inside_the_repository(cls, value: Path) -> Path:
+        if value.is_absolute() or ".." in value.parts or not value.parts:
+            raise ValueError(
+                f"subdir: {str(value)!r} is not a directory inside the "
+                "repository (a relative path without '..')"
+            )
+        return value
+
+    @property
+    def name(self) -> str:
+        """The repository's name: the directory its checkout is cloned to."""
+        return _repository_name(self.git_url)
+
+
+def _repository_name(url: str) -> str:
+    """The last segment of a git URL (scp-like ones included), without .git."""
+    return re.split(r"[/:]", url.rstrip("/"))[-1].removesuffix(".git")
+
+
 class ToolchainSection(StrictModel):
     """One compiler suite of a run config (`toolchains.<name>:`): everything
     that must change together when the compiler does — the module
@@ -293,6 +360,16 @@ class ToolchainSection(StrictModel):
             "section: relative entries are under the harness checkout "
             "(`modulefiles`), absolute ones are used as written (the "
             "environment's modules/Core)"
+        ),
+    )
+    modulefiles_repo: ModulefilesRepo | None = Field(
+        default=None,
+        description=(
+            "A repository the modulefile is fetched from, unchanged: every "
+            "source stage brings a sparse checkout of its subdir to its ref, "
+            "and that directory is `module use`d after modulepath's, so its "
+            "file wins over one of the same name there. null: the modulefile "
+            "is in a modulepath directory"
         ),
     )
     module_env: dict[str, str] = Field(
@@ -535,13 +612,24 @@ class BuildOverlay(StrictModel):
     )
 
 
+# A commit id written in full (SHA-1); see ApplicationRunSection.commit.
+_COMMIT_ID = re.compile(r"[0-9a-fA-F]{40}")
+
+
 class ApplicationRunSection(StrictModel):
     """An application's section of the run config (`applications.<name>:`):
     where its checkout comes from, plus the mirror of ApplicationSettings —
     null means "not exported; the setting's default applies"."""
 
     git_url: str = Field(description="Repository cloned when clone_dir is missing")
-    ref: str = Field(description="Branch or commit checked out")
+    ref: str = Field(
+        description=(
+            "What is checked out: a branch, a tag, or a commit by its full "
+            "forty-character id. A commit is a pin: checked out detached and "
+            "never pulled, and an existing clone that is used as-is must "
+            "already be at it"
+        )
+    )
     clone_dir: Path | None = Field(
         default=None,
         description=(
@@ -553,10 +641,13 @@ class ApplicationRunSection(StrictModel):
     update_source: bool = Field(
         default=False,
         description=(
-            "false: an existing clone is used as-is, no git command touches it. "
-            "true: git fetch, checkout ref, pull --ff-only, then submodule update "
-            "--init --recursive. Never destructive — a dirty or diverged clone "
-            "makes git fail. A missing clone is always cloned --recurse-submodules"
+            "false: an existing clone is used as-is, no git command touches it "
+            "(with a commit for ref, the stage fails when HEAD is another "
+            "commit). true: set the clone's remote to git_url, git fetch, "
+            "checkout ref, pull --ff-only (a commit: checkout --detach, no "
+            "pull), then submodule update --init --recursive, so a git_url "
+            "moved to a fork is followed. Never destructive — a dirty or diverged clone makes "
+            "git fail. A missing clone is always cloned with its submodules"
         ),
     )
     modulefile: str | None = Field(
@@ -661,6 +752,13 @@ class ApplicationRunSection(StrictModel):
                         "a script)"
                     )
         return value
+
+    @property
+    def commit(self) -> str | None:
+        """ref as a commit id, lowercase as git prints it, when ref is one
+        written in full; None for a branch or a tag. An abbreviated id is
+        not a pin (git resolves it as a name first), so it is not one here."""
+        return self.ref.lower() if _COMMIT_ID.fullmatch(self.ref) else None
 
     @property
     def build_name(self) -> str | None:
@@ -825,6 +923,11 @@ class Application(ABC):
     # Everything driver-shaped — a suite, a pytest session, `fetch` — asks
     # for Stage.HARNESS here first.
     stages: ClassVar[frozenset[Stage]] = frozenset(Stage)
+    # The applications whose checkouts this one builds from, by name: it has
+    # no source of its own, so a run config that has its section must have
+    # theirs (checked when the config loads). None for every application
+    # that clones what it builds.
+    requires_applications: ClassVar[tuple[str, ...]] = ()
 
     def no_driver_suite(self) -> NoDriverSuite:
         """The refusal an application without a driver suite gives, naming

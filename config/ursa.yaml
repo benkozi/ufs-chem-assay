@@ -21,6 +21,7 @@ applications:  # one section per application in the run, keyed by adapter name
     ref: develop
     clone_dir:  # default <root_dir>/CECE; an existing checkout is used as-is
     update_source: false  # true: fetch, checkout ref, pull --ff-only, submodule update --init --recursive
+    fetch_deps: false  # true: the module environment lacks Kokkos, kokkos-kernels, ArborX; runs scripts/fetch_deps.sh
     modulefile: cece_ursa.intelllvm  # CECE_MODULEFILE: loaded after `module purge` (`module reset` on Gaea)
     modulepath: []  # CECE_MODULEPATH: dirs to `module use` first; empty = <clone>/modulefiles; relative = in this repo
     module_env: {}  # CECE_MODULE_ENV: exported before the load (what the modulefile reads, e.g. a <name>_ver pin)
