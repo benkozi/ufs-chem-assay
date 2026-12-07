@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.1.0-rc.14 (2026-12-07)
+
+### Features
+
+- Build and test CECE and CATChem in the UFS weather model's environment on Ursa
+  ([#55](https://github.com/benkozi/ufs-chem-assay/pull/55),
+  [`14b2987`](https://github.com/benkozi/ufs-chem-assay/commit/14b2987dae80cf0406c77f77e60f8f0a5e7993ef))
+
+
 ## v0.1.0-rc.13 (2026-12-01)
 
 ### Chores
