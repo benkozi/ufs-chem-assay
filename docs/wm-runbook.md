@@ -44,9 +44,12 @@ uv run ufs-chem-assay run --config-file=config/ursa-wm.yaml \
 ls $ROOT/scripts
 ```
 
-A dry run writes the scripts and executes nothing. Per toolchain:
-`01-source-cece-oneapi.sh` and `01-source-catchem-oneapi.sh` (the
-modulefiles, the clone, the fetch script), `02-build-cece-oneapi.sh` and
+A dry run writes the scripts and `$ROOT/graph.json`, and executes
+nothing. Per toolchain: `00-modulefiles-oneapi.sh` (the weather model's
+modulefiles), `01-source-cece-oneapi.sh` and
+`01-source-catchem-oneapi.sh` (the clone and fetch script),
+`02-build-cece-oneapi.sh` (and its compute job
+`02-build-cece-oneapi.sbatch`), `02-build-finish-cece-oneapi.sh`,
 `02-build-catchem-oneapi.sh`, `04-test-cece-oneapi.sh` with the job it
 submits (`04-test-cece-oneapi.sbatch`), the same for CATChem, and
 `02-build-wm-tree-oneapi.sh`; then all of them again with `gnu` in the
@@ -131,21 +134,23 @@ uv run ufs-chem-assay watch --only tests
 uv run ufs-chem-assay report --only tests
 ```
 
-`run` goes one toolchain at a time, as in the Kokkos runbook: a failed
-stage stops only what depends on it, and `run` ends with one line per
-toolchain. `--toolchain gnu` runs one of them; `--application cece` one
-model; `--stage build --stage test` skips a source stage that already
-ran.
+`run` renders `$ROOT/graph.json` and starts the first ready wave; `watch
+--only tests` drives the task graph to completion and evaluates each
+test job when it leaves the queue. Toolchains share zero edges, and a
+failed node blocks only what depends on it. `--toolchain gnu` runs one
+of them; `--application cece` one model; `--stage build --stage test`
+skips a source stage that already ran.
 
 **The build stage** loads `ufs_ursa.<toolchain>` from the fetched
 directory and nothing else, then:
 
-- **CECE** configures and compiles on a compute node as two `srun`
-  steps, with `-DCECE_BUILD_TESTING=OFF` (GTest and RapidCheck are
-  fetched at configure time) and `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`.
-  Kokkos, kokkos-kernels and ArborX are built there from
-  `$ROOT/<toolchain>/CECE/deps`. The stage then finishes the same build
-  directory on the login node with the test stack on and
+- **CECE** configures and compiles on a compute node in one `sbatch` job
+  (`02-build-cece-<toolchain>.sbatch`), with `-DCECE_BUILD_TESTING=OFF`
+  (GTest and RapidCheck are fetched at configure time) and
+  `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`. Kokkos, kokkos-kernels and
+  ArborX are built there from `$ROOT/<toolchain>/CECE/deps`. Once that
+  job succeeds, `02-build-finish-cece-<toolchain>.sh` finishes the same
+  build directory on the login node with the test stack on and
   `-DFETCHCONTENT_FULLY_DISCONNECTED=OFF`, which is what the tests need.
 - **CATChem** is one build, whole, on a compute node: Kokkos, MUSICA
   (MechanismConfiguration, micm, miam, TUV-x) and its tests, from
@@ -267,7 +272,7 @@ executable or run anything. The flags can be tried through
   does not fetch. The name in the message is the missing row of the
   script's table; `applications.<name>.build_node: login` builds on the
   login node while that is sorted out.
-- **A compile `srun` ends in `TIMEOUT`.** Kokkos, micm and TUV-x are now
+- **A compute build job ends in `TIMEOUT`.** Kokkos, micm and TUV-x are now
   part of the build. Raise `build_minutes`; past 30 it needs
   `--override slurm:qos=batch` as well.
 - **TUV-x cannot find NetCDF.** Its configure says which way it looked
@@ -312,7 +317,7 @@ is being compared.
 - What the three checks of section 2 showed, per toolchain.
 - The `Found ESMF` and Kokkos lines of each `configure.log`, and the
   compiler Kokkos reported.
-- The wall time of each compile `srun` against `build_minutes`, and of
+- The wall time of each compute build job against `build_minutes`, and of
   the `wm-tree` build.
 - The pass counts per model and toolchain, and any test that fails
   under one compiler only.

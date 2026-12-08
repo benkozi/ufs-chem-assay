@@ -14,7 +14,12 @@ from applications.kokkos_smoke.cli import PROJECT_DIR, KokkosSmokeRunSection
 from applications.kokkos_smoke.settings import KokkosSmokeSettings
 from applications.registry import get_application
 from cli.run_config import HARNESS_ROOT, RunConfig
-from cli.stages import HARNESS_VENV_OFF, render_stage
+from cli.stages import (
+    BUILD_OK_MARKER,
+    HARNESS_VENV_OFF,
+    render_build_finish,
+    render_stage,
+)
 from tests.ufs_chem_assay.run_configs import load_run_config, run_config_file
 
 # The first body line of a build or test stage script: after the shebang, strict
@@ -23,10 +28,6 @@ _BODY = 3 + len(HARNESS_VENV_OFF)
 
 _ROOT = Path("/scratch/ursa-run")
 _CHECKOUT = _ROOT / "kokkos-smoke"
-_BUILD_SRUN = (
-    "srun -A epic -q debug -p u1-compute --nodes=1 --ntasks=1 "
-    "--cpus-per-task=8 --time=10"
-)
 
 
 @pytest.fixture
@@ -107,21 +108,18 @@ def test_compute_build_changes_nothing_but_the_node(
 ) -> None:
     # It fetches nothing: the offline probe is the whole build, tests or not.
     config = _config(tmp_path, build_node="compute", tests={"enabled": True})
-    lines = render_stage(Stage.BUILD, config, app).text.splitlines()
-    assert (
-        lines[_BODY]
-        == f"echo {shlex.quote('build node: compute (' + _BUILD_SRUN + ')')}"
-    )
-    srun = [line for line in lines if line.startswith("srun ")]
-    assert srun == [
+    job = render_stage(Stage.BUILD, config, app).attachments[".sbatch"].splitlines()
+    assert "echo 'build node: compute'" in job
+    assert [line for line in job if line.startswith("cmake ")] == [
         (
-            f"{_BUILD_SRUN} cmake -S {PROJECT_DIR} -B {_CHECKOUT}/build "
+            f"cmake -S {PROJECT_DIR} -B {_CHECKOUT}/build "
             f"-DCMAKE_BUILD_TYPE=Release 2>&1 | tee {_CHECKOUT}/build/configure.log"
         ),
-        f"{_BUILD_SRUN} cmake --build {_CHECKOUT}/build --parallel 8",
+        f"cmake --build {_CHECKOUT}/build --parallel 8",
     ]
-    assert len([line for line in lines if "cmake -S" in line]) == 1  # no finish
-    assert lines[-1] == srun[-1]
+    assert job[-1] == f"touch {_CHECKOUT}/build/{BUILD_OK_MARKER}"
+    assert not any(line.startswith("srun ") for line in job)
+    assert render_build_finish(config, app) is None
 
 
 def test_test_stage_runs_the_executable_as_the_job(

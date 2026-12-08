@@ -190,7 +190,8 @@ and override any other key from the command line instead of editing —
 `--override applications:cece:ref=<branch or full commit id>` for another
 CECE ref (a commit is checked out detached and never pulled). The
 effective configuration (file plus overrides) is written to
-`$ROOT/scripts/run-config.yaml` on every invocation.
+`$ROOT/scripts/run-config.yaml` and the DAG task graph to
+`$ROOT/graph.json` on every invocation.
 
 ```bash
 cd $ROOT/ufs-chem-assay
@@ -285,7 +286,9 @@ then read the `.out` it rewrites. Edit the script in place to
 experiment (a different modulefile, an extra export); the harness
 regenerates it on the next run. To give up on a submission,
 `uv run ufs-chem-assay cancel --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity`
-scancels the session's jobs still queued; a new `run --stage harness`
+scancels the session's jobs still queued (and `cancel --root-dir=$ROOT`
+cancels every active Slurm job and same-host local worker tracked in
+`$ROOT/graph.json`); a new `run --stage harness`
 over a root whose jobs are still queued is refused until then.
 
 **Publishing baselines.** Once a run is the one you want to compare

@@ -16,7 +16,7 @@ import pytest
 import yaml
 from pytest_mock import MockerFixture
 
-from applications.base import Application, Stage
+from applications.base import Application
 from applications.registry import REGISTRY
 from baselines import BaselineState, StagedBaseline
 from benchmarks import (
@@ -25,9 +25,8 @@ from benchmarks import (
     read_benchmarks_csv,
     write_benchmarks_csv,
 )
-from cli.commands.run import _execute, _Step
+from cli.graph import NodeState, TaskGraph, read_graph
 from cli.main import Command, main
-from cli.stage_outcomes import StageState, read_stage_record
 from logs import LOGGER_NAME
 from models.conventions import CONVENTIONS
 from platforms import Platform
@@ -94,7 +93,7 @@ def stub(monkeypatch: pytest.MonkeyPatch) -> Application:
 def test_dry_run_renders_every_script_and_executes_nothing(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash")
+    tick = mocker.patch("cli.commands.run.tick_graph")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(
             [
@@ -106,21 +105,28 @@ def test_dry_run_renders_every_script_and_executes_nothing(
         )
     assert code == 0
     assert _scripts(tmp_path) == _CECE_SCRIPTS
-    run_bash.assert_not_called()
+    tick.assert_not_called()
     messages = [record.getMessage() for record in caplog.records]
     assert any("dry run" in m for m in messages)
-    # Nothing but scripts/ under the root, the effective config beside them,
-    # and logs/ holding only run's transcript (no stage log: nothing ran).
-    assert sorted(p.name for p in (tmp_path / "root").iterdir()) == ["logs", "scripts"]
+    # Nothing but graph.json, scripts/ (with effective config), and logs/
+    # holding only run's transcript (no stage log: nothing ran).
+    assert sorted(p.name for p in (tmp_path / "root").iterdir()) == [
+        "graph.json",
+        "logs",
+        "scripts",
+    ]
     (transcript,) = (tmp_path / "root" / "logs").iterdir()
     assert transcript.name.startswith("assay-run-")
     assert (tmp_path / "root" / "scripts" / "run-config.yaml").is_file()
+    graph = read_graph(tmp_path / "root")
+    assert graph is not None
+    assert graph.dry_run is True
 
 
 def test_effective_config_records_overrides(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(
             [
@@ -155,7 +161,7 @@ def test_effective_config_records_overrides(
 def test_bad_override_is_a_clean_error(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(
             [
@@ -176,7 +182,7 @@ def test_bad_override_is_a_clean_error(
 def test_stage_selection_renders_only_those(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     code = main(
         [
             "run",
@@ -200,129 +206,43 @@ def test_stage_selection_renders_only_those(
     ]
 
 
-def test_all_stages_run_with_bash_in_order(
+def test_all_stages_build_graph_and_start_ready_wave(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash", return_value=0)
+    def _start(_root: Path, _cfg: object, graph: TaskGraph, **_kw: object) -> bool:
+        for node in graph.nodes.values():
+            if not node.needs:
+                node.state = NodeState.RUNNING
+        return True
+
+    tick = mocker.patch("cli.commands.run.tick_graph", side_effect=_start)
     code = main(["run", f"--config-file={_config(tmp_path)}", "--application=cece"])
     assert code == 0
-    ran = [call.args[0].name for call in run_bash.call_args_list]
-    assert ran == _CECE_RUN_ORDER  # the resume scripts are rendered, not run
+    tick.assert_called_once()
     assert _scripts(tmp_path) == _CECE_SCRIPTS
+    graph = read_graph(tmp_path / "root")
+    assert graph is not None
+    assert sorted(node.script for node in graph.nodes.values()) == _CECE_SCRIPTS
 
 
-def test_failed_stage_stops_the_run_and_logs_at_error(
-    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+def test_corrupt_existing_graph_is_a_clean_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash", side_effect=[0, 2])
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "graph.json").write_text("{not json\n")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(["run", f"--config-file={_config(tmp_path)}", "--application=cece"])
-    assert code == 2
-    assert run_bash.call_count == 2
-    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert code == 1
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(errors) == 1
-    assert "02-build-cece" in errors[0].getMessage()
+    assert "not a task graph" in errors[0]
 
 
-def _steps(tmp_path: Path, *steps: tuple[str, Stage, str | None]) -> list[_Step]:
-    """One application's scripts as `run` plans them: (name, stage, session)."""
-    return [
-        (tmp_path / name, "cece", None, stage, session)
-        for name, stage, session in steps
-    ]
-
-
-def _execute_with(
-    tmp_path: Path, mocker: MockerFixture, steps: list[_Step], failing: dict[str, int]
-) -> tuple[list[str], dict[str, str | None]]:
-    """What ran, and each skipped script's cause, with the named scripts
-    failing."""
-    run_bash = mocker.patch(
-        "cli.commands.run.run_bash",
-        side_effect=lambda path, *_a, **_kw: failing.get(path.name, 0),
-    )
-    scripts_dir = tmp_path / "scripts"
-    scripts_dir.mkdir()
-    failures = _execute(
-        steps, tmp_path / "logs", toolchain=None, scripts_dir=scripts_dir, run_id="r"
-    )
-    assert [(path.name, code) for path, code in failures] == list(failing.items())
-    record = read_stage_record(scripts_dir)
-    skipped = {
-        name: outcome.cause
-        for name, outcome in record.outcomes.items()
-        if outcome.state is StageState.SKIPPED
-    }
-    return [call.args[0].name for call in run_bash.call_args_list], skipped
-
-
-_SESSION_STEPS: tuple[tuple[str, Stage, str | None], ...] = (
-    ("01-source.sh", Stage.SOURCE, None),
-    ("02-build.sh", Stage.BUILD, None),
-    ("04-test.sh", Stage.TEST, None),
-    ("03-data.sh", Stage.DATA, None),
-    ("05-harness-s1.sh", Stage.HARNESS, "s1"),
-    ("05-harness-s2.sh", Stage.HARNESS, "s2"),
-    ("06-resume-s1.sh", Stage.RESUME, "s1"),
-    ("06-resume-s2.sh", Stage.RESUME, "s2"),
-)
-_SESSION_SCRIPTS = [name for name, _, _ in _SESSION_STEPS]
-
-
-def test_a_failed_session_does_not_stop_the_other_sessions(
+def test_local_config_builds_graph_without_resume(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    # s1's submit failed: there is nothing of s1 to resume, and s2 is untouched.
-    ran, skipped = _execute_with(
-        tmp_path, mocker, _steps(tmp_path, *_SESSION_STEPS), {"05-harness-s1.sh": 3}
-    )
-    assert ran == [name for name in _SESSION_SCRIPTS if name != "06-resume-s1.sh"]
-    assert skipped == {"06-resume-s1.sh": "05-harness-s1.sh"}
-
-
-def test_a_failed_test_stage_stops_nothing(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    # Neither the data stage nor a session depends on the application's own tests.
-    ran, skipped = _execute_with(
-        tmp_path, mocker, _steps(tmp_path, *_SESSION_STEPS), {"04-test.sh": 8}
-    )
-    assert ran == _SESSION_SCRIPTS
-    assert skipped == {}
-
-
-def test_a_failed_data_stage_stops_the_sessions(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    ran, skipped = _execute_with(
-        tmp_path, mocker, _steps(tmp_path, *_SESSION_STEPS), {"03-data.sh": 1}
-    )
-    assert ran == _SESSION_SCRIPTS[:4]
-    assert skipped == dict.fromkeys(_SESSION_SCRIPTS[4:], "03-data.sh")
-
-
-def test_a_failed_build_stops_its_tests_data_and_sessions(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    ran, skipped = _execute_with(
-        tmp_path, mocker, _steps(tmp_path, *_SESSION_STEPS), {"02-build.sh": 2}
-    )
-    assert ran == _SESSION_SCRIPTS[:2]
-    assert skipped == dict.fromkeys(_SESSION_SCRIPTS[2:], "02-build.sh")
-
-
-def test_a_failed_resume_stops_nothing(tmp_path: Path, mocker: MockerFixture) -> None:
-    ran, skipped = _execute_with(
-        tmp_path, mocker, _steps(tmp_path, *_SESSION_STEPS), {"06-resume-s1.sh": 1}
-    )
-    assert ran == _SESSION_SCRIPTS
-    assert skipped == {}
-
-
-def test_local_config_runs_the_same_stages(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash", return_value=0)
+    tick = mocker.patch("cli.commands.run.tick_graph")
     code = main(
         [
             "run",
@@ -331,8 +251,7 @@ def test_local_config_runs_the_same_stages(
         ]
     )
     assert code == 0
-    ran = [call.args[0].name for call in run_bash.call_args_list]
-    assert ran == _LOCAL_SCRIPTS
+    tick.assert_called_once()
     assert _scripts(tmp_path) == _LOCAL_SCRIPTS  # no resume without submit_only
 
 
@@ -348,7 +267,7 @@ def test_test_stage_is_skipped_with_a_note_when_tests_are_disabled(
 ) -> None:
     # Slot 04 is the application's own tests (issue #9): nothing is rendered
     # for an application whose tests are off, and the run says so.
-    run_bash = mocker.patch("cli.commands.run.run_bash", return_value=0)
+    mocker.patch("cli.commands.run.tick_graph")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(
             [
@@ -359,48 +278,48 @@ def test_test_stage_is_skipped_with_a_note_when_tests_are_disabled(
             ]
         )
     assert code == 0
-    run_bash.assert_not_called()
     assert _scripts(tmp_path) == []
+    graph = read_graph(tmp_path / "root")
+    assert graph is not None
+    assert graph.nodes == {}
     messages = [record.getMessage() for record in caplog.records]
     assert any("tests disabled for cece" in m for m in messages)
     assert any("stages: test" in m for m in messages)
 
 
-def test_test_stage_renders_the_script_and_its_job_and_runs_after_the_build(
+def test_test_stage_renders_the_script_and_its_job_and_depends_on_build(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash", return_value=0)
+    tick = mocker.patch("cli.commands.run.tick_graph")
     path = _config(tmp_path, overrides=_TESTS_ENABLED)
     assert (
         main(["run", f"--config-file={path}", "--application=cece", "--dry-run"]) == 0
     )
-    run_bash.assert_not_called()
+    tick.assert_not_called()
     scripts = tmp_path / "root" / "scripts"
     assert _scripts(tmp_path) == sorted([*_CECE_SCRIPTS, "04-test-cece.sh"])
     # The whole job is reviewable before anything is submitted.
     job = (scripts / "04-test-cece.sbatch").read_text()
     assert "#SBATCH -n 4" in job
     assert "ctest --test-dir build" in job
-    assert "submit-tests" in (scripts / "04-test-cece.sh").read_text()
-    assert sorted(p.name for p in (tmp_path / "root").iterdir()) == ["logs", "scripts"]
+    assert sorted(p.name for p in (tmp_path / "root").iterdir()) == [
+        "graph.json",
+        "logs",
+        "scripts",
+    ]
+    graph = read_graph(tmp_path / "root")
+    assert graph is not None
+    assert graph.nodes["04-test-cece"].needs == ["02-build-cece"]
 
     assert main(["run", f"--config-file={path}", "--application=cece"]) == 0
-    ran = [call.args[0].name for call in run_bash.call_args_list]
-    assert ran == [
-        "01-source-cece.sh",
-        "02-build-cece.sh",
-        "04-test-cece.sh",  # stage order, not slot order: tests follow the build
-        "03-data-cece.sh",
-        "05-harness-cece-simple-maccity.sh",
-        "05-harness-cece-gcafs-anthro.sh",
-    ]
+    tick.assert_called_once()
 
 
 @pytest.mark.usefixtures("stub")
 def test_tests_enabled_without_a_test_suite_is_a_clean_error(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash")
+    tick = mocker.patch("cli.commands.run.tick_graph")
     path = _config(
         tmp_path,
         overrides={
@@ -414,12 +333,12 @@ def test_tests_enabled_without_a_test_suite_is_a_clean_error(
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         code = main(["run", f"--config-file={path}", "--application=stub", "--dry-run"])
     assert code == 1
-    run_bash.assert_not_called()
+    tick.assert_not_called()
     assert "stub has no test suite of its own" in caplog.records[-1].getMessage()
 
 
 def test_platform_flag_overrides_file(tmp_path: Path, mocker: MockerFixture) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     path = _config(tmp_path, overrides={"harness.submit_only": False})
     assert (
         main(
@@ -480,7 +399,7 @@ def test_uncreatable_root_dir_is_a_clean_error(
 ) -> None:
     """A bad root_dir must not end in a traceback: one ERROR line naming
     the root, exit 1, nothing executed."""
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     blocker = tmp_path / "blocker"
     blocker.write_text("not a directory")
     path = run_config_file(tmp_path, root_dir=blocker / "root")
@@ -496,7 +415,7 @@ def test_uncreatable_root_dir_is_a_clean_error(
 def test_root_dir_flag_overrides_the_derived_root(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     config = run_config_file(tmp_path)  # no root_dir in the template
     root = tmp_path / "elsewhere"
     code = main(
@@ -521,23 +440,29 @@ def test_root_dir_flag_overrides_the_derived_root(
 def test_comprehensive_run_renders_stage_major_per_application(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash", return_value=0)
+    tick = mocker.patch("cli.commands.run.tick_graph")
     path = _config(
         tmp_path, overrides={"applications.stub": {"git_url": "u", "ref": "main"}}
     )
     assert main(["run", f"--config-file={path}", "--application", "all"]) == 0
-    ran = [call.args[0].name for call in run_bash.call_args_list]
-    assert ran == [
-        "01-source-cece.sh",
-        "01-source-stub.sh",
-        "02-build-cece.sh",
-        "02-build-stub.sh",
-        "03-data-cece.sh",
-        "03-data-stub.sh",
-        "05-harness-cece-simple-maccity.sh",
-        "05-harness-cece-gcafs-anthro.sh",
-        "05-harness-stub-simple-maccity.sh",
-        "05-harness-stub-gcafs-anthro.sh",
+    tick.assert_called_once()
+    graph = read_graph(tmp_path / "root")
+    assert graph is not None
+    assert list(graph.nodes) == [
+        "01-source-cece",
+        "01-source-stub",
+        "02-build-cece",
+        "02-build-stub",
+        "03-data-cece",
+        "03-data-stub",
+        "05-harness-cece-simple-maccity",
+        "05-harness-cece-gcafs-anthro",
+        "05-harness-stub-simple-maccity",
+        "05-harness-stub-gcafs-anthro",
+        "06-resume-cece-simple-maccity",
+        "06-resume-cece-gcafs-anthro",
+        "06-resume-stub-simple-maccity",
+        "06-resume-stub-gcafs-anthro",
     ]
     scripts = tmp_path / "root" / "scripts"
     assert "natural_earth" in (scripts / "03-data-cece.sh").read_text()
@@ -552,7 +477,7 @@ def test_comprehensive_run_renders_stage_major_per_application(
 def test_application_flag_narrows_a_comprehensive_run(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     path = _config(
         tmp_path, overrides={"applications.stub": {"git_url": "u", "ref": "main"}}
     )
@@ -577,7 +502,7 @@ def test_application_flag_narrows_a_comprehensive_run(
 def test_session_flag_narrows_the_run(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash", return_value=0)
+    tick = mocker.patch("cli.commands.run.tick_graph")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(
             [
@@ -589,19 +514,13 @@ def test_session_flag_narrows_the_run(
             ]
         )
     assert code == 0
+    tick.assert_called_once()
     assert _scripts(tmp_path) == [
         "01-source-cece.sh",
         "02-build-cece.sh",
         "03-data-cece.sh",
         "05-harness-cece-gcafs-anthro.sh",
         "06-resume-cece-gcafs-anthro.sh",
-    ]
-    ran = [call.args[0].name for call in run_bash.call_args_list]
-    assert ran == [
-        "01-source-cece.sh",
-        "02-build-cece.sh",
-        "03-data-cece.sh",
-        "05-harness-cece-gcafs-anthro.sh",
     ]
     data = (tmp_path / "root" / "scripts" / "03-data-cece.sh").read_text()
     assert "--suite-config=gcafs-anthro-suite.yaml" in data
@@ -613,7 +532,7 @@ def test_session_flag_narrows_the_run(
 def test_unconfigured_session_is_a_clean_error(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(
             [
@@ -649,7 +568,7 @@ def test_unconfigured_session_is_a_clean_error(
 def test_stage_resume_runs_the_resume_scripts_only(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash", return_value=0)
+    tick = mocker.patch("cli.commands.run.tick_graph")
     assert (
         main(
             [
@@ -662,14 +581,13 @@ def test_stage_resume_runs_the_resume_scripts_only(
         )
         == 0
     )
-    ran = [call.args[0].name for call in run_bash.call_args_list]
-    assert ran == ["06-resume-cece-simple-maccity.sh", "06-resume-cece-gcafs-anthro.sh"]
+    tick.assert_called_once()
     assert _scripts(tmp_path) == [
         "06-resume-cece-gcafs-anthro.sh",
         "06-resume-cece-simple-maccity.sh",
     ]
     # Without submit_only there is nothing to resume: a clean error.
-    run_bash.reset_mock()
+    tick.reset_mock()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(
             [
@@ -681,7 +599,7 @@ def test_stage_resume_runs_the_resume_scripts_only(
             ]
         )
     assert code == 1
-    run_bash.assert_not_called()
+    tick.assert_not_called()
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert errors == ["resume is rendered only with harness.submit_only: true"]
 
@@ -689,7 +607,7 @@ def test_stage_resume_runs_the_resume_scripts_only(
 def test_unconfigured_application_is_a_clean_error(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(
             [
@@ -712,7 +630,7 @@ def test_without_application_every_configured_one_runs(
 ) -> None:
     # No --application and no selected_applications in the file: every
     # application in the config's applications: map, as the file selects.
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     path = _config(tmp_path)
     assert main(["run", f"--config-file={path}", "--dry-run"]) == 0
     effective = yaml.safe_load(
@@ -725,7 +643,7 @@ def test_without_application_every_configured_one_runs(
 def test_application_all_and_multi_selectors(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     expected = [
         "01-source-cece.sh",
         "01-source-monetio.sh",
@@ -1760,22 +1678,26 @@ _BUILT_ONLY: dict[str, object] = {
 def test_a_comprehensive_run_renders_each_application_its_own_stages(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash", return_value=0)
+    tick = mocker.patch("cli.commands.run.tick_graph")
     path = _config(tmp_path, overrides=_BUILT_ONLY)
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert main(["run", f"--config-file={path}", "--application", "all"]) == 0
-    ran = [call.args[0].name for call in run_bash.call_args_list]
-    assert ran == [
-        "01-source-cece.sh",
-        "01-source-catchem.sh",  # kokkos-smoke ships with the harness: no source
-        "02-build-cece.sh",
-        "02-build-catchem.sh",
-        "02-build-kokkos-smoke.sh",
-        "04-test-catchem.sh",  # cece's own tests are off in the template
-        "04-test-kokkos-smoke.sh",
-        "03-data-cece.sh",  # the driver stages are cece's alone
-        "05-harness-cece-simple-maccity.sh",
-        "05-harness-cece-gcafs-anthro.sh",
+    tick.assert_called_once()
+    graph = read_graph(tmp_path / "root")
+    assert graph is not None
+    assert list(graph.nodes) == [
+        "01-source-cece",
+        "01-source-catchem",  # kokkos-smoke ships with the harness: no source
+        "02-build-cece",
+        "02-build-catchem",
+        "02-build-kokkos-smoke",
+        "03-data-cece",  # the driver stages are cece's alone
+        "04-test-catchem",  # cece's own tests are off in the template
+        "04-test-kokkos-smoke",
+        "05-harness-cece-simple-maccity",
+        "05-harness-cece-gcafs-anthro",
+        "06-resume-cece-simple-maccity",
+        "06-resume-cece-gcafs-anthro",
     ]
     scripts = tmp_path / "root" / "scripts"
     assert (scripts / "04-test-kokkos-smoke.sbatch").is_file()
@@ -1796,7 +1718,7 @@ def test_a_comprehensive_run_renders_each_application_its_own_stages(
 def test_the_shared_data_lines_follow_the_first_application_with_a_data_stage(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash", return_value=0)
+    mocker.patch("cli.commands.run.tick_graph")
     path = _config(tmp_path, overrides=_BUILT_ONLY)
     assert (
         main(
@@ -1822,7 +1744,7 @@ def test_watch_and_report_see_sessions_only_for_driver_applications(
     from cli.selectors import selected_applications, selected_sessions
     from cli.sessions import configured_sessions, load_effective
 
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     path = _config(tmp_path, overrides=_BUILT_ONLY)
     assert main(["run", f"--config-file={path}", "--application=all", "--dry-run"]) == 0
     config = load_effective(tmp_path / "root")

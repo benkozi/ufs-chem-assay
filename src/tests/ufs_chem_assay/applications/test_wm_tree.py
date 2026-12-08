@@ -20,7 +20,13 @@ from applications.wm_tree.cli import (
 )
 from applications.wm_tree.settings import WmTreeSettings
 from cli.run_config import HARNESS_ROOT, RunConfig
-from cli.stages import HARNESS_VENV_OFF, gate_lines, render_stage
+from cli.stages import (
+    BUILD_OK_MARKER,
+    HARNESS_VENV_OFF,
+    gate_lines,
+    render_build_finish,
+    render_stage,
+)
 from platforms import Runtime
 from tests.ufs_chem_assay.run_configs import load_run_config, run_config_file
 
@@ -33,10 +39,6 @@ _TREE = _ROOT / "wm-tree"
 _CECE = _ROOT / "CECE"
 _CATCHEM = _ROOT / "CATChem"
 _LOG = _TREE / "build" / "configure.log"
-_BUILD_SRUN = (
-    "srun -A epic -q debug -p u1-compute --nodes=1 --ntasks=1 "
-    "--cpus-per-task=8 --time=10"
-)
 _OFF = "-DFETCHCONTENT_FULLY_DISCONNECTED=OFF"
 _ON = "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"
 _CATCHEM_SECTION: dict[str, object] = {
@@ -207,7 +209,7 @@ def test_build_stage_configures_the_shipped_project_over_the_two_checkouts(
     ]
     # No gate of the adapter's own: the configure is followed by the build.
     assert lines[configure + 1 :] == [
-        f"cmake --build {_TREE}/build --target all --parallel 8"
+        f"cmake --build {_TREE}/build --target all --parallel 8",
     ]
 
 
@@ -240,20 +242,19 @@ def test_a_compute_node_build_is_disconnected_and_whole(
     app: Application, tmp_path: Path
 ) -> None:
     config = _config(tmp_path, build_node="compute")
-    lines = _build(config, app)
-    assert (
-        lines[_BODY]
-        == f"echo {shlex.quote('build node: compute (' + _BUILD_SRUN + ')')}"
-    )
-    assert [line for line in lines if line.startswith("srun ")] == [
+    job = render_stage(Stage.BUILD, config, app).attachments[".sbatch"].splitlines()
+    assert "echo 'build node: compute'" in job
+    assert [line for line in job if line.startswith("cmake ")] == [
         (
-            f"{_BUILD_SRUN} cmake -S {PROJECT_DIR} -B {_TREE}/build {_MODELS} "
+            f"cmake -S {PROJECT_DIR} -B {_TREE}/build {_MODELS} "
             f"-DCMAKE_BUILD_TYPE=Release {_ON} 2>&1 | tee {_LOG}"
         ),
-        f"{_BUILD_SRUN} cmake --build {_TREE}/build --target all --parallel 8",
+        f"cmake --build {_TREE}/build --target all --parallel 8",
     ]
+    assert job[-1] == f"touch {_TREE}/build/{BUILD_OK_MARKER}"
+    assert not any(line.startswith("srun ") for line in job)
     # Both test stacks are off in the project: there is no login-node finish.
-    assert len([line for line in lines if "cmake -S" in line]) == 1
+    assert render_build_finish(config, app) is None
 
 
 def test_order_and_the_section_arguments_reach_the_configure(

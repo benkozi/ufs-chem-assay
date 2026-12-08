@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from applications.base import ModulefilesRepo, Stage, ToolchainSection
 from applications.registry import get_application
 from cli.run_config import HARNESS_ROOT, RunConfig
-from cli.stages import modulefiles_lines, render_stage
+from cli.stages import modulefiles_lines, render_modulefiles, render_stage
 from tests.ufs_chem_assay.run_configs import (
     TOOLCHAIN_OVERRIDES,
     load_run_config,
@@ -165,13 +165,21 @@ def test_the_effective_config_keeps_the_key(tmp_path: Path) -> None:
 # ── the source stage ─────────────────────────────────────────────────────────
 
 
-def test_every_source_stage_brings_the_modulefiles_to_their_ref(
+def test_render_modulefiles_fetches_the_one_directory_and_source_does_not(
     tmp_path: Path,
 ) -> None:
     config = _config(tmp_path).for_toolchain("oneapi")
-    lines = _lines(config, Stage.SOURCE)
+    script = render_modulefiles(config)
+    assert script is not None
+    assert script.name == "modulefiles-oneapi"
+    lines = script.text.splitlines()
+    assert lines[:3] == [
+        "#!/bin/bash",
+        "set -euo pipefail",
+        'echo ">>> stage: modulefiles (oneapi)"',
+    ]
     start = lines.index(f"if [ ! -d {_DIR}/.git ]; then")
-    assert start == 3  # before the application's own clone
+    assert start == 3
     sparse = "--no-checkout --depth 1 --filter=blob:none --sparse"
     assert lines[start : start + 8] == [
         f"if [ ! -d {_DIR}/.git ]; then",
@@ -186,10 +194,11 @@ def test_every_source_stage_brings_the_modulefiles_to_their_ref(
         f"git -C {_DIR} log -1 --format='modulefiles: %H %cs %s'",
     ]
     assert f"if [ ! -f {_DIR}/modulefiles/ufs_ursa.oneapi.lua ]; then" in lines
+    # Source stage no longer prepends modulefiles_lines.
+    assert not any("sparse" in line for line in _lines(config, Stage.SOURCE))
 
 
-def test_every_applications_source_stage_fetches_them(tmp_path: Path) -> None:
-    # So any one application's source stage can run alone.
+def test_modulefiles_stage_is_separate_from_source_stages(tmp_path: Path) -> None:
     path = run_config_file(
         tmp_path,
         "ursa-kokkos.yaml",
@@ -199,20 +208,26 @@ def test_every_applications_source_stage_fetches_them(tmp_path: Path) -> None:
     config = load_run_config(path).for_toolchain("gnu")
     fetch = modulefiles_lines(config)
     assert f"if [ ! -d {_ROOT}/gnu/ufs-weather-model/.git ]; then" == fetch[0]
+    script = render_modulefiles(config)
+    assert script is not None
+    assert script.name == "modulefiles-gnu"
+    assert script.text.splitlines()[3:] == fetch
     for name in ("cece", "catchem"):
         app = get_application(name)
         lines = render_stage(Stage.SOURCE, config, app).text.splitlines()
-        assert lines[3 : 3 + len(fetch)] == fetch, name
+        assert not any("sparse" in line for line in lines), name
 
 
 def test_no_modulefiles_lines_without_the_key(tmp_path: Path) -> None:
     config = _config(tmp_path)
     assert modulefiles_lines(config) == []  # no toolchain
+    assert render_modulefiles(config) is None
     gnu = config.for_toolchain("gnu")
     assert modulefiles_lines(gnu) == []
+    assert render_modulefiles(gnu) is None
     assert not any("sparse" in line for line in _lines(gnu, Stage.SOURCE))
     assert not any("sparse" in line for line in _lines(config, Stage.SOURCE))
-    # Only the source stage fetches: a build run alone uses the checkout as it is.
+    # Only the modulefiles stage fetches: a build run alone uses the checkout as it is.
     oneapi = config.for_toolchain("oneapi")
     assert not any("sparse" in line for line in _lines(oneapi, Stage.BUILD))
 

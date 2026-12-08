@@ -19,6 +19,7 @@ from __future__ import annotations
 from cli.run_config.config import ResolveApplication, RunConfig, search_path_value
 from cli.run_config.sections import (
     BaselinesSection,
+    ConcurrencySection,
     DataSection,
     HarnessSection,
     OutputsSection,
@@ -37,6 +38,7 @@ __all__ = [
     "HARNESS_ROOT",
     "SESSION_NAME",
     "BaselinesSection",
+    "ConcurrencySection",
     "DataSection",
     "HarnessSection",
     "OutputsSection",

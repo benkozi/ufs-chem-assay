@@ -19,7 +19,7 @@ from cli.run_config import HARNESS_ROOT, RunConfig
 from cli.run_report import newest_log, summarize_session
 from cli.selectors import build_configs, toolchain_configs
 from cli.sessions import configured_sessions, configured_tests, job_script_for_tests
-from cli.stages import render_stage
+from cli.stages import render_build_finish, render_stage
 from jobs import JobRef, read_test_ledger
 from logs import LOGGER_NAME
 from tests.ufs_chem_assay.run_configs import (
@@ -359,16 +359,21 @@ def test_build_stage_loads_the_toolchains_environment_and_appends_its_flags(
 
 
 def test_srun_is_baked_into_every_configure(tmp_path: Path) -> None:
-    config = _config(tmp_path, **_TESTED, **{"applications.cece.build_node": "compute"})
-    lines = _lines(config.for_toolchain("gnu"), Stage.BUILD)
+    config = _config(
+        tmp_path, **_TESTED, **{"applications.cece.build_node": "compute"}
+    ).for_toolchain("gnu")
+    job = render_stage(Stage.BUILD, config, _CECE).attachments[".sbatch"].splitlines()
+    finish = render_build_finish(config, _CECE)
+    assert finish is not None
+    finish_lines = finish.text.splitlines()
     launcher = '-DMPIEXEC_EXECUTABLE="$(command -v srun)" -DMPIEXEC_NUMPROC_FLAG=-n'
-    configures = [line for line in lines if "cmake -S" in line]
-    assert len(configures) == 2  # the compute-node probe and the login-node finish
-    for line, testing in zip(configures, ("OFF", "ON"), strict=True):
+    (probe_cfg,) = [line for line in job if "cmake -S" in line]
+    (finish_cfg,) = [line for line in finish_lines if "cmake -S" in line]
+    for line, testing in ((probe_cfg, "OFF"), (finish_cfg, "ON")):
         # Unquoted, after everything else: the shell resolves srun's path.
         assert f"-DCECE_BUILD_TESTING={testing} {launcher} 2>&1 | tee " in line
-    assert "which mpicc mpic++ mpifort cmake ctest" in lines
-    assert "module load ufs_ursa.gnu" in lines
+    assert "which mpicc mpic++ mpifort cmake ctest" in job
+    assert "module load ufs_ursa.gnu" in job
 
 
 def test_the_test_job_is_the_toolchains_own(tmp_path: Path) -> None:
@@ -460,7 +465,7 @@ def _scripts(tmp_path: Path) -> list[str]:
 def test_run_needs_a_toolchain_when_the_config_names_several(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash")
+    tick = mocker.patch("cli.commands.run.tick_graph")
     path = _config_file(tmp_path)
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         assert _run(path, "--dry-run") == 1
@@ -473,20 +478,20 @@ def test_run_needs_a_toolchain_when_the_config_names_several(
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         assert _run(plain, "--toolchain", "gnu", "--dry-run") == 1
     assert "has no toolchains: map" in caplog.records[-1].getMessage()
-    run_bash.assert_not_called()
+    tick.assert_not_called()
     assert not (tmp_path / "root").exists()  # nothing rendered for a refused run
 
 
 def test_run_renders_every_selected_toolchain_before_anything_executes(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash")
+    tick = mocker.patch("cli.commands.run.tick_graph")
     path = _config_file(tmp_path)
     assert (
         _run(path, "--toolchain", "all", "--stage=source", "--stage=build", "--dry-run")
         == 0
     )
-    run_bash.assert_not_called()
+    tick.assert_not_called()
     assert _scripts(tmp_path) == [
         "01-source-cece-gnu.sh",
         "01-source-cece-oneapi.sh",
@@ -507,71 +512,77 @@ def test_run_renders_every_selected_toolchain_before_anything_executes(
 
 
 def test_run_is_toolchain_major_in_the_configs_order(
-    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash", return_value=0)
+    from cli.graph import read_graph
+
+    tick = mocker.patch("cli.commands.run.tick_graph")
     path = _config_file(tmp_path)
-    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        assert (
-            _run(path, "--toolchain", "gnu oneapi", "--stage=source", "--stage=build")
-            == 0
-        )
-    assert [call.args[0].name for call in run_bash.call_args_list] == [
-        "01-source-cece-oneapi.sh",  # the whole stage list for one toolchain…
+    assert (
+        _run(path, "--toolchain", "gnu oneapi", "--stage=source", "--stage=build") == 0
+    )
+    tick.assert_called_once()
+    graph = read_graph(tmp_path / "root")
+    assert graph is not None
+    assert [node.script for node in graph.nodes.values()] == [
+        "01-source-cece-oneapi.sh",
         "02-build-cece-oneapi.sh",
-        "01-source-cece-gnu.sh",  # …then for the next
+        "01-source-cece-gnu.sh",
         "02-build-cece-gnu.sh",
     ]
-    assert _cli(caplog)[-2:] == ["oneapi: ok", "gnu: ok"]
 
 
 def test_a_failing_toolchain_does_not_stop_the_others(
-    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    # oneapi's build fails: its sequence ends there, gnu still runs whole,
-    # and the run's status is the first failure's.
-    run_bash = mocker.patch("cli.commands.run.run_bash", side_effect=[0, 2, 0, 0, 0])
+    from cli.graph import NodeState, read_graph, write_graph
+    from cli.scheduler import reconcile_graph
+    from cli.sessions import load_effective
+
+    mocker.patch("cli.commands.run.tick_graph")
     path = _config_file(tmp_path)
-    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        assert (
-            _run(
-                path,
-                "--toolchain=all",
-                "--stage=source",
-                "--stage=build",
-                "--stage=data",
-            )
-            == 2
+    assert (
+        _run(
+            path,
+            "--toolchain=all",
+            "--stage=source",
+            "--stage=build",
+            "--stage=data",
         )
-    assert [call.args[0].name for call in run_bash.call_args_list] == [
-        "01-source-cece-oneapi.sh",
-        "02-build-cece-oneapi.sh",  # exit 2: 03-data-cece-oneapi.sh never runs
-        "01-source-cece-gnu.sh",
-        "02-build-cece-gnu.sh",
-        "03-data-cece-gnu.sh",
-    ]
-    assert _cli(caplog)[-2:] == [
-        "oneapi: failed at 02-build-cece-oneapi.sh (exit 2)",
-        "gnu: ok",
-    ]
+        == 0
+    )
+    root = tmp_path / "root"
+    graph = read_graph(root)
+    assert graph is not None
+    # Toolchains share zero edges: failing oneapi's build leaves gnu untouched.
+    graph.nodes["02-build-cece-oneapi"].state = NodeState.FAILED
+    graph.nodes["02-build-cece-oneapi"].exit_status = 2
+    write_graph(root, graph)
+    reconcile_graph(root, load_effective(root), graph)
+    assert graph.nodes["01-source-cece-gnu"].state is NodeState.PENDING
+    assert graph.nodes["02-build-cece-gnu"].state is NodeState.PENDING
+    assert graph.nodes["03-data-cece-gnu"].state is NodeState.PENDING
 
 
 def test_a_single_toolchain_needs_no_flag(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash", return_value=3)
+    from cli.graph import read_graph
+
+    tick = mocker.patch("cli.commands.run.tick_graph")
     path = _config_file(tmp_path, toolchains={"gnu": TOOLCHAINS["gnu"]})
-    assert _run(path, "--stage=build") == 3
-    assert [call.args[0].name for call in run_bash.call_args_list] == [
-        "02-build-cece-gnu.sh"
-    ]
+    assert _run(path, "--stage=build") == 0
+    tick.assert_called_once()
+    graph = read_graph(tmp_path / "root")
+    assert graph is not None
+    assert [node.script for node in graph.nodes.values()] == ["02-build-cece-gnu.sh"]
 
 
 @pytest.fixture
 def rendered(tmp_path: Path, mocker: MockerFixture) -> Path:
     """A `run --toolchain all --dry-run` with CECE's tests on: both
     toolchains' scripts and the effective config on disk."""
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     mocker.patch("apptests.submit_job", return_value=JobRef("4242", None))
     mocker.patch("apptests.queue_states", return_value={})
     assert _run(_config_file(tmp_path, **_TESTED), "--toolchain=all", "--dry-run") == 0
@@ -644,20 +655,18 @@ def test_evaluate_tests_takes_the_toolchain(
 def test_watch_and_report_cover_the_runs_toolchains(
     rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    states = mocker.patch("cli.sessions.queue_states", return_value={})
+    from cli.graph import read_graph, write_graph
+
+    graph = read_graph(rendered)
+    assert graph is not None
+    graph.dry_run = False
+    write_graph(rendered, graph)
+    states = mocker.patch("cli.scheduler.queue_states", return_value={})
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert main(["watch", f"--root-dir={rendered}", "--once"]) == 0
     messages = _cli(caplog)
     states.assert_not_called()
-    for label in (
-        "oneapi/simple-maccity",
-        "oneapi/gcafs-anthro",
-        "gnu/simple-maccity",
-        "gnu/gcafs-anthro",
-        "tests cece/oneapi",
-        "tests cece/gnu",
-    ):
-        assert f"{label}: not submitted" in messages, label
+    assert any(f"watching {len(graph.nodes)} node(s)" in m for m in messages)
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert (
@@ -672,15 +681,14 @@ def test_watch_and_report_cover_the_runs_toolchains(
             )
             == 0
         )
-    assert [m for m in _cli(caplog) if "not submitted" in m] == [
-        "tests cece/gnu: not submitted"
-    ]
+    # 01-source-cece-gnu + 02-build-cece-gnu + 04-test-cece-gnu = 3 nodes.
+    assert any("watching 3 node(s)" in m for m in _cli(caplog))
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert main(["report", f"--root-dir={rendered}"]) == 1
     messages = _cli(caplog)
     assert messages[0].startswith(
-        f"report: 4 session(s), 2 test run(s) under {rendered}"
+        f"report: 4 session(s), 2 test run(s), 6 stage(s) under {rendered}"
     )
     assert any(m.startswith("oneapi/simple-maccity") for m in messages)
     assert any(m.startswith("gnu/gcafs-anthro") for m in messages)
@@ -816,14 +824,14 @@ def test_the_kokkos_template_loads_as_shipped() -> None:
 def test_the_kokkos_template_renders_every_toolchain(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash")
+    tick = mocker.patch("cli.commands.run.tick_graph")
     command = ["run", f"--config-file={_KOKKOS}", f"--root-dir={tmp_path / 'root'}"]
     stages = ["--stage=source", "--stage=build", "--stage=test"]
     assert (
         main([*command, "--application=all", "--toolchain=all", *stages, "--dry-run"])
         == 0
     )
-    run_bash.assert_not_called()
+    tick.assert_not_called()
     scripts = tmp_path / "root" / "scripts"
     expected = []
     for toolchain in ("oneapi", "gnu"):
@@ -832,6 +840,7 @@ def test_the_kokkos_template_renders_every_toolchain(
         expected += [
             f"01-source-cece-{toolchain}.sh",
             f"01-source-catchem-{toolchain}.sh",
+            f"02-build-finish-cece-{toolchain}.sh",
         ]
         for slot, stage in (("02", "build"), ("04", "test")):
             expected += [
@@ -841,13 +850,19 @@ def test_the_kokkos_template_renders_every_toolchain(
                 f"{slot}-{stage}-kokkos-smoke-{toolchain}.sh",
             ]
     assert sorted(p.name for p in scripts.glob("*.sh")) == sorted(expected)
+    assert len(list(scripts.glob("02-build-*.sbatch"))) == 6
     assert len(list(scripts.glob("04-test-*.sbatch"))) == 8
-    gnu = (scripts / "02-build-cece-gnu.sh").read_text()
+    gnu = (scripts / "02-build-cece-gnu.sbatch").read_text()
     assert "module load ufs_ursa.gnu" in gnu
     assert '-DMPIEXEC_EXECUTABLE="$(command -v srun)"' in gnu
     assert "-DCECE_BUILD_TESTING=OFF" in gnu  # the compute-node probe
-    assert "-DCECE_BUILD_TESTING=ON" in gnu  # the login-node finish
-    oneapi = (scripts / "02-build-cece-oneapi.sh").read_text()
+    gnu_finish = render_build_finish(
+        load_run_config(_KOKKOS, root_dir=tmp_path / "root").for_toolchain("gnu"),
+        _CECE,
+    )
+    assert gnu_finish is not None
+    assert "-DCECE_BUILD_TESTING=ON" in gnu_finish.text  # the login-node finish
+    oneapi = (scripts / "02-build-cece-oneapi.sbatch").read_text()
     assert "-DCMAKE_CXX_FLAGS=-fp-model=precise" in oneapi
     assert "MPIEXEC" not in oneapi
     # The opt-in driver session, against one toolchain's build.
@@ -947,7 +962,7 @@ def test_the_gaea_c7_template_loads_as_shipped() -> None:
 def test_the_gaea_c7_template_renders_the_build_and_test_stages(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash")
+    tick = mocker.patch("cli.commands.run.tick_graph")
     root = tmp_path / "root"
     assert (
         main(
@@ -964,14 +979,15 @@ def test_the_gaea_c7_template_renders_the_build_and_test_stages(
         )
         == 0
     )
-    run_bash.assert_not_called()
+    tick.assert_not_called()
     scripts = root / "scripts"
     assert sorted(p.name for p in scripts.glob("*.sh")) == [
         "01-source-cece-oneapi.sh",
         "02-build-cece-oneapi.sh",
+        "02-build-finish-cece-oneapi.sh",
         "04-test-cece-oneapi.sh",
     ]
-    build = (scripts / "02-build-cece-oneapi.sh").read_text().splitlines()
+    build = (scripts / "02-build-cece-oneapi.sbatch").read_text().splitlines()
     pins = load_run_config(_GAEA_C7).toolchains["oneapi"].module_env
     assert pins
     module_lines = [
@@ -987,30 +1003,44 @@ def test_the_gaea_c7_template_renders_the_build_and_test_stages(
         "module list",
         "which icx icpx ifx cmake ctest",
     ]
-    # The offline probe: configure and compile as two srun steps on a C7
-    # compute node (the cluster from slurm.extra_args), the test stack off;
-    # then the login node re-configures with it on and builds it.
-    srun = (
-        "srun -A epic -q normal -p batch --clusters=c7 --nodes=1 --ntasks=1 "
-        "--cpus-per-task=8 --time=10 "
-    )
-    probe = [line for line in build if line.startswith(srun)]
-    assert [line.removeprefix(srun).split()[:2] for line in probe] == [
-        ["cmake", "-S"],
-        ["cmake", "--build"],
+    # The offline probe: configure and compile inside a C7 compute-node
+    # .sbatch job (the cluster from slurm.extra_args), the test stack off;
+    # then render_build_finish re-configures on the login node with it on.
+    for directive in (
+        "#SBATCH -A epic",
+        "#SBATCH -q normal",
+        "#SBATCH -p batch",
+        "#SBATCH --clusters=c7",
+        "#SBATCH -N 1",
+        "#SBATCH -n 1",
+        "#SBATCH -c 8",
+        "#SBATCH --time=10",
+    ):
+        assert directive in build, directive
+    (probe_configure, probe_compile) = [
+        line for line in build if line.startswith("cmake ")
     ]
-    assert "-DCECE_BUILD_TESTING=OFF" in probe[0]
-    (finish,) = [line for line in build if line.startswith("cmake -S ")]
+    assert probe_configure.startswith("cmake -S ")
+    assert probe_compile.startswith("cmake --build ")
+    assert "-DCECE_BUILD_TESTING=OFF" in probe_configure
+    finish_script = render_build_finish(
+        load_run_config(_GAEA_C7, root_dir=root).for_toolchain("oneapi"), _CECE
+    )
+    assert finish_script is not None
+    finish_lines = finish_script.text.splitlines()
+    (finish,) = [line for line in finish_lines if line.startswith("cmake -S ")]
     assert "-DCECE_BUILD_TESTING=ON" in finish
-    for configure in (probe[0], finish):
+    for configure in (probe_configure, finish):
         assert '-DMPIEXEC_EXECUTABLE="$(command -v srun)"' in configure
-    gates = [line for line in build if line.startswith("grep -Eq ")]
-    assert [gate.split("'")[1] for gate in gates] == 2 * [
+    expected_gates = [
         "CECE dependency ESMF: system",
         "CECE dependency Kokkos: system",
         "CECE dependency yaml-cpp: system",
         _ARBORX,
-    ]  # after each configure
+    ]
+    for lines in (build, finish_lines):
+        gates = [line for line in lines if line.startswith("grep -Eq ")]
+        assert [gate.split("'")[1] for gate in gates] == expected_gates
     job = (scripts / "04-test-cece-oneapi.sbatch").read_text().splitlines()
     for directive in (
         "#SBATCH -A epic",
@@ -1073,7 +1103,7 @@ def test_the_gaea_c7_template_builds_catchem_twice(
         # Kokkos's OpenMP backend does not warn in every test.
         assert variant.tests.env == {"OMP_PROC_BIND": "false"}
 
-    run_bash = mocker.patch("cli.commands.run.run_bash")
+    tick = mocker.patch("cli.commands.run.tick_graph")
     root = tmp_path / "root"
     assert (
         main(
@@ -1090,10 +1120,11 @@ def test_the_gaea_c7_template_builds_catchem_twice(
         )
         == 0
     )
-    run_bash.assert_not_called()
+    tick.assert_not_called()
     scripts = root / "scripts"
     assert sorted(p.name for p in scripts.glob("*catchem*")) == [
         "01-source-catchem-oneapi.sh",
+        "02-build-catchem-oneapi-compute.sbatch",
         "02-build-catchem-oneapi-compute.sh",
         "02-build-catchem-oneapi-musica.sh",
         "04-test-catchem-oneapi-compute.sbatch",
@@ -1101,9 +1132,9 @@ def test_the_gaea_c7_template_builds_catchem_twice(
         "04-test-catchem-oneapi-musica.sbatch",
         "04-test-catchem-oneapi-musica.sh",
     ]
-    compute_build = (scripts / "02-build-catchem-oneapi-compute.sh").read_text()
-    srun = "srun -A epic -q normal -p batch --clusters=c7 "
-    assert sum(line.startswith(srun) for line in compute_build.splitlines()) == 2
+    compute_build = (scripts / "02-build-catchem-oneapi-compute.sbatch").read_text()
+    assert "#SBATCH --clusters=c7" in compute_build
+    assert sum(line.startswith("cmake ") for line in compute_build.splitlines()) == 2
     assert "yaml-cpp not found on system, using internal version" in compute_build
     musica_build = (scripts / "02-build-catchem-oneapi-musica.sh").read_text()
     assert "srun " not in musica_build

@@ -1,0 +1,632 @@
+"""Task-graph model, atomic JSON persistence, and DAG builder for `ufs-chem-assay run`.
+
+Each runnable unit (modulefiles fetch, source checkout, build, login-node build
+finish, data fetch, application tests, harness submission, and submit-only
+resume) is one `GraphNode` with explicit `needs` edges within its toolchain.
+Toolchains share zero edges. Omitted stages are contracted transitively so
+partial `--stage` runs preserve upstream dependencies among rendered nodes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import UTC, datetime
+from enum import StrEnum, unique
+from pathlib import Path
+
+from pydantic import Field
+
+from applications.base import Application, BuildNode, Stage
+from cli.run_config import ConcurrencySection, ResolvedSession, RunConfig
+from cli.selectors import build_configs
+from cli.shell import write_script
+from cli.stages import (
+    SCRIPT_INDEX,
+    render_build_finish,
+    render_modulefiles,
+    render_stage,
+    stage_name,
+    tests_enabled,
+)
+from logs import get_logger
+from models.base import StrictModel
+from models.conventions import CONVENTIONS
+from platforms import Runtime
+
+logger = get_logger("cli")
+
+
+@unique
+class NodeKind(StrEnum):
+    """Where a task-graph node executes."""
+
+    LOCAL = "local"
+    SLURM = "slurm"
+
+
+@unique
+class NodeState(StrEnum):
+    """Lifecycle state of a task-graph node."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    PASSED = "passed"
+    FAILED = "failed"
+    BLOCKED = "blocked"
+
+
+@unique
+class NodeRole(StrEnum):
+    """Logical role of a task-graph node."""
+
+    MODULEFILES = "modulefiles"
+    SOURCE = "source"
+    BUILD = "build"
+    BUILD_FINISH = "build-finish"
+    DATA = "data"
+    TEST = "test"
+    HARNESS = "harness"
+    RESUME = "resume"
+
+
+_TERMINAL_STATES = frozenset({NodeState.PASSED, NodeState.FAILED, NodeState.BLOCKED})
+
+
+class GraphNode(StrictModel):
+    """One node in a persisted DAG task graph."""
+
+    id: str = Field(
+        description="Unique node identifier (script stem, e.g. 02-build-cece-oneapi)"
+    )
+    script: str = Field(description="Rendered shell script filename (<id>.sh)")
+    sbatch_script: str | None = Field(
+        default=None,
+        description="Rendered Slurm job script filename (<id>.sbatch) for single-job Slurm nodes",
+    )
+    role: NodeRole = Field(description="Logical role of this node in the pipeline")
+    stage: Stage = Field(
+        description="Pipeline stage this node belongs to (MODULEFILES -> source, BUILD_FINISH -> build)"
+    )
+    application: str | None = Field(
+        default=None,
+        description="Application registry name; None for toolchain-wide modulefiles nodes",
+    )
+    toolchain: str | None = Field(
+        default=None, description="Toolchain name; None for configs without toolchains"
+    )
+    build: str | None = Field(
+        default=None,
+        description="Build variant name; None for unnamed builds and non-build-variant nodes",
+    )
+    session: str | None = Field(
+        default=None, description="Session name for per-session nodes; None otherwise"
+    )
+    kind: NodeKind = Field(description="Execution kind: local process or Slurm job")
+    qos: str | None = Field(
+        default=None,
+        description="Effective Slurm QOS when kind is slurm; None for local nodes",
+    )
+    timeout_s: int | None = Field(
+        default=None,
+        gt=0,
+        description="Per-job runtime timeout in seconds for single-job Slurm build/test nodes",
+    )
+    queue_wait_s: int | None = Field(
+        default=None,
+        gt=0,
+        description="Maximum Slurm queue wait in seconds for single-job Slurm build/test nodes",
+    )
+    needs: list[str] = Field(
+        default_factory=list,
+        description="IDs of upstream nodes that must pass before this node may start",
+    )
+    state: NodeState = Field(
+        default=NodeState.PENDING, description="Current lifecycle state of this node"
+    )
+    blocked_by: str | None = Field(
+        default=None,
+        description="Upstream node ID that caused this node to enter the blocked state",
+    )
+    exit_status: int | None = Field(
+        default=None, description="Process or Slurm job exit status once finished"
+    )
+    detail: str | None = Field(
+        default=None, description="Short human-readable detail on failure or state"
+    )
+    started_at: datetime | None = Field(
+        default=None, description="UTC timestamp when execution started"
+    )
+    finished_at: datetime | None = Field(
+        default=None, description="UTC timestamp when execution finished"
+    )
+    log: Path | None = Field(
+        default=None, description="Path to the node's log file under <root_dir>/logs"
+    )
+    host: str | None = Field(
+        default=None, description="Hostname where a local node process was launched"
+    )
+    pid: int | None = Field(
+        default=None, description="Process ID of a launched local node"
+    )
+    exit_file: Path | None = Field(
+        default=None,
+        description="Path to the sidecar file recording a local node's exit code",
+    )
+    job_id: str | None = Field(
+        default=None, description="Slurm job ID for a single-job Slurm node"
+    )
+    cluster: str | None = Field(
+        default=None, description="Slurm cluster name for a single-job Slurm node"
+    )
+    run_id: str = Field(
+        description="ULID of the `run` invocation that created this node"
+    )
+
+
+class TaskGraph(StrictModel):
+    """Persisted DAG task graph written to `<root_dir>/graph.json`."""
+
+    schema_version: int = Field(default=1, description="Task-graph JSON schema version")
+    run_id: str = Field(
+        description="ULID of the `run` invocation that wrote this graph"
+    )
+    created_at: datetime = Field(
+        description="UTC timestamp when this graph was created"
+    )
+    dry_run: bool = Field(
+        default=False,
+        description="True when written by `--dry-run`; dry-run graphs are never carried into previous_nodes",
+    )
+    concurrency: ConcurrencySection = Field(
+        default_factory=ConcurrencySection,
+        description="Local and per-QOS Slurm concurrency caps for executing this graph",
+    )
+    nodes: dict[str, GraphNode] = Field(
+        default_factory=dict,
+        description="Active nodes of this run, keyed by node ID in topological order",
+    )
+    previous_nodes: dict[str, GraphNode] = Field(
+        default_factory=dict,
+        description="Terminal nodes carried over from earlier non-dry-run graphs",
+    )
+
+
+def graph_path(root_dir: Path) -> Path:
+    """Path to the persisted task graph under `root_dir`."""
+    return root_dir / CONVENTIONS.task_graph
+
+
+def read_graph(root_dir: Path) -> TaskGraph | None:
+    """Read and validate `<root_dir>/graph.json`; return None if absent.
+
+    Raises ValueError naming the path when the file contains invalid JSON or
+    fails TaskGraph validation.
+    """
+    path = graph_path(root_dir)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text())
+        return TaskGraph.model_validate(data)
+    except (
+        ValueError
+    ) as exc:  # json.JSONDecodeError and ValidationError are ValueErrors
+        raise ValueError(f"{path}: not a task graph ({exc})") from exc
+
+
+def write_graph(root_dir: Path, graph: TaskGraph) -> Path:
+    """Atomically write `graph` as pretty-printed JSON to `<root_dir>/graph.json`."""
+    path = graph_path(root_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(graph.model_dump(mode="json"), indent=2) + "\n")
+    os.replace(tmp, path)
+    return path
+
+
+def target_closure(graph: TaskGraph, selected_ids: set[str]) -> set[str]:
+    """Return `selected_ids` union all transitive `needs` ancestors present in `graph.nodes`."""
+    closure = set(selected_ids)
+    stack = list(selected_ids)
+    while stack:
+        node_id = stack.pop()
+        node = graph.nodes.get(node_id)
+        if node is not None:
+            for parent_id in node.needs:
+                if parent_id in graph.nodes and parent_id not in closure:
+                    closure.add(parent_id)
+                    stack.append(parent_id)
+    return closure
+
+
+def _apps_for(applications: list[Application], stage: Stage) -> list[Application]:
+    return [app for app in applications if stage in app.stages]
+
+
+def _stage_node_id(
+    stage: Stage,
+    application: str,
+    toolchain: str | None = None,
+    *,
+    session: str | None = None,
+    build: str | None = None,
+) -> str:
+    name = stage_name(stage, application, toolchain, session=session, build=build)
+    return f"{SCRIPT_INDEX[stage]:02d}-{name}"
+
+
+def _build_finish_node_id(
+    application: str,
+    toolchain: str | None = None,
+    *,
+    build: str | None = None,
+) -> str:
+    parts = ["build-finish", application, toolchain, build]
+    name = "-".join(part for part in parts if part is not None)
+    return f"{SCRIPT_INDEX[Stage.BUILD]:02d}-{name}"
+
+
+def _canonical_parents_for_toolchain(
+    tc_config: RunConfig,
+    applications: list[Application],
+    sessions: list[ResolvedSession],
+    requested_builds: list[str] | None,
+) -> dict[str, list[str]]:
+    """Build the full-pipeline parent adjacency map for one toolchain."""
+    tc = tc_config.toolchain
+    canonical: dict[str, list[str]] = {}
+    mod_id: str | None = None
+    if tc is not None and tc_config.modulefiles_repo is not None:
+        mod_id = f"00-modulefiles-{tc}"
+        canonical[mod_id] = []
+
+    for app in applications:
+        source_id = (
+            _stage_node_id(Stage.SOURCE, app.name, tc)
+            if Stage.SOURCE in app.stages
+            else None
+        )
+        if source_id is not None:
+            canonical[source_id] = []
+
+        for variant in build_configs(tc_config, app, requested_builds):
+            section = variant.applications[app.name]
+            build_name = section.build_name
+            build_id = _stage_node_id(Stage.BUILD, app.name, tc, build=build_name)
+            build_parents: list[str] = []
+            if mod_id is not None:
+                build_parents.append(mod_id)
+            if source_id is not None:
+                build_parents.append(source_id)
+            for req in app.requires_applications:
+                build_parents.append(_stage_node_id(Stage.SOURCE, req, tc))
+            canonical[build_id] = build_parents
+
+            if app.build_finish_lines(variant, section):
+                finish_id = _build_finish_node_id(app.name, tc, build=build_name)
+                canonical[finish_id] = [build_id]
+                post_build_id = finish_id
+            else:
+                post_build_id = build_id
+
+            test_id = _stage_node_id(Stage.TEST, app.name, tc, build=build_name)
+            canonical[test_id] = [post_build_id]
+
+        data_id = _stage_node_id(Stage.DATA, app.name, tc)
+        canonical[data_id] = [source_id] if source_id is not None else []
+
+        app_section = tc_config.applications[app.name]
+        unnamed_build_id = _stage_node_id(Stage.BUILD, app.name, tc)
+        unnamed_post_build = (
+            _build_finish_node_id(app.name, tc)
+            if app.build_finish_lines(tc_config, app_section)
+            else unnamed_build_id
+        )
+        harness_parents: list[str] = []
+        if Stage.BUILD in app.stages:
+            harness_parents.append(unnamed_post_build)
+        if Stage.DATA in app.stages:
+            harness_parents.append(data_id)
+
+        for session in sessions:
+            harness_id = _stage_node_id(
+                Stage.HARNESS, app.name, tc, session=session.name
+            )
+            canonical[harness_id] = list(harness_parents)
+            resume_id = _stage_node_id(Stage.RESUME, app.name, tc, session=session.name)
+            canonical[resume_id] = [harness_id]
+
+    return canonical
+
+
+def _contract_needs(
+    node_id: str,
+    canonical_parents: dict[str, list[str]],
+    rendered_ids: set[str],
+) -> list[str]:
+    """Resolve `node_id`'s direct needs among `rendered_ids`, contracting omitted ancestors."""
+    resolved: list[str] = []
+    seen: set[str] = set()
+
+    def visit(parent_id: str) -> None:
+        if parent_id in seen:
+            return
+        seen.add(parent_id)
+        if parent_id in rendered_ids:
+            resolved.append(parent_id)
+            return
+        for grandparent_id in canonical_parents.get(parent_id, ()):
+            visit(grandparent_id)
+
+    for parent_id in canonical_parents.get(node_id, ()):
+        visit(parent_id)
+    return resolved
+
+
+def build_task_graph(
+    config: RunConfig,
+    builds: list[RunConfig],
+    applications: list[Application],
+    sessions: list[ResolvedSession],
+    stages: list[Stage],
+    requested_builds: list[str] | None,
+    scripts_dir: Path,
+    *,
+    run_id: str,
+    dry_run: bool,
+    previous: TaskGraph | None = None,
+) -> TaskGraph:
+    """Render stage scripts for every selected toolchain and assemble the DAG `TaskGraph`."""
+    nodes: dict[str, GraphNode] = {}
+    shared_data_emitted = False
+
+    for tc_config in builds:
+        tc = tc_config.toolchain
+        tc_nodes: dict[str, GraphNode] = {}
+
+        if Stage.SOURCE in stages and tc_config.modulefiles_repo is not None:
+            mod_script = render_modulefiles(tc_config)
+            assert mod_script is not None
+            path = write_script(mod_script, scripts_dir, 0)
+            logger.info("wrote %s", path)
+            tc_nodes[path.stem] = GraphNode(
+                id=path.stem,
+                script=path.name,
+                role=NodeRole.MODULEFILES,
+                stage=Stage.SOURCE,
+                application=None,
+                toolchain=tc,
+                kind=NodeKind.LOCAL,
+                run_id=run_id,
+            )
+
+        if Stage.SOURCE in stages:
+            for app in _apps_for(applications, Stage.SOURCE):
+                path = write_script(
+                    render_stage(Stage.SOURCE, tc_config, app),
+                    scripts_dir,
+                    SCRIPT_INDEX[Stage.SOURCE],
+                )
+                logger.info("wrote %s", path)
+                tc_nodes[path.stem] = GraphNode(
+                    id=path.stem,
+                    script=path.name,
+                    role=NodeRole.SOURCE,
+                    stage=Stage.SOURCE,
+                    application=app.name,
+                    toolchain=tc,
+                    kind=NodeKind.LOCAL,
+                    run_id=run_id,
+                )
+
+        if Stage.BUILD in stages:
+            for app in _apps_for(applications, Stage.BUILD):
+                for variant in build_configs(tc_config, app, requested_builds):
+                    section = variant.applications[app.name]
+                    path = write_script(
+                        render_stage(Stage.BUILD, variant, app),
+                        scripts_dir,
+                        SCRIPT_INDEX[Stage.BUILD],
+                    )
+                    logger.info("wrote %s", path)
+                    node_id = path.stem
+                    is_slurm_build = (
+                        tc_config.runtime is Runtime.SLURM
+                        and section.build_node is BuildNode.COMPUTE
+                    )
+                    if is_slurm_build:
+                        assert tc_config.slurm is not None
+                        tc_nodes[node_id] = GraphNode(
+                            id=node_id,
+                            script=path.name,
+                            sbatch_script=f"{node_id}.sbatch",
+                            role=NodeRole.BUILD,
+                            stage=Stage.BUILD,
+                            application=app.name,
+                            toolchain=tc,
+                            build=section.build_name,
+                            kind=NodeKind.SLURM,
+                            qos=tc_config.slurm.qos,
+                            timeout_s=section.build_minutes * 60,
+                            queue_wait_s=tc_config.slurm.queue_wait_s,
+                            run_id=run_id,
+                        )
+                    else:
+                        tc_nodes[node_id] = GraphNode(
+                            id=node_id,
+                            script=path.name,
+                            role=NodeRole.BUILD,
+                            stage=Stage.BUILD,
+                            application=app.name,
+                            toolchain=tc,
+                            build=section.build_name,
+                            kind=NodeKind.LOCAL,
+                            run_id=run_id,
+                        )
+
+                    finish_script = render_build_finish(variant, app)
+                    if finish_script is not None:
+                        finish_path = write_script(
+                            finish_script, scripts_dir, SCRIPT_INDEX[Stage.BUILD]
+                        )
+                        logger.info("wrote %s", finish_path)
+                        tc_nodes[finish_path.stem] = GraphNode(
+                            id=finish_path.stem,
+                            script=finish_path.name,
+                            role=NodeRole.BUILD_FINISH,
+                            stage=Stage.BUILD,
+                            application=app.name,
+                            toolchain=tc,
+                            build=section.build_name,
+                            kind=NodeKind.LOCAL,
+                            run_id=run_id,
+                        )
+
+        if Stage.DATA in stages:
+            for app in _apps_for(applications, Stage.DATA):
+                shared = not shared_data_emitted
+                shared_data_emitted = True
+                path = write_script(
+                    render_stage(
+                        Stage.DATA,
+                        tc_config,
+                        app,
+                        shared_data=shared,
+                        sessions=sessions,
+                    ),
+                    scripts_dir,
+                    SCRIPT_INDEX[Stage.DATA],
+                )
+                logger.info("wrote %s", path)
+                tc_nodes[path.stem] = GraphNode(
+                    id=path.stem,
+                    script=path.name,
+                    role=NodeRole.DATA,
+                    stage=Stage.DATA,
+                    application=app.name,
+                    toolchain=tc,
+                    kind=NodeKind.LOCAL,
+                    run_id=run_id,
+                )
+
+        if Stage.TEST in stages:
+            for app in _apps_for(applications, Stage.TEST):
+                for variant in build_configs(tc_config, app, requested_builds):
+                    if not tests_enabled(variant, app):
+                        continue
+                    section = variant.applications[app.name]
+                    path = write_script(
+                        render_stage(Stage.TEST, variant, app),
+                        scripts_dir,
+                        SCRIPT_INDEX[Stage.TEST],
+                    )
+                    logger.info("wrote %s", path)
+                    node_id = path.stem
+                    if tc_config.runtime is Runtime.SLURM:
+                        assert tc_config.slurm is not None
+                        tc_nodes[node_id] = GraphNode(
+                            id=node_id,
+                            script=path.name,
+                            sbatch_script=f"{node_id}.sbatch",
+                            role=NodeRole.TEST,
+                            stage=Stage.TEST,
+                            application=app.name,
+                            toolchain=tc,
+                            build=section.build_name,
+                            kind=NodeKind.SLURM,
+                            qos=tc_config.slurm.qos,
+                            timeout_s=section.tests.minutes * 60,
+                            queue_wait_s=tc_config.slurm.queue_wait_s,
+                            run_id=run_id,
+                        )
+                    else:
+                        tc_nodes[node_id] = GraphNode(
+                            id=node_id,
+                            script=path.name,
+                            role=NodeRole.TEST,
+                            stage=Stage.TEST,
+                            application=app.name,
+                            toolchain=tc,
+                            build=section.build_name,
+                            kind=NodeKind.LOCAL,
+                            run_id=run_id,
+                        )
+
+        if Stage.HARNESS in stages:
+            for app in _apps_for(applications, Stage.HARNESS):
+                for session in sessions:
+                    path = write_script(
+                        render_stage(Stage.HARNESS, tc_config, app, session),
+                        scripts_dir,
+                        SCRIPT_INDEX[Stage.HARNESS],
+                    )
+                    logger.info("wrote %s", path)
+                    if session.harness.submit_only:
+                        assert session.slurm is not None
+                        kind = NodeKind.SLURM
+                        qos: str | None = session.slurm.qos
+                    else:
+                        kind = NodeKind.LOCAL
+                        qos = None
+                    tc_nodes[path.stem] = GraphNode(
+                        id=path.stem,
+                        script=path.name,
+                        role=NodeRole.HARNESS,
+                        stage=Stage.HARNESS,
+                        application=app.name,
+                        toolchain=tc,
+                        session=session.name,
+                        kind=kind,
+                        qos=qos,
+                        run_id=run_id,
+                    )
+
+        if Stage.HARNESS in stages or Stage.RESUME in stages:
+            for app in _apps_for(applications, Stage.RESUME):
+                for session in sessions:
+                    if not session.harness.submit_only:
+                        continue
+                    path = write_script(
+                        render_stage(Stage.RESUME, tc_config, app, session),
+                        scripts_dir,
+                        SCRIPT_INDEX[Stage.RESUME],
+                    )
+                    logger.info("wrote %s", path)
+                    tc_nodes[path.stem] = GraphNode(
+                        id=path.stem,
+                        script=path.name,
+                        role=NodeRole.RESUME,
+                        stage=Stage.RESUME,
+                        application=app.name,
+                        toolchain=tc,
+                        session=session.name,
+                        kind=NodeKind.LOCAL,
+                        run_id=run_id,
+                    )
+
+        canonical = _canonical_parents_for_toolchain(
+            tc_config, applications, sessions, requested_builds
+        )
+        rendered_ids = set(tc_nodes)
+        for node_id, node in tc_nodes.items():
+            node.needs = _contract_needs(node_id, canonical, rendered_ids)
+        nodes.update(tc_nodes)
+
+    previous_nodes: dict[str, GraphNode] = {}
+    if previous is not None and not previous.dry_run:
+        combined = {**previous.previous_nodes, **previous.nodes}
+        previous_nodes = {
+            node_id: node
+            for node_id, node in combined.items()
+            if node_id not in nodes and node.state in _TERMINAL_STATES
+        }
+
+    return TaskGraph(
+        run_id=run_id,
+        created_at=datetime.now(UTC),
+        dry_run=dry_run,
+        concurrency=config.concurrency,
+        nodes=nodes,
+        previous_nodes=previous_nodes,
+    )

@@ -34,7 +34,8 @@ logger = get_logger("cli")
 # sits directly under the root, and `*/tests` would be its source tree's.
 COPIES: tuple[tuple[str, str], ...] = (
     ("logs", "."),  # stage logs and run transcripts
-    ("scripts/*.yaml", "."),  # stages.yaml, run-config.yaml
+    ("scripts/run-config.yaml", "."),  # the effective run config
+    ("graph.json", "."),  # the DAG task graph and node outcomes
     ("scripts/*.sh", "."),  # the rendered scripts
     ("scripts/*.sbatch", "."),
 )

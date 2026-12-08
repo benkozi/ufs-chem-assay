@@ -1,10 +1,13 @@
-"""`watch` never waits forever for something that will not be submitted: it
-watches only the applications the last `run` selected, settles a test run or
-session at once when the stage record says why it was never submitted, and
-gives up on any other one after a number of checks — then ends with the
-report, exit 1."""
+"""`watch` settles deterministically over the persisted DAG task graph:
+it watches only the nodes in `graph.json` (plus transitive prerequisites when
+filtered with `--only`, `--application`, `--toolchain`, `--build`, or
+`--session`), settles blocked downstream nodes immediately when an upstream
+build fails, and no longer carries `--not-submitted-ticks`."""
+
+from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -12,7 +15,7 @@ import yaml
 from pydantic import ValidationError
 from pytest_mock import MockerFixture
 
-import apptests
+from cli.graph import NodeRole, NodeState, read_graph, write_graph
 from cli.main import main
 from logs import LOGGER_NAME
 from tests.ufs_chem_assay.run_configs import (
@@ -20,7 +23,6 @@ from tests.ufs_chem_assay.run_configs import (
     load_run_config,
     run_config_file,
 )
-from tests.ufs_chem_assay.test_stage_outcomes import _PROVENANCE, _run
 
 _CLI_LOGGER = f"{LOGGER_NAME}.cli"
 _KOKKOS = TEMPLATES_DIR / "ursa-kokkos.yaml"
@@ -33,9 +35,8 @@ def _messages(caplog: pytest.LogCaptureFixture) -> list[str]:
 def _watch(
     root: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture, *args: str
 ) -> tuple[int, list[str], int]:
-    """watch under root with squeue answering nothing queued and the sleep
-    stubbed; the exit code, the CLI's messages and how often it slept."""
-    mocker.patch("cli.sessions.queue_states", return_value={})
+    """watch under root with squeue answering nothing queued and sleep stubbed."""
+    mocker.patch("cli.scheduler.queue_states", return_value={})
     sleep = mocker.patch("cli.commands.watch.time.sleep")
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
@@ -50,53 +51,36 @@ def test_run_records_its_applications_and_watch_and_report_follow(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     root = tmp_path / "root"
-    mocker.patch("cli.commands.run.run_bash", return_value=0)
-    command = [
-        "run",
-        f"--config-file={_KOKKOS}",
-        f"--root-dir={root}",
-        "--toolchain=oneapi",
-    ]
+    mocker.patch("cli.commands.run.tick_graph")
     assert (
         main(
             [
-                *command,
+                "run",
+                f"--config-file={_KOKKOS}",
+                f"--root-dir={root}",
+                "--toolchain=oneapi",
                 "--application=catchem",
                 "--stage=build",
                 "--stage=test",
-                "--dry-run",
             ]
         )
         == 0
     )
     effective = yaml.safe_load((root / "scripts" / "run-config.yaml").read_text())
     assert effective["selected_applications"] == ["catchem"]
-    # watch covers CATChem's test runs only: CECE's was never part of the run.
-    _code, lines, _ = _watch(
-        root, mocker, caplog, "--only", "tests", "--not-submitted-ticks", "1"
+    graph = read_graph(root)
+    assert graph is not None
+    assert all(node.application == "catchem" for node in graph.nodes.values())
+    # watch --only tests --once covers CATChem's test nodes + their build ancestors.
+    code, lines, _ = _watch(root, mocker, caplog, "--only", "tests", "--once")
+    assert code == 0
+    assert any("watching " in line for line in lines)
+    # --application cece matches no nodes in a catchem-only graph.
+    code, lines, _ = _watch(
+        root, mocker, caplog, "--only", "tests", "--application", "cece"
     )
-    watching = next(line for line in lines if line.startswith("watching "))
-    assert "tests catchem/oneapi/compute" in watching
-    assert "cece" not in watching
-    caplog.clear()
-    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        main(["report", f"--root-dir={root}", "--only", "tests"])
-    assert not any("tests cece" in line for line in _messages(caplog))
-    # --application still widens or narrows it.
-    _code, lines, _ = _watch(
-        root,
-        mocker,
-        caplog,
-        "--only",
-        "tests",
-        "--application",
-        "cece",
-        "--not-submitted-ticks",
-        "1",
-    )
-    assert "tests cece/oneapi" in next(
-        line for line in lines if line.startswith("watching ")
-    )
+    assert code == 1
+    assert any("nothing to watch" in line for line in lines)
 
 
 def test_selected_applications_must_be_configured(tmp_path: Path) -> None:
@@ -105,27 +89,49 @@ def test_selected_applications_must_be_configured(tmp_path: Path) -> None:
         load_run_config(path)
 
 
-# ── 2. settled at once when the stage record explains it ────────────────────
+# ── 2. settled at once when an upstream node failed ──────────────────────────
 
 
 def test_a_test_run_whose_build_failed_settles_on_the_first_check(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     root = tmp_path / "root"
-    _run(root, mocker, {"02-build-cece-oneapi.sh": 2}, "--stage=build", "--stage=test")
+    mocker.patch("cli.commands.run.tick_graph")
+    assert (
+        main(
+            [
+                "run",
+                f"--config-file={_KOKKOS}",
+                f"--root-dir={root}",
+                "--toolchain=oneapi",
+                "--application=cece",
+                "--stage=build",
+                "--stage=test",
+            ]
+        )
+        == 0
+    )
+    graph = read_graph(root)
+    assert graph is not None
+    now = datetime.now(UTC)
+    build_node = graph.nodes["02-build-cece-oneapi"]
+    build_node.state = NodeState.FAILED
+    build_node.exit_status = 2
+    build_node.started_at = now
+    build_node.finished_at = now
+    write_graph(root, graph)
+
     code, lines, slept = _watch(
         root, mocker, caplog, "--only", "tests", "--application", "cece"
     )
     assert code == 1
-    assert slept == 0  # nothing to wait for
-    assert (
-        "tests cece/oneapi: not submitted (02-build-cece-oneapi.sh failed (exit 2))"
-    ) in lines
+    assert slept == 0  # build failed -> test immediately blocked -> settled
+    persisted = read_graph(root)
+    assert persisted is not None
+    assert persisted.nodes["04-test-cece-oneapi"].state is NodeState.BLOCKED
+    assert persisted.nodes["04-test-cece-oneapi"].blocked_by == "02-build-cece-oneapi"
     text = "\n".join(lines)
-    assert (
-        "[stage-failed] 02-build-cece-oneapi.sh failed (exit 2)" in text
-    )  # the report
-    assert any(line.startswith("not submitted: tests cece/oneapi") for line in lines)
+    assert "[stage-failed] 02-build-cece-oneapi.sh failed (exit 2)" in text
 
 
 def test_a_session_whose_build_failed_settles_on_the_first_check(
@@ -133,101 +139,136 @@ def test_a_session_whose_build_failed_settles_on_the_first_check(
 ) -> None:
     root = tmp_path / "root"
     path = run_config_file(tmp_path, root_dir=root)
-    mocker.patch(
-        "cli.commands.run.run_bash",
-        side_effect=lambda p, _l, **_kw: 2 if "02-build" in p.name else 0,
-    )
-    main(["run", f"--config-file={path}", "--application=cece"])
-    code, lines, slept = _watch(root, mocker, caplog, "--only", "sessions")
+    mocker.patch("cli.commands.run.tick_graph")
+    assert main(["run", f"--config-file={path}", "--application=cece"]) == 0
+    graph = read_graph(root)
+    assert graph is not None
+    now = datetime.now(UTC)
+    graph.nodes["01-source-cece"].state = NodeState.PASSED
+    graph.nodes["01-source-cece"].exit_status = 0
+    graph.nodes["01-source-cece"].started_at = now
+    graph.nodes["01-source-cece"].finished_at = now
+    graph.nodes["02-build-cece"].state = NodeState.FAILED
+    graph.nodes["02-build-cece"].exit_status = 2
+    graph.nodes["02-build-cece"].started_at = now
+    graph.nodes["02-build-cece"].finished_at = now
+    graph.nodes["03-data-cece"].state = NodeState.PASSED
+    graph.nodes["03-data-cece"].exit_status = 0
+    graph.nodes["03-data-cece"].started_at = now
+    graph.nodes["03-data-cece"].finished_at = now
+    write_graph(root, graph)
+
+    code, _lines, slept = _watch(root, mocker, caplog, "--only", "sessions")
     assert code == 1
     assert slept == 0
-    assert "simple-maccity: not submitted (02-build-cece.sh failed (exit 2))" in lines
+    persisted = read_graph(root)
+    assert persisted is not None
+    assert persisted.nodes["05-harness-cece-simple-maccity"].state is NodeState.BLOCKED
+    assert persisted.nodes["06-resume-cece-simple-maccity"].state is NodeState.BLOCKED
 
 
-# ── 3. a limit on plain "not submitted" ─────────────────────────────────────
+# ── 3. target_closure for --only tests + removal of --not-submitted-ticks ───
 
 
-def test_an_unexplained_test_run_is_given_up_after_the_limit(
+def test_watch_only_tests_includes_transitive_ancestors(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     root = tmp_path / "root"
-    _run(
-        root, mocker, {}, "--stage=build", "--stage=test", "--dry-run"
-    )  # rendered, never run
-    code, lines, slept = _watch(
-        root,
-        mocker,
-        caplog,
-        "--only",
-        "tests",
-        "--application",
-        "cece",
-        "--not-submitted-ticks",
-        "3",
-    )
-    assert code == 1
-    assert slept == 2  # three checks, two waits between them
-    assert "tests cece/oneapi: not submitted" in lines
+    mocker.patch("cli.commands.run.tick_graph")
     assert (
-        "tests cece/oneapi: not submitted (still not submitted after 3 checks)" in lines
-    )
-    assert any(line.startswith("report: ") for line in lines)
-
-
-def test_a_test_run_submitted_before_the_limit_is_followed(
-    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
-) -> None:
-    root = tmp_path / "root"
-    _run(root, mocker, {}, "--stage=build", "--stage=test", "--dry-run")
-    tests_root = root / "oneapi" / "tests" / "cece"
-    calls = {"n": 0}
-
-    def wait(_seconds: float) -> None:
-        # The test stage of a run started alongside records its run during
-        # the second wait: watch evaluates it instead of giving up. (With no
-        # job to ask squeue about, the sleep is where time passes.)
-        calls["n"] += 1
-        if calls["n"] == 2:
-            apptests.record_local(
-                tests_root,
-                application="cece",
-                toolchain="oneapi",
-                provenance=_PROVENANCE,
-            )
-            (tests_root / "tests.out").write_text("tic: x\ntoc: y\n")
-            apptests.evaluate(tests_root, exit_status=0)
-
-    sleep = mocker.patch("cli.commands.watch.time.sleep", side_effect=wait)
-    mocker.patch("cli.sessions.queue_states", return_value={})
-    caplog.clear()
-    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         main(
             [
-                "watch",
+                "run",
+                f"--config-file={_KOKKOS}",
                 f"--root-dir={root}",
-                "--only",
-                "tests",
-                "--application",
-                "cece",
-                "--not-submitted-ticks",
-                "5",
+                "--toolchain=oneapi",
+                "--application=cece",
+                "--stage=source",
+                "--stage=build",
+                "--stage=test",
             ]
         )
-    lines = _messages(caplog)
-    assert not any("still not submitted" in line for line in lines)
-    assert any(
-        line.startswith("tests cece/oneapi: evaluated (exit 0)") for line in lines
+        == 0
     )
-    assert sleep.call_count == 2
+    graph = read_graph(root)
+    assert graph is not None
+    # Verify modulefiles + source + build + test are all targeted by --only tests.
+    expected_roles = {
+        node.role
+        for node in graph.nodes.values()
+        if node.role
+        in (
+            NodeRole.MODULEFILES,
+            NodeRole.SOURCE,
+            NodeRole.BUILD,
+            NodeRole.BUILD_FINISH,
+            NodeRole.TEST,
+        )
+    }
+    assert NodeRole.TEST in expected_roles
+    code, lines, _ = _watch(root, mocker, caplog, "--only", "tests", "--once")
+    assert code == 0
+    assert any(f"watching {len(graph.nodes)} node(s)" in line for line in lines)
 
 
-def test_the_limit_must_be_positive(
+def test_not_submitted_ticks_flag_is_removed(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        main(["watch", f"--root-dir={tmp_path}", "--not-submitted-ticks", "3"])
+
+
+def test_watch_build_flag_narrows_to_matching_variant(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     root = tmp_path / "root"
-    _run(root, mocker, {}, "--stage=build", "--stage=test", "--dry-run")
-    code, lines, _ = _watch(
-        root, mocker, caplog, "--only", "tests", "--not-submitted-ticks", "0"
+    mocker.patch("cli.commands.run.tick_graph")
+    assert (
+        main(
+            [
+                "run",
+                f"--config-file={_KOKKOS}",
+                f"--root-dir={root}",
+                "--toolchain=oneapi",
+                "--application=catchem",
+                "--stage=build",
+                "--stage=test",
+            ]
+        )
+        == 0
     )
-    assert code == 1
-    assert "--not-submitted-ticks must be a positive number of checks; got 0" in lines
+    code, lines, _ = _watch(root, mocker, caplog, "--build=musica", "--once")
+    assert code == 0
+    assert any("watching 2 node(s)" in line for line in lines)
+
+
+def test_watch_completes_graph_with_modulefiles_node(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "root"
+    mocker.patch("cli.commands.run.tick_graph")
+    assert (
+        main(
+            [
+                "run",
+                f"--config-file={TEMPLATES_DIR / 'ursa-wm.yaml'}",
+                f"--root-dir={root}",
+                "--toolchain=oneapi",
+                "--application=cece",
+                "--stage=source",
+                "--stage=build",
+            ]
+        )
+        == 0
+    )
+    graph = read_graph(root)
+    assert graph is not None
+    assert "00-modulefiles-oneapi" in graph.nodes
+    now = datetime.now(UTC)
+    for node in graph.nodes.values():
+        node.state = NodeState.PASSED
+        node.exit_status = 0
+        node.started_at = now
+        node.finished_at = now
+    write_graph(root, graph)
+
+    code, _lines, _ = _watch(root, mocker, caplog)
+    assert code == 0

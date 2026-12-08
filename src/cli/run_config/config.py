@@ -32,6 +32,7 @@ from applications.base import (
 from cli.override import apply_overrides
 from cli.run_config.sections import (
     BaselinesSection,
+    ConcurrencySection,
     DataSection,
     HarnessSection,
     OutputsSection,
@@ -117,6 +118,10 @@ class RunConfig(StrictModel):
         ),
     )
     uv: UvSection = Field(default_factory=UvSection)
+    concurrency: ConcurrencySection = Field(
+        default_factory=ConcurrencySection,
+        description="Concurrency limits for local tasks and per-QOS Slurm jobs",
+    )
     toolchains: dict[str, ToolchainSection] = Field(
         default_factory=dict,
         description=(
@@ -290,9 +295,9 @@ class RunConfig(StrictModel):
 
     @model_validator(mode="after")
     def _compute_builds_have_somewhere_to_go(self) -> RunConfig:
-        # build_node: compute is an srun from a login node: it needs the
-        # slurm runtime (docker builds in the container; native is already
-        # inside an allocation) and the slurm: section's account to charge.
+        # build_node: compute is an sbatch job submitted from a login node: it
+        # needs the slurm runtime (docker builds in the container; native is
+        # already inside an allocation) and the slurm: section's account to charge.
         for where, section in self._sections_as_built():
             if section.build_node is not BuildNode.COMPUTE:
                 continue
@@ -305,7 +310,7 @@ class RunConfig(StrictModel):
             if self.slurm is None:
                 raise ValueError(
                     f"{where}: build_node: compute needs a slurm: "
-                    "section (the account, QOS and partition of the compile srun)"
+                    "section (the account, QOS and partition of the compile sbatch job)"
                 )
         return self
 
@@ -579,14 +584,6 @@ class RunConfig(StrictModel):
         root = self._build_root / CONVENTIONS.tests_dirname / app.name
         variant = self.applications[app.name].build_name
         return root if variant is None else root / variant
-
-    def build_launcher(self, section: ApplicationRunSection, *, cpus: int) -> list[str]:
-        """The command prefix of one compile step of `section`: empty on the
-        login node; the slurm: section's srun under build_node: compute."""
-        if section.build_node is not BuildNode.COMPUTE:
-            return []
-        assert self.slurm is not None  # validated at load
-        return self.slurm.build_launcher(cpus=cpus, minutes=section.build_minutes)
 
     # ── sessions ─────────────────────────────────────────────────────────
 

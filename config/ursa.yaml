@@ -8,8 +8,9 @@
 #   ufs-chem-assay run --config-file=config/ursa.yaml [--dry-run] [--session NAME]...
 #   ufs-chem-assay watch  # evaluates each session when its jobs are done
 # Every stage renders to <root_dir>/scripts/<NN>-<stage>-<application>[-<session>].sh
-# and runs with bash where the CLI runs; with harness.submit_only the harness
-# stage returns after submitting and 06-resume-* finishes the session later.
+# and <root_dir>/graph.json; `run` starts the first ready wave and `watch` drives
+# the graph to completion. With harness.submit_only, the harness stage submits the
+# driver jobs and 06-resume-* finishes the session once they leave the queue.
 # Every key is listed; command-line overrides change any of them:
 #   --override slurm:qos=batch sessions:gcafs-anthro:slurm:ntasks=4
 platform: ursa  # optional: detected from the hostname when absent; --platform wins
@@ -34,8 +35,8 @@ applications:  # one section per application in the run, keyed by adapter name
     build_jobs: 8
     targets:  # `all` also builds CECE's test stack (tests.enabled runs it)
       - cece_standalone_driver
-    build_node: login  # login | compute (configure and build each behind an srun: the offline compile probe)
-    build_minutes: 10  # build_node: compute only: the time limit of each compile srun
+    build_node: login  # login | compute (configure and build as one sbatch compute job: the offline compile probe)
+    build_minutes: 10  # build_node: compute only: the sbatch time limit of the compute build job
     tests:  # CECE's own unit tests (ctest), one Slurm job; `watch` evaluates it, `report` summarizes it
       enabled: false  # true needs -DCMAKE_BUILD_TYPE=Debug and -DENABLE_ESMF=ON in cmake_args, and targets: [all]
       labels:  # ctest -L regex over the tests' labels; null = every label
@@ -121,5 +122,8 @@ sessions:
       cpus: 1  # one core per task … (the rank-invariance check: --override sessions:gcafs-anthro:slurm:ntasks=4)
       srun_args: --cpu-bind=cores  # … bound
       extra_args: --mem=0  # the whole node's memory: the per-core default was not enough
+concurrency:  # task-graph concurrency caps for `run` and `watch` (<root_dir>/graph.json)
+  local: 1  # max concurrent login-node / local stage workers (default 1)
+  qos: {}  # optional per-Slurm-QOS cap on concurrent active Slurm jobs, e.g. {debug: 4}
 uv:
   cache_dir:  # UV_CACHE_DIR; default <root_dir>/uv-cache

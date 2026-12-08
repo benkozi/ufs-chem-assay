@@ -14,15 +14,9 @@ import pytest
 import yaml
 from pytest_mock import MockerFixture
 
+from cli.graph import NodeRole, NodeState, read_graph, write_graph
 from cli.main import main
 from cli.run_report import RunReport
-from cli.sessions import (
-    PendingState,
-    SessionReport,
-    SessionState,
-    WatchedSession,
-    tick,
-)
 from jobs import JobLedger, SubmittedJob, read_ledger, write_ledger
 from logs import LOGGER_NAME
 from models.conventions import CONVENTIONS
@@ -58,15 +52,81 @@ def _job(combo: str, combo_id: str, job_id: str, root: Path) -> SubmittedJob:
 
 
 @pytest.fixture
-def rendered(tmp_path: Path, mocker: MockerFixture) -> Path:
+def rendered(tmp_path: Path) -> Path:
     """A `run --dry-run` of the Ursa template at tmp_path/root: the
     effective config and the scripts are on disk, nothing executed."""
-    mocker.patch("cli.commands.run.run_bash")
     config = run_config_file(tmp_path, root_dir=tmp_path / "root")
     assert (
         main(["run", f"--config-file={config}", "--application=cece", "--dry-run"]) == 0
     )
     return tmp_path / "root"
+
+
+def _activate_sessions(
+    root: Path, *, harness_state: NodeState = NodeState.RUNNING
+) -> None:
+    """Turn a dry-run graph into a live graph where upstream source/build/data
+    nodes have passed and harness nodes are in `harness_state` (Phase B, pid=None)."""
+    graph = read_graph(root)
+    assert graph is not None
+    graph.dry_run = False
+    now = datetime.now(UTC)
+    for node in graph.nodes.values():
+        if node.role in (NodeRole.SOURCE, NodeRole.BUILD, NodeRole.DATA):
+            node.state = NodeState.PASSED
+            node.exit_status = 0
+            node.started_at = now
+            node.finished_at = now
+        elif node.role is NodeRole.HARNESS:
+            node.state = harness_state
+            node.started_at = now
+            if harness_state is NodeState.PASSED:
+                node.exit_status = 0
+                node.finished_at = now
+    write_graph(root, graph)
+
+
+def _fake_local_resume(
+    root: Path,
+    *,
+    exit_status: int = 0,
+    write_clean: bool = False,
+    fail_session: str | None = None,
+) -> Callable[..., None]:
+    """Stand-in for `cli.scheduler._spawn_local_worker` that immediately writes
+    the exit file and evaluates the session's ledger."""
+
+    def _spawn(
+        root_dir: Path, graph: object, node: object, clock: Callable[[], datetime]
+    ) -> None:
+        from cli.graph import GraphNode, TaskGraph
+
+        assert isinstance(graph, TaskGraph)
+        assert isinstance(node, GraphNode)
+        logs_dir = root_dir / "logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        exit_file = logs_dir / f".{node.id}-{graph.run_id}.exit"
+        rc = 0
+        if node.session is not None:
+            sroot = _session_root(root, node.session)
+            if node.session == fail_session:
+                rc = 3
+            elif write_clean:
+                clean_root(sroot)
+            else:
+                ledger = read_ledger(sroot)
+                ledger.evaluated_at = datetime.now(UTC)
+                ledger.exit_status = exit_status
+                write_ledger(ledger, sroot)
+        exit_file.write_text(f"{rc}\n")
+        node.state = NodeState.RUNNING
+        node.host = "localhost"
+        node.pid = 12345
+        node.exit_file = exit_file
+        node.started_at = clock()
+        write_graph(root_dir, graph)
+
+    return _spawn
 
 
 def _session_root(root: Path, session: str) -> Path:
@@ -90,78 +150,50 @@ def _ledger(root: Path, session: str, job_ids: list[str]) -> Path:
     return write_ledger(ledger, session_root)
 
 
-def _evaluating(exit_status: int = 0) -> Callable[[Path, Path], int]:
-    """A run_bash stand-in for a resume script: marks the session's ledger
-    evaluated, as the resume session's sessionfinish does."""
-
-    def run(path: Path, _logs_dir: Path) -> int:
-        session = path.stem.split("-cece-", 1)[1]
-        root = _session_root(path.parents[1], session)
-        ledger = read_ledger(root)
-        ledger.evaluated_at = datetime.now(UTC)
-        ledger.exit_status = exit_status
-        write_ledger(ledger, root)
-        return 0
-
-    return run
-
-
 def _watch(root: Path, *args: str) -> int:
     return main(["watch", f"--root-dir={root}", *args])
 
 
-def test_watch_once_reports_unsubmitted_sessions(
+def test_watch_once_reports_status_without_starting(
     rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    run_bash = mocker.patch("cli.sessions.run_bash")
-    states = mocker.patch("cli.sessions.queue_states", return_value={})
+    _activate_sessions(rendered, harness_state=NodeState.PENDING)
+    spawn = mocker.patch("cli.scheduler._spawn_local_worker")
+    states = mocker.patch("cli.scheduler.queue_states", return_value={})
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--once") == 0
-    run_bash.assert_not_called()
-    states.assert_not_called()  # nothing to ask about
+    spawn.assert_not_called()
+    states.assert_not_called()  # nothing running to ask about
     messages = [r.getMessage() for r in caplog.records]
-    assert any("simple-maccity: not submitted" in m for m in messages)
-    assert any("gcafs-anthro: not submitted" in m for m in messages)
+    assert any(
+        "watch: 4 pending, 0 running, 3 passed, 0 failed, 0 blocked" in m
+        for m in messages
+    )
 
 
 def test_watch_evaluates_each_session_when_its_jobs_are_gone(
     rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
+    _activate_sessions(rendered)
     _ledger(rendered, "simple-maccity", ["10", "11", "12"])
     _ledger(rendered, "gcafs-anthro", ["20"])
-    # Tick 1: gcafs-anthro's job is still running, the maccity jobs are
-    # gone; tick 2: everything gone.
     states = mocker.patch(
-        "cli.sessions.queue_states", side_effect=[{"20": "RUNNING"}, {}]
+        "cli.scheduler.queue_states", side_effect=[{"20": "RUNNING"}, {}, {}]
     )
-    run_bash = mocker.patch("cli.sessions.run_bash", side_effect=_evaluating())
-    sleep = mocker.patch("cli.commands.watch.time.sleep")
+    spawn = mocker.patch(
+        "cli.scheduler._spawn_local_worker",
+        side_effect=_fake_local_resume(rendered, write_clean=True),
+    )
+    mocker.patch("cli.commands.watch.time.sleep")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--interval", "7") == 0
-    # One squeue per tick, every session's ids together.
     assert states.call_count == 2
     assert sorted(states.call_args_list[0].args[0]) == ["10", "11", "12", "20"]
-    assert sorted(states.call_args_list[1].args[0]) == ["20"]  # evaluated ones drop out
-    ran = [call.args[0].name for call in run_bash.call_args_list]
+    assert sorted(states.call_args_list[1].args[0]) == ["20"]
+    ran = [call.args[2].script for call in spawn.call_args_list]
     assert ran == ["06-resume-cece-simple-maccity.sh", "06-resume-cece-gcafs-anthro.sh"]
-    assert all(call.args[1] == rendered / "logs" for call in run_bash.call_args_list)
-    sleep.assert_called_once_with(7)
     messages = [r.getMessage() for r in caplog.records]
-    assert any(
-        "gcafs-anthro: 1 job(s): 0 queued, 1 running, 0 done; not evaluated" in m
-        for m in messages
-    )
-    assert any(
-        "simple-maccity: 3 job(s): 0 queued, 0 running, 3 done; not evaluated" in m
-        for m in messages
-    )
-    assert any("simple-maccity: evaluated (exit 0)" in m for m in messages)
-    # The ending is the run report over the watched roots (here: ledgers
-    # without run.yaml, so every session reads as not submitted).
-    assert not any("every session evaluated" in m for m in messages)
-    assert messages[-1] == "report: 2 issue(s) in 2 of 2 session(s); exit 1"
-    assert any(m.startswith(f"report: 2 session(s) under {rendered}") for m in messages)
-    assert any(m.startswith("simple-maccity  not submitted") for m in messages)
+    assert messages[-1] == "report: no issue in 2 session(s) and 3 stage(s); exit 0"
     for session in ("simple-maccity", "gcafs-anthro"):
         assert read_ledger(_session_root(rendered, session)).evaluated_at is not None
 
@@ -169,76 +201,94 @@ def test_watch_evaluates_each_session_when_its_jobs_are_gone(
 def test_watch_exit_follows_the_sessions_statuses_and_skips_evaluated_ones(
     rendered: Path, mocker: MockerFixture
 ) -> None:
+    _activate_sessions(rendered)
     _ledger(rendered, "simple-maccity", ["10"])
     _ledger(rendered, "gcafs-anthro", ["20"])
-    mocker.patch("cli.sessions.queue_states", return_value={})
-    run_bash = mocker.patch("cli.sessions.run_bash", side_effect=_evaluating(1))
+    mocker.patch("cli.scheduler.queue_states", return_value={})
+    spawn = mocker.patch(
+        "cli.scheduler._spawn_local_worker",
+        side_effect=_fake_local_resume(rendered, exit_status=1),
+    )
     mocker.patch("cli.commands.watch.time.sleep")
     assert _watch(rendered) == 1  # a failed test somewhere
-    assert run_bash.call_count == 2
-    # Already evaluated: nothing to do, the statuses are reported.
-    run_bash.reset_mock()
+    assert spawn.call_count == 2
+    # Already terminal: nothing to start, still returns 1.
+    spawn.reset_mock()
     assert _watch(rendered) == 1
-    run_bash.assert_not_called()
+    spawn.assert_not_called()
 
 
 def test_watch_reports_a_resume_that_died_and_moves_on(
-    rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+    rendered: Path, mocker: MockerFixture
 ) -> None:
+    _activate_sessions(rendered)
     _ledger(rendered, "simple-maccity", ["10"])
     _ledger(rendered, "gcafs-anthro", ["20"])
-    mocker.patch("cli.sessions.queue_states", return_value={})
-    # The maccity resume dies (ledger untouched); gcafs-anthro evaluates.
-    evaluating = _evaluating()
-
-    def flaky(path: Path, logs_dir: Path) -> int:
-        if "simple-maccity" in path.name:
-            return 3
-        return evaluating(path, logs_dir)
-
-    run_bash = mocker.patch("cli.sessions.run_bash", side_effect=flaky)
+    mocker.patch("cli.scheduler.queue_states", return_value={})
+    spawn = mocker.patch(
+        "cli.scheduler._spawn_local_worker",
+        side_effect=_fake_local_resume(rendered, fail_session="simple-maccity"),
+    )
     mocker.patch("cli.commands.watch.time.sleep")
-    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        assert _watch(rendered) == 1
-    assert run_bash.call_count == 2  # one attempt per session per watch
-    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
-    assert any("simple-maccity: evaluation failed (exit 3)" in m for m in errors)
-    assert any("06-resume-cece-simple-maccity" in m for m in errors)
+    assert _watch(rendered) == 1
+    assert spawn.call_count == 2
+    graph = read_graph(rendered)
+    assert graph is not None
+    assert graph.nodes["06-resume-cece-simple-maccity"].state is NodeState.FAILED
+    assert graph.nodes["06-resume-cece-gcafs-anthro"].state is NodeState.PASSED
     assert read_ledger(_session_root(rendered, "simple-maccity")).evaluated_at is None
 
 
 def test_watch_narrows_to_sessions_and_applications(
     rendered: Path, mocker: MockerFixture
 ) -> None:
+    _activate_sessions(rendered)
     _ledger(rendered, "gcafs-anthro", ["20"])
-    mocker.patch("cli.sessions.queue_states", return_value={})
-    run_bash = mocker.patch("cli.sessions.run_bash", side_effect=_evaluating())
+    mocker.patch("cli.scheduler.queue_states", return_value={})
+    spawn = mocker.patch(
+        "cli.scheduler._spawn_local_worker",
+        side_effect=_fake_local_resume(rendered, write_clean=True),
+    )
     mocker.patch("cli.commands.watch.time.sleep")
     assert _watch(rendered, "--session", "gcafs-anthro", "--application", "cece") == 0
-    ran = [call.args[0].name for call in run_bash.call_args_list]
+    ran = [call.args[2].script for call in spawn.call_args_list]
     assert ran == ["06-resume-cece-gcafs-anthro.sh"]
 
 
-def test_watch_waits_for_an_unsubmitted_session(
+def test_watch_chains_local_workers_with_subsecond_polling(
     rendered: Path, mocker: MockerFixture
 ) -> None:
-    # The harness stage may be about to submit it: wait, like a queued job.
-    _ledger(rendered, "gcafs-anthro", ["20"])
-    mocker.patch("cli.sessions.queue_states", return_value={})
-    run_bash = mocker.patch("cli.sessions.run_bash", side_effect=_evaluating())
-    ticks = 0
+    """When a local worker is active on this host, _wait_tick sleeps in 0.5s
+    increments and returns immediately once the exit file appears."""
+    import socket
 
-    def submit_later(_seconds: float) -> None:
-        nonlocal ticks
-        ticks += 1
-        if ticks == 2:
-            _ledger(rendered, "simple-maccity", ["10"])
+    graph = read_graph(rendered)
+    assert graph is not None
+    graph.dry_run = False
+    now = datetime.now(UTC)
+    exit_file = rendered / "logs" / ".01-source-cece.exit"
+    node = graph.nodes["01-source-cece"]
+    node.state = NodeState.RUNNING
+    node.host = socket.gethostname()
+    node.pid = 99999
+    node.exit_file = exit_file
+    node.started_at = now
+    graph.nodes = {"01-source-cece": node}
+    write_graph(rendered, graph)
 
-    mocker.patch("cli.commands.watch.time.sleep", side_effect=submit_later)
-    assert _watch(rendered) == 0
-    assert ticks == 2
-    ran = [call.args[0].name for call in run_bash.call_args_list]
-    assert ran == ["06-resume-cece-gcafs-anthro.sh", "06-resume-cece-simple-maccity.sh"]
+    mocker.patch("cli.scheduler._pid_alive", return_value=True)
+    mocker.patch("cli.scheduler.queue_states", return_value={})
+    sleeps: list[float] = []
+
+    def _sleep(sec: float) -> None:
+        sleeps.append(sec)
+        if len(sleeps) == 2:
+            exit_file.write_text("0\n")
+
+    mocker.patch("cli.commands.watch.time.sleep", side_effect=_sleep)
+
+    assert _watch(rendered, "--interval", "10") == 0
+    assert sleeps == [0.5, 0.5]  # broke out early instead of sleeping 10s
 
 
 def test_watch_clean_errors(
@@ -247,13 +297,28 @@ def test_watch_clean_errors(
     mocker: MockerFixture,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    mocker.patch("cli.sessions.queue_states", return_value={})
+    mocker.patch("cli.scheduler.queue_states", return_value={})
     mocker.patch("cli.commands.watch.time.sleep")
     # No effective config: `run` writes it.
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(tmp_path / "elsewhere") == 1
     assert "ufs-chem-assay run" in caplog.records[-1].getMessage()
     assert CONVENTIONS.effective_config in caplog.records[-1].getMessage()
+    # A dry-run graph is refused with instructions to drop --dry-run.
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _watch(rendered) == 1
+    assert "--dry-run" in caplog.records[-1].getMessage()
+    # Missing graph.json is refused naming `ufs-chem-assay run`.
+    (rendered / "graph.json").unlink()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _watch(rendered) == 1
+    assert "ufs-chem-assay run" in caplog.records[-1].getMessage()
+    # Re-create live graph to test selector errors.
+    config = run_config_file(tmp_path, root_dir=rendered)
+    assert (
+        main(["run", f"--config-file={config}", "--application=cece", "--dry-run"]) == 0
+    )
+    _activate_sessions(rendered)
     # An unconfigured session or application.
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--session", "nope") == 1
@@ -261,59 +326,17 @@ def test_watch_clean_errors(
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--application", "catchem") == 1
     assert "catchem" in caplog.records[-1].getMessage()
-    # A session whose resume script is missing: `run --dry-run` renders it.
-    _ledger(rendered, "simple-maccity", ["10"])
-    (rendered / "scripts" / "06-resume-cece-simple-maccity.sh").unlink()
+    # Filter matching no nodes (no test nodes in this graph).
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        assert _watch(rendered, "--session", "simple-maccity") == 1
-    assert "run --dry-run" in caplog.records[-1].getMessage()
-    # A config without submit_only has nothing to watch.
-    local = run_config_file(tmp_path, "local.yaml", root_dir=tmp_path / "local-root")
-    mocker.patch("cli.commands.run.run_bash")
-    assert (
-        main(["run", f"--config-file={local}", "--application=cece", "--dry-run"]) == 0
-    )
-    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        assert _watch(tmp_path / "local-root") == 1
-    assert "submit_only" in caplog.records[-1].getMessage()
-
-
-def test_tick_counts_every_pending_state_as_queued(tmp_path: Path) -> None:
-    # squeue's not-started states — and the poll's own UNKNOWN — are queued;
-    # anything else still in the queue is running; an id gone is done.
-    pending = [
-        PendingState.PENDING,
-        PendingState.CONFIGURING,
-        PendingState.REQUEUED,
-        PendingState.REQUEUE_HOLD,
-        PendingState.SUSPENDED,
-        PendingState.UNKNOWN,
-    ]
-    assert set(pending) == set(PendingState)
-    root = tmp_path / "root"
-    root.mkdir()
-    ids = [str(i) for i in range(len(pending) + 3)]
-    ledger = JobLedger(
-        run_id="R",
-        application="cece",
-        submitted_by="t@h",
-        jobs=[_job(f"c{i}", f"ID{i}", job_id, root) for i, job_id in enumerate(ids)],
-    )
-    watched = WatchedSession(
-        application="cece", session="s", root=root, script=root / "resume.sh"
-    )
-    states = dict(zip(ids, [*pending, "RUNNING", "COMPLETING"], strict=False))
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("cli.sessions.queue_states", lambda _ids, **_on: states)
-        report = tick([watched], {root: ledger})[root]
-    assert report.state is SessionState.WAITING
-    assert (report.queued, report.running, report.done) == (6, 2, 1)
+        assert _watch(rendered, "--only", "tests") == 1
+    assert "nothing to watch" in caplog.records[-1].getMessage()
 
 
 def test_watch_refuses_a_non_positive_interval(
     rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    states = mocker.patch("cli.sessions.queue_states", return_value={})
+    _activate_sessions(rendered)
+    states = mocker.patch("cli.scheduler.queue_states", return_value={})
     sleep = mocker.patch("cli.commands.watch.time.sleep")
     for interval in ("0", "-5"):
         with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
@@ -323,30 +346,37 @@ def test_watch_refuses_a_non_positive_interval(
     sleep.assert_not_called()
 
 
-def test_watch_interrupt_ends_the_tick(rendered: Path, mocker: MockerFixture) -> None:
+def test_watch_interrupt_ends_the_tick(
+    rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    _activate_sessions(rendered)
     _ledger(rendered, "gcafs-anthro", ["20"])
-    mocker.patch("cli.sessions.queue_states", return_value={"20": "PENDING"})
+    mocker.patch("cli.scheduler.queue_states", return_value={"20": "PENDING"})
     mocker.patch("cli.commands.watch.time.sleep", side_effect=KeyboardInterrupt)
-    assert _watch(rendered) == 130
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _watch(rendered, "--session", "gcafs-anthro") == 130
+    assert any(
+        f"ufs-chem-assay cancel --root-dir={rendered}" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 def test_watch_ends_with_the_report_of_the_evaluated_roots(
     rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     # A resume that leaves a clean root behind: the report says so.
+    _activate_sessions(rendered)
     _ledger(rendered, "gcafs-anthro", ["20"])
-    mocker.patch("cli.sessions.queue_states", return_value={})
-
-    def resume(_path: Path, _logs_dir: Path) -> int:
-        clean_root(_session_root(rendered, "gcafs-anthro"))
-        return 0
-
-    mocker.patch("cli.sessions.run_bash", side_effect=resume)
+    mocker.patch("cli.scheduler.queue_states", return_value={})
+    mocker.patch(
+        "cli.scheduler._spawn_local_worker",
+        side_effect=_fake_local_resume(rendered, write_clean=True),
+    )
     mocker.patch("cli.commands.watch.time.sleep")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--session", "gcafs-anthro") == 0
     messages = [r.getMessage() for r in caplog.records]
-    assert messages[-1] == "report: no issue in 1 session(s); exit 0"
+    assert messages[-1] == "report: no issue in 1 session(s) and 3 stage(s); exit 0"
     assert any(
         m.startswith(f"gcafs-anthro  run {RUN_ID}  evaluated (exit 0)  tests 12 passed")
         for m in messages
@@ -460,7 +490,6 @@ def test_report_output_root(
 def test_report_clean_errors(
     tmp_path: Path,
     rendered: Path,
-    mocker: MockerFixture,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
@@ -472,7 +501,6 @@ def test_report_clean_errors(
     # A config without submit_only is reportable (unlike watchable): its
     # nameless session renders as the application.
     local = run_config_file(tmp_path, "local.yaml", root_dir=tmp_path / "local-root")
-    mocker.patch("cli.commands.run.run_bash")
     assert (
         main(["run", f"--config-file={local}", "--application=cece", "--dry-run"]) == 0
     )
@@ -516,9 +544,3 @@ def test_cancel_without_a_ledger_or_live_jobs_is_a_no_op(
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert main(["cancel", f"--output-root={root}"]) == 0
     assert "no job in the queue" in caplog.records[-1].getMessage()
-
-
-def test_a_failed_evaluation_has_its_own_line() -> None:
-    # `watch` logs a final report's line on every later check.
-    report = SessionReport(state=SessionState.FAILED, exit_status=2)
-    assert report.line() == "evaluation failed (exit 2)"

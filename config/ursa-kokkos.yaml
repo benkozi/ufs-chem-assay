@@ -1,14 +1,15 @@
 # Run config for Ursa (RDHPCS): build and test CECE, CATChem and the harness's Kokkos smoke project against a
 # spack-stack environment that provides Kokkos, kokkos-kernels and ArborX, the way the UFS builds — the harness's
 # own UFS modulefiles (modulefiles/ufs_ursa.*.lua) on top of the environment's modules/Core — with two compilers.
-# The runbook is docs/kokkos-runbook.md. The standard run is the three build-and-test stages for every toolchain,
-# one toolchain after the other:
+# The runbook is docs/kokkos-runbook.md. The standard run is the three build-and-test stages for every toolchain
+# (tracked as a DAG in <root_dir>/graph.json):
 #   ufs-chem-assay run --config-file=config/ursa-kokkos.yaml \
 #     --application all --toolchain all --stage source --stage build --stage test [--dry-run]
-#   ufs-chem-assay watch --only tests  # evaluates each test job when it leaves the queue
+#   ufs-chem-assay watch --only tests  # drives the task graph and evaluates each test job
 #   ufs-chem-assay report --only tests
 # Each toolchain is its own build under <root_dir>/<toolchain>/ (checkouts, build directories, tests roots); its
-# scripts are <root_dir>/scripts/<NN>-<stage>-<application>-<toolchain>.sh. The CECE driver sessions are not part
+# scripts are <root_dir>/scripts/<NN>-<stage>-<application>-<toolchain>.sh (plus 02-build-*.sbatch and
+# 02-build-finish-cece-<toolchain>.sh). The CECE driver sessions are not part
 # of the standard run — the build here is Debug — and run against one toolchain's build when asked for:
 #   ufs-chem-assay run --config-file=config/ursa-kokkos.yaml --application cece --toolchain oneapi \
 #     --stage data --stage harness --session simple-maccity
@@ -71,7 +72,7 @@ applications:  # one section per application in the run, keyed by adapter name
     configure_gates:  # with ESMF on, the adapter already requires `CECE dependency ESMF: system`
       - 'CECE dependency Kokkos: system'  # the environment's Kokkos, not a fetched one
       - 'AXIS: ArborX .* found via find_package'  # the environment's ArborX; only CECE (HELM's AXIS) prints it
-    build_node: compute  # the offline compile probe (two srun steps), then a login-node finish with the test stack
+    build_node: compute  # offline sbatch compute build (02-build-*.sbatch), then 02-build-finish-* on login (tests)
     build_minutes: 10
     tests:  # ctest, one Slurm job: ctest on the node, each MPI test launching its own ranks
       enabled: true
@@ -155,9 +156,9 @@ harness:  # the opt-in driver session (see the header); as config/ursa.yaml exce
     FI_PROVIDER: tcp
   dask_nworkers: 2  # analysis runs in the pytest process on the login node: stay small
   run_timeout_s: 300
-slurm:  # the account, QOS and partition of the compile sruns, the test jobs and the driver jobs
+slurm:  # the account, QOS and partition of the compute build jobs, the test jobs and the driver jobs
   account: epic
-  qos: debug  # 30 min cap per job; the compile steps take build_minutes, the test jobs tests.minutes
+  qos: debug  # 30 min cap per job; compute builds take build_minutes, test jobs tests.minutes
   partition: u1-compute
   queue_wait_s: 3600  # queue allowance per test or driver job before the harness cancels it
   poll_s: 30

@@ -6,6 +6,7 @@ no driver session it never meant to start, and a later build-only run keeps
 the test runs an earlier one started (and their staleness) in view."""
 
 import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -13,18 +14,30 @@ import yaml
 from pytest_mock import MockerFixture
 
 import apptests
+from cli.graph import NodeState, read_graph, write_graph
 from cli.main import main
+from jobs import TestProvenance
 from logs import LOGGER_NAME
+from platforms import Platform, Runtime
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
     load_run_config,
     run_config_file,
 )
-from tests.ufs_chem_assay.test_stage_outcomes import _PROVENANCE
 
 _CLI_LOGGER = f"{LOGGER_NAME}.cli"
 _GAEA_C7 = TEMPLATES_DIR / "gaea-c7.yaml"
 _C7_RUN = ("--stage=source", "--stage=build", "--stage=test")
+_PROVENANCE = TestProvenance(
+    platform=Platform.GAEA_C7,
+    runtime=Runtime.SLURM,
+    modulefile="cece_gaea.oneapi",
+    build_type="Debug",
+    cmake_args=None,
+    application_commit="abc1234",
+    harness_version="0.1.0-rc.14",
+    harness_commit="def5678",
+)
 
 
 def _messages(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -34,10 +47,8 @@ def _messages(caplog: pytest.LogCaptureFixture) -> list[str]:
 def _run_c7(
     root: Path, mocker: MockerFixture, *args: str, application: str = "all"
 ) -> int:
-    """`run` of the C7 template (CECE, CATChem and the coupling prototypes, no sessions: section, so
-    CECE has its nameless session, without harness.submit_only) with bash
-    stubbed to pass."""
-    mocker.patch("cli.commands.run.run_bash", return_value=0)
+    """`run` of the C7 template with `tick_graph` stubbed."""
+    mocker.patch("cli.commands.run.tick_graph")
     return main(
         [
             "run",
@@ -47,6 +58,18 @@ def _run_c7(
             *args,
         ]
     )
+
+
+def _pass_all_nodes(root: Path) -> None:
+    graph = read_graph(root)
+    assert graph is not None
+    now = datetime.now(UTC) - timedelta(seconds=5)
+    for node in graph.nodes.values():
+        node.state = NodeState.PASSED
+        node.exit_status = 0
+        node.started_at = now
+        node.finished_at = now
+    write_graph(root, graph)
 
 
 def _report(
@@ -61,7 +84,7 @@ def _report(
 def _watch(
     root: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture, *args: str
 ) -> tuple[int, list[str]]:
-    mocker.patch("cli.sessions.queue_states", return_value={})
+    mocker.patch("cli.scheduler.queue_states", return_value={})
     mocker.patch("cli.commands.watch.time.sleep")
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
@@ -130,6 +153,7 @@ def test_report_leaves_out_a_session_no_run_started(
     # part of it, so the report does not flag it as not submitted.
     root = tmp_path / "root"
     assert _run_c7(root, mocker, *_C7_RUN) == 0
+    _pass_all_nodes(root)
     for name, build in (
         ("cece", None),
         ("catchem", "compute"),
@@ -140,27 +164,27 @@ def test_report_leaves_out_a_session_no_run_started(
         _evaluated(tests_root / build if build else tests_root, name, build)
     code, lines = _report(root, caplog)
     assert code == 0
-    assert lines[0].startswith("report: 0 session(s), 4 test run(s), 7 stage(s) ")
+    assert lines[0].startswith("report: 0 session(s), 4 test run(s), 8 stage(s) ")
     assert not any("oneapi/cece" in line for line in lines)
-    assert lines[-1] == (
-        "report: no issue in 0 session(s) and 4 test run(s) and 7 stage(s); exit 0"
+    assert (
+        lines[-1]
+        == "report: no issue in 0 session(s) and 4 test run(s) and 8 stage(s); exit 0"
     )
 
 
-def test_report_keeps_the_test_runs_an_earlier_run_started(
-    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+def test_run_carries_previous_terminal_nodes_into_graph(
+    tmp_path: Path, mocker: MockerFixture
 ) -> None:
     root = tmp_path / "root"
     assert _run_c7(root, mocker, *_C7_RUN) == 0
-    _evaluated(root / "oneapi" / "tests" / "cece", "cece")
-    # A later rebuild of CECE alone selects only the build stage; the stage
-    # record still holds the test stage, so the test run stays in the report,
-    # now older than the build it stands on.
+    _pass_all_nodes(root)
+    # A later rebuild of CECE alone selects only the build stage; the earlier
+    # terminal test node is preserved in previous_nodes.
     assert _run_c7(root, mocker, "--stage=build", application="cece") == 0
     assert _effective(root)["selected_stages"] == ["build"]
-    _code, lines = _report(root, caplog, "--only", "tests")
-    assert any(line.startswith("tests cece/oneapi ") for line in lines)
-    assert any("[tests-stale]" in line for line in lines)
+    graph = read_graph(root)
+    assert graph is not None
+    assert "04-test-cece-oneapi" in graph.previous_nodes
 
 
 def test_report_covers_a_root_that_has_a_ledger(
@@ -172,7 +196,7 @@ def test_report_covers_a_root_that_has_a_ledger(
     assert _run_c7(root, mocker, "--stage=source", "--stage=build") == 0
     _evaluated(root / "oneapi" / "tests" / "cece", "cece")
     _code, lines = _report(root, caplog, "--only", "tests")
-    assert lines[0].startswith("report: 0 session(s), 1 test run(s), ")
+    assert lines[0].startswith("report: 0 session(s), 1 test run(s), 8 stage(s) ")
     assert any(line.startswith("tests cece/oneapi ") for line in lines)
 
 
@@ -194,11 +218,9 @@ def test_report_covers_a_dry_run_selection(
 def test_watch_follows_the_test_runs_of_a_run_without_sessions(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # Before: C7's nameless session (no harness.submit_only) made a plain
-    # `watch` refuse ("nothing to watch"). It was never started, so `watch`
-    # follows the test runs alone.
     root = tmp_path / "root"
     assert _run_c7(root, mocker, *_C7_RUN) == 0
+    _pass_all_nodes(root)
     for name, build in (
         ("cece", None),
         ("catchem", "compute"),
@@ -209,32 +231,25 @@ def test_watch_follows_the_test_runs_of_a_run_without_sessions(
         _evaluated(tests_root / build if build else tests_root, name, build)
     code, lines = _watch(root, mocker, caplog)
     assert code == 0
-    watching = next(line for line in lines if line.startswith("watching "))
-    assert watching.startswith("watching 0 session(s) and 4 test run(s) ")
+    assert any("0 session(s) and 4 test run(s)" in line for line in lines)
 
 
-def test_watch_with_nothing_started_says_so(
+def test_watch_drives_source_and_build_only_runs(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     root = tmp_path / "root"
     assert _run_c7(root, mocker, "--stage=source", "--stage=build") == 0
+    _pass_all_nodes(root)
     code, lines = _watch(root, mocker, caplog)
-    assert code == 1
-    assert lines[-1] == (
-        "nothing to watch: the last run (stages source, build) started no "
-        "session or test run, and the stage record holds none"
-    )
+    assert code == 0
+    assert any(line.startswith("watching ") for line in lines)
 
 
-def test_watch_still_refuses_a_started_session_without_submit_only(
+def test_watch_refuses_a_dry_run_graph(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # A run that selects the harness stage does start the nameless session,
-    # which evaluates in place: watch has nothing to finish, as before.
     root = tmp_path / "root"
     assert _run_c7(root, mocker, "--dry-run", application="cece") == 0
     code, lines = _watch(root, mocker, caplog)
     assert code == 1
-    assert lines[-1].startswith(
-        "nothing to watch: session(s) ['(nameless)'] do not set harness.submit_only"
-    )
+    assert "--dry-run" in lines[-1]

@@ -1,32 +1,29 @@
-"""cli/shell.py: a rendered script really run with bash, its output streamed
-and logged under a timestamped file; the exit code returned."""
+"""cli/shell.py: writing rendered scripts and their attachments, naming
+timestamped log files, and formatting stage log headers."""
 
+import re
 from pathlib import Path
 
-import pytest
-
-from cli.shell import run_bash, write_script
+from cli.shell import log_header, log_path, write_script
 from cli.stages import ShellScript
 
 
-def test_run_bash_streams_logs_and_returns_the_exit_code(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_log_path_and_header(tmp_path: Path) -> None:
     script = write_script(
-        ShellScript(
-            name="probe-stub", text="#!/bin/bash\necho hello\necho oops >&2\nexit 3\n"
-        ),
+        ShellScript(name="probe-stub", text="#!/bin/bash\necho hello\n"),
         tmp_path / "scripts",
         9,
     )
     assert script.name == "09-probe-stub.sh"
-    code = run_bash(script, tmp_path / "logs")
-    assert code == 3
-    (log,) = (tmp_path / "logs").glob("09-probe-stub-*.log")
-    header, *output = log.read_text().splitlines()  # test_command_tags: the header
+    log = log_path(tmp_path / "logs", script.stem)
+    assert log.parent == tmp_path / "logs"
+    assert (tmp_path / "logs").is_dir()
+    assert re.fullmatch(r"09-probe-stub-\d{8}-\d{6}\.log", log.name)
+    header = log_header(script, "01RUN")
     assert header.startswith("# ufs-chem-assay ")
-    assert output == ["hello", "oops"]
-    assert "hello" in capsys.readouterr().out
+    assert "09-probe-stub.sh" in header
+    assert "run 01RUN" in header
+    assert header.endswith("\n")
 
 
 def test_write_script_writes_the_attachments_beside_the_script(tmp_path: Path) -> None:

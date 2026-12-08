@@ -452,7 +452,7 @@ applications:            # one section per application in the run
     module_env: {}       # exported before the load (what the modulefile reads)
     toolchain_tools: []  # `which` these after the load; empty: the adapter's probe
     configure_gates: []  # extra grep -E patterns the configure log must match
-    build_node: login    # or compute: configure and build behind srun
+    build_node: login    # or compute: configure and build as one sbatch compute job
     tests: {enabled: false}  # build the application's own test stack
     ...
 harness:
@@ -461,6 +461,9 @@ harness:
   submit_only: true    # slurm: submit every job, write jobs.yaml, stop; `watch` evaluates
   ...
 slurm: ...
+concurrency:           # task-graph concurrency caps for `run` and `watch`
+  local: 1             # max concurrent local/login-node workers (default 1)
+  qos: {}              # optional per-QOS cap on concurrent Slurm jobs, e.g. {debug: 4}
 sessions:              # one pytest session per entry, under <output_root>/<session>
   simple-maccity: {}   # the sections above as written
   gcafs-anthro:        # an overlay, one level deep: its suite, timeout cap, job geometry
@@ -522,26 +525,29 @@ no pin — the way a file that `extends:` another clears one its base sets.)
 **Where the build runs is a key too.** `build_node: login` (the default)
 configures and builds where the CLI runs, with network access.
 `build_node: compute` — slurm runtime only, and it needs the `slurm:`
-section — puts the configure and the build each behind its own `srun`
-(the section's account, QOS, partition and `extra_args`, one task with
-`build_jobs` cores, `build_minutes` minutes), in the module environment
-the login shell loaded: an offline compile probe, the way a workflow that
-compiles on compute nodes must build. The adapter turns off what would
-reach the network at configure time and says so in the log; CECE
-configures with `-DCECE_BUILD_TESTING=OFF`, because its test stack
-fetches GTest and RapidCheck. `tests.enabled: true` asks the build stage
-for the application's own test stack: on the login node that is the one
-configure as `cmake_args` and `targets` say; after a compute-node probe
-it is a second, login-node configure of the same build directory with
-the test stack back on, the gates again, and a build that reuses the
-compute-built objects. For CECE, `tests.enabled` requires
+section — renders the configure and the build into one Slurm batch job
+(`02-build-<application>[-<toolchain>][-<build>].sbatch`, using the
+section's account, QOS, partition and `extra_args`, one node with
+`build_jobs` cores and `build_minutes` minutes) that loads the module
+environment on the compute node itself: an offline compile probe, the
+way a workflow that compiles on compute nodes must build. The adapter
+turns off what would reach the network at configure time and says so in
+the log; CECE configures with `-DCECE_BUILD_TESTING=OFF`, because its
+test stack fetches GTest and RapidCheck. `tests.enabled: true` asks the
+build stage for the application's own test stack: on the login node that
+is the one configure as `cmake_args` and `targets` say; after a
+compute-node probe it is a separate login-node finish node,
+`02-build-finish-<application>[-<toolchain>][-<build>].sh`, that
+re-configures the same build directory with the test stack back on,
+re-checks the gates, and builds reusing the compute-built objects once
+the compute build job succeeds. For CECE, `tests.enabled` requires
 `-DCMAKE_BUILD_TYPE=Debug` and `-DENABLE_ESMF=ON` in `cmake_args` (a
 validation error names the missing flag) — its unit tests are built
 against a Debug build with ESMF; any other build keeps the tests off.
 And whenever `-DENABLE_ESMF=ON` is among the `cmake_args`, the configure
 log must show `CECE dependency ESMF: system`: the environment's ESMF,
-never a fetched one. The build stage's first line names the node
-(`build node: login`, or `compute (srun ...)`, `then login (tests)`).
+never a fetched one. The build script's first line names the node
+(`build node: login`, or `compute (sbatch ...)`).
 
 **Command-line arguments are overrides on the file.** `--override`
 (`-o`) takes `key:path=value` entries, repeatable and several per flag;
@@ -568,9 +574,13 @@ uv run ufs-chem-assay watch                                           # evaluate
 
 Every invocation, dry runs included, writes the effective configuration
 — the file with every override merged in, as validated — to
-`<root_dir>/scripts/run-config.yaml` beside the rendered scripts; it
-re-runs the same configuration with no override list, and it is the way
-to check that an override landed.
+`<root_dir>/scripts/run-config.yaml` beside the rendered scripts, and
+writes the persisted DAG task graph to `<root_dir>/graph.json`; the
+effective config re-runs the same configuration with no override list,
+and it is the way to check that an override landed. Without `--dry-run`,
+`run` starts the first ready wave of nodes within `concurrency.local`
+(default `1`) and `concurrency.qos` and returns; `run --watch` (or a
+separate `ufs-chem-assay watch`) drives the graph to completion.
 
 **A run config may extend another, and select the run.** `extends:
 config/gaea-c7.yaml` reads that file first (a relative path is the
@@ -594,13 +604,13 @@ selected_stages: [source, build, test]
 ```
 
 The effective config is the merged result without `extends`, so passing
-it back as `--config-file` reruns that root's run. `run --watch` watches
-the root after the stages — whatever they returned — and exits with the
-stages' status when they failed, else watch's; every `run` writes its
-transcript to `<root_dir>/logs/assay-run-<YYYYmmdd-HHMMSS>.log`.
+it back as `--config-file` reruns that root's run. `run --watch` drives
+and watches the task graph to completion after starting the first wave,
+and exits with watch's status; every `run` writes its transcript to
+`<root_dir>/logs/assay-run-<YYYYmmdd-HHMMSS>.log`.
 `ufs-chem-assay transfer --config-file=<file> [--name NAME] [--dry-run]`
-zips the root's logs, rendered scripts and records, tests roots, CMake
-caches and report into one payload, `<transfer_dir>/<name>.zip`, which
+zips the root's logs, rendered scripts, `<root_dir>/graph.json`, tests
+roots, CMake caches and report into one payload, `<transfer_dir>/<name>.zip`, which
 unzips to `<name>/` (default `assay-<YYYYmmdd-HHMM>`; a plain file name
 of letters, digits, `.`, `_` and `-`; an existing zip or directory of
 that name is refused). It runs `git pull --ff-only` in the transfer repo
@@ -619,21 +629,23 @@ build, for applications with `tests.enabled`; below), `data`
 selects, under that session's exports, plus the plots' map data, downloaded
 into `data.cartopy_dir` — `<root_dir>/cartopy` unless named), `harness`
 (the pytest session), and `resume` (the second half of a submit-only
-session, below; rendered by default, executed only when named). Each
-renders to `<root_dir>/scripts/<NN>-<stage>-<application>.sh` —
+session, below; rendered by default, executed only when named). Each renders to `<root_dir>/scripts/<NN>-<stage>-<application>.sh` —
 `<NN>-<stage>-<application>-<session>.sh` for the harness and resume
-stages of a named session — and runs with bash where the CLI runs; logs
-land in `<root_dir>/logs/`. Each log's first line says what wrote it —
-`# ufs-chem-assay run: 04-test-cece-oneapi.sh (run <ULID>, harness <version>
-<commit>, started <time>)`, or `watch` for a resume script — and every
-harness log line names its command in brackets
-(`INFO ufs-chem-assay.cli [watch]: ...`, `ufs-chem-assay.apptests
-[submit-tests]: ...` inside a test stage, `[pytest]` for the pytest
-session), so a captured `run ... && watch ...` reads apart. A run config naming several applications is a
-comprehensive run: the stages render per application in stage-major order
-(every `source`, then every `build`, ...) and the harness stage runs one
-pytest session per application, each under `<output_root>/<application>`;
-`--application NAME` (repeatable) narrows such a run.
+stages of a named session, plus `00-modulefiles-<toolchain>.sh` once per
+toolchain with `modulefiles_repo` and `02-build-finish-*` for a
+compute-node build's login-node finish — and is tracked as a node in
+`<root_dir>/graph.json`; logs land in `<root_dir>/logs/`. Each log's
+first line says what wrote it — `# ufs-chem-assay run:
+04-test-cece-oneapi.sh (run <ULID>, harness <version> <commit>, started
+<time>)`, or `watch` for a node started during watch — and every harness
+log line names its command in brackets (`INFO ufs-chem-assay.cli
+[watch]: ...`, `ufs-chem-assay.apptests [submit-tests]: ...` inside a
+test stage, `[pytest]` for the pytest session), so a captured `run ...
+&& watch ...` reads apart. A run config naming several applications is a
+comprehensive run: the DAG connects each application's own stages
+independently, and the harness stage runs one pytest session per
+application, each under `<output_root>/<application>`; `--application
+NAME` (repeatable) narrows such a run.
 
 **The application's own tests.** `tests.enabled: true` on an application
 section gives it a `test` stage: its own test suite — `ctest` for CECE,
@@ -729,28 +741,34 @@ report that is declared and missing leaves the run without counts,
 exactly as a missing or unreadable single report does: the reports
 that are there do not speak for a runner that never finished.
 
-**Stage outcomes.** `run` records what every stage script it executed or
-skipped came to in `<root_dir>/scripts/stages.yaml`, beside the effective
-config: the script, its stage, application, toolchain and build variant,
-`passed` / `failed` / `skipped`, the exit status, start and end times,
-its log under `<root_dir>/logs/` and, for a skipped script, the failure
-that skipped it. Each script's entry is replaced by its next run, so a
-run of one variant leaves the others' entries alone; a dry run records
-nothing. `report` and `watch` read it:
+**Task graph and stage outcomes (`graph.json`).** `run` writes the full
+DAG of rendered scripts and dependencies to `<root_dir>/graph.json`:
+every node's script (and `.sbatch` attachment when it is a Slurm build
+or test job), its stage, application, toolchain, build variant, session,
+dependencies (`needs`), execution kind (`local` or `slurm`), state
+(`pending` / `running` / `passed` / `failed` / `blocked`), exit status,
+Slurm job id, timestamps, log under `<root_dir>/logs/`, and the
+upstream failure that blocked it (`blocked_by`). A dry run writes
+`graph.json` with `dry_run: true` and every node `pending`, starting
+nothing. `run` and `watch` update `graph.json` atomically on every tick,
+and `report` reads it:
 
-- a line per selected source, build and data stage (`build
-  catchem/oneapi/musica  failed (exit 2)  2026-11-20 16:43 UTC
-  02-build-catchem-oneapi-musica.sh`), with a `stage-failed` issue (the
-  log's last `--tail` lines and its path) or a `stage-skipped` one (the
-  failure that skipped it). `--only` does not hide these lines: sessions
-  and test runs both stand on the builds;
-- a test run with no record names the stage that kept it from running
+- a line per selected modulefiles, source, build, build-finish and data
+  node (`build catchem/oneapi/musica  failed (exit 2)  2026-11-20 16:43
+  UTC  02-build-catchem-oneapi-musica.sh`), with a `stage-failed` issue
+  (the log's last `--tail` lines and its path) or a `stage-blocked` one
+  (naming the upstream failure that blocked it). `--only` does not hide
+  these lines: sessions and test runs both stand on the builds;
+- a test run with no record names the node that kept it from running
   (`no test run: 02-build-catchem-oneapi-musica.sh failed (exit 2)`);
 - a test run older than its variant's latest build, or than a later test
   stage that failed, gets a `tests-stale` issue: the result shown is not
   the current build's.
 
-A failed or skipped stage and a stale result make the report's exit 1.
+A failed, blocked or still-unfinished stage and a stale result make the
+report's exit 1. `ufs-chem-assay cancel --root-dir <root_dir>` cancels
+every live Slurm job and same-host local worker tracked in
+`<root_dir>/graph.json` (`--dry-run` lists them without cancelling).
 
 **Applications that are built and tested, never swept.** Four registered
 applications have no driver, so no suite and no pytest session: a run
@@ -810,7 +828,7 @@ builds under the docker runtime.
   section's `configure_gates`, matched over the three logs
   (`<checkout>/build/logs/<project>-configure.log`). Nothing is fetched
   at configure or build time, so `build_node: compute` builds
-  everything in two `srun` steps. The source stage does more than
+  everything in one `sbatch` compute job. The source stage does more than
   clone: it also runs `uv sync --frozen` in the checkout, fetches the
   FV3 fix files of the prototypes' four mock-data fixtures
   (`make_mock_data ... --fetch-only`) and copies the three files the
@@ -971,18 +989,20 @@ toolchains:
     modulepath: []         # this file names its own stack root
 ```
 
-Every application's source stage for that toolchain first brings a
-sparse, shallow checkout of that one directory to `ref`, under
+For a toolchain with `modulefiles_repo`, `run` renders a single
+per-toolchain `00-modulefiles-<toolchain>.sh` node that brings a sparse,
+shallow checkout of that one directory to `ref`, under
 `<root_dir>/<toolchain>/<the repository's name>` (here
 `.../oneapi/ufs-weather-model`), and prints the commit
 (`modulefiles: <commit> <date> <subject>`), so each run records which
-commit its environment came from. A branch is followed: the checkout is
-fetched on every source stage, whatever `update_source` says. A changed
-`git_url` is followed as well: a fork has the repository's name and so
-the same checkout, and its remote is set to `git_url` before each fetch.
-The stage
-fails when `<subdir>/<modulefile>.lua` is not there. The build stage and
-the test job `module use` the fetched directory after the toolchain's
+commit its environment came from; that node runs once per toolchain as
+an upstream dependency of the toolchain's source/build/test nodes. A
+branch is followed: the checkout is fetched on every run that selects
+`source`, whatever `update_source` says. A changed `git_url` is followed
+as well: a fork has the repository's name and so the same checkout, and
+its remote is set to `git_url` before each fetch. The node fails when
+`<subdir>/<modulefile>.lua` is not there. The build stage and the test
+job `module use` the fetched directory after the toolchain's
 `modulepath` entries. `module use` prepends, so the fetched directory is
 the first Lmod searches: its file wins over one of the same name
 elsewhere (the harness's own `modulefiles/` has a `ufs_ursa.oneapi.lua`
@@ -998,19 +1018,20 @@ own build: its checkouts, build directories and tests roots are under
 `<NN>-<stage>-<application>-<toolchain>[-<session>].sh`, and its session
 output roots gain a `/<toolchain>` segment, so two toolchains never
 share anything but the harness checkout, `scripts/`, `logs/` and the uv
-cache. With several selected, the run is toolchain-major — every script
-of every toolchain is rendered first, then the whole stage list runs for
-one toolchain, then for the next. A failed stage stops only what
-depends on it, within its application: a failed source stage skips
-everything after it; a failed build its variant's tests and, for an
-application without variants, its data stage and sessions; a failed data
-stage every session; a session's failed harness stage that session's
-resume. A failed test or resume stage skips nothing: no session depends
-on the application's own tests, or on another session. Every
-other application, variant and toolchain runs on, each skipped script
-logged with the failure that skipped it. The run exits with the first
-failure's status after one line per toolchain (`oneapi: failed at
-02-build-cece-oneapi.sh (exit 2)`, `gnu: ok`):
+cache. With several selected, every script of every toolchain is
+rendered into `<root_dir>/graph.json` up front; toolchains share zero
+edges, so their independent branches advance concurrently up to
+`concurrency.local` (default `1`) and `concurrency.qos`. A failed node
+blocks only what depends on it within its toolchain: a failed
+`00-modulefiles-*` node blocks that toolchain; a failed source node
+blocks the rest of its application; a failed compute build blocks its
+`02-build-finish-*` node, its variant's tests, and (without variants)
+its data stage and sessions; a failed data stage blocks every session;
+a session's failed harness stage blocks that session's resume. A failed
+test or resume stage blocks nothing: no session depends on the
+application's own tests, or on another session. Every other application,
+variant and toolchain runs on, and blocked nodes are marked `blocked`
+with the failure that blocked them:
 
 ```sh
 uv run ufs-chem-assay run --config-file=<config> --application all --toolchain all \
@@ -1067,7 +1088,7 @@ spack-stack 2.2.0 environment through `modulefiles/ufs_gaeac7.oneapi.lua`.
 Three things in it are particular to the machine. `module_env` pins
 `esmf_ver` and `mapl_ver`, because the environment's default ESMF is a
 later beta than the one its MAPL is built against. `slurm.extra_args` is
-`--clusters=c7`, which reaches the build's `srun` steps as well as the
+`--clusters=c7`, which reaches the compute build jobs as well as the
 test job. And CECE takes everything from the environment: Kokkos,
 kokkos-kernels and ArborX, and yaml-cpp (the modulefile loads `yaml-cpp`,
 a local addition), each held by a gate (`CECE dependency Kokkos: system`,
@@ -1082,9 +1103,8 @@ smoke project is not in the template. CECE's test job exports
 `PIP_NO_INDEX=1`, which stops the pip fixtures of CECE's Python tests
 from retrying an index a compute node cannot reach; CATChem's tests reach
 no network. `ufs-chem-coupling-protos` comes last in the file, after the
-two models (the run takes the applications in the file's order): the
-prototypes' superbuild on a compute node (`build_minutes: 30`, one `srun`
-for all three builds), gated on the same environment packages as CECE,
+two models: the prototypes' superbuild on a compute node
+(`build_minutes: 30`, one `sbatch` compute job for all three builds), gated on the same environment packages as CECE,
 and a 24-task test job that runs the Python suite and the CTest tests
 labelled `ci` and `c96` (`tests.labels: '^(ci|c96)$'`; null would add the
 `wm`, `probe`, `profile` and `local` labels). Its `tests.capture` keeps
@@ -1163,37 +1183,30 @@ submitted, and later when a session evaluated them with what status) and returns
 within minutes; `run` renders a sixth script per session,
 `06-resume-<application>-<session>.sh` — `pytest --resume` over the same
 root — and executes it only under `--stage resume`. `ufs-chem-assay
-watch` is the loop that finishes the work: it reads the effective config
-the last `run` wrote (`--root-dir` as for `run`; no config file, no
-overrides, so nothing can drift), polls `squeue` once per tick for every
-session's jobs (every `slurm.poll_s` seconds, or `--interval`), reports
-each session (`queued`, `running`, `done`; `evaluated (exit N)`), runs a
-session's resume script once its jobs have all left the queue — one
-session at a time, so the committed files are written serially — and
-exits when every selected session is evaluated, with the sessions'
-pytest statuses as its own (`--once` reports and exits; `--session` and
-`--application` narrow it, and by default it covers the applications the
-last `run` selected, recorded as `selected_applications` in the effective
-config). `watch` and `report` cover only what a run started: a session
-when the last `run` selected the harness or resume stage, a test run when
-it selected the test stage (`selected_stages`), or when the stage record
-holds that script from an earlier run, or the root already has a ledger.
-So a `run --stage source --stage build --stage test` reports and watches
-its test runs alone, with no driver session flagged as not submitted, and a
-later build-only run keeps the earlier test runs in view (stale, if the
-build is newer). A session or test run that is not submitted does not keep it
-waiting: when the stage record says why (its source, build, data or
-harness stage failed or was skipped) `watch` settles it at the first
-check, as `not submitted (02-build-cece.sh failed (exit 2))`; with
-nothing recorded it gives up after `--not-submitted-ticks` checks
-(default 10, about five minutes at a 30 s poll), as `not submitted
-(still not submitted after 10 checks)`. Either way it ends with the
-report and exit status 1, naming what was never submitted. It is safe to kill and restart: a session
-already evaluated is skipped by its ledger, a resume that died is tried
-again by the next `watch`. `tmux` is a convenience for watching, not a
-requirement. `ufs-chem-assay cancel --output-root=<session root>`
-scancels a session's jobs still in the queue, and `clean_root` refuses to
-remove a root whose ledger lists queued jobs, naming that command.
+watch` is the scheduler loop that drives `<root_dir>/graph.json` to
+completion: it reads the effective config and task graph the last `run`
+wrote (`--root-dir` as for `run`; no config file, no overrides, so
+nothing can drift), reconciles detached local workers and polls `squeue`
+once per cluster per tick across all active Slurm build, test, and
+driver jobs (every `slurm.poll_s` seconds, or `--interval`), propagates
+failures to downstream `blocked` nodes, starts newly ready nodes within
+`concurrency.local` and `concurrency.qos`, evaluates finished test jobs
+in-process, runs each session's `06-resume-*` script once its driver
+jobs have all left the queue (one session at a time so committed files
+are written serially), and exits when every selected node reaches a
+terminal state (`passed`, `failed`, or `blocked`), ending with the run
+report (`--once` runs one reconcile/dispatch tick and exits; `--session`,
+`--application`, `--toolchain`, `--build`, and `--only` narrow the
+watched subgraph). It is safe to kill and restart: finished nodes and
+already-evaluated sessions are never re-run, and a detached worker or
+Slurm job still running when `watch` restarts is adopted cleanly. `tmux`
+is a convenience for watching, not a requirement. `ufs-chem-assay cancel
+--root-dir=<root>` cancels every live Slurm job and same-host local
+worker tracked in `graph.json`; `ufs-chem-assay cancel
+--output-root=<session root>` scancels a session's jobs still in the
+queue, `cancel --tests-root=<tests root>` cancels a queued test job, and
+`clean_root` refuses to remove a root whose ledger lists queued jobs,
+naming that command.
 
 **Multi-cluster Slurm.** On a machine whose jobs go to a named cluster
 (Gaea: `slurm.extra_args: --clusters=c7`), `sbatch --parsable` answers
@@ -1233,7 +1246,7 @@ a root.
 **A transfer, on another machine.** `report --transfer <payload>` is the
 report of a transfer payload where it is: the `.zip` `transfer` wrote
 (read in place) or the directory it unzips to. It is made now, from the
-payload's own stage record and tests roots, so a payload written by an
+payload's own task graph (`graph.json`) and tests roots, so a payload written by an
 older harness is read with today's report; every path those records
 hold is the remote root's, and each file is read by its name where the
 payload keeps it. Under each test run it adds what the run ran against

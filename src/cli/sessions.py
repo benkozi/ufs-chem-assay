@@ -1,41 +1,26 @@
-"""The sessions of a run as `watch` and `report` see them: the effective
-config `run` wrote (`<root_dir>/scripts/run-config.yaml` — never a config
-file and overrides of their own, so the resume session's exports cannot
-drift from the submit session's), each (application, session) with its
-output root and its rendered resume script, one squeue tick over their
-ledgers, and the evaluation of one session through its resume script. No
-command logic: cli/commands/watch.py is the loop, cli/commands/report.py
-the rollup."""
+"""The sessions and test runs of a run as `watch` and `report` see them: the
+effective config `run` wrote (`<root_dir>/scripts/run-config.yaml` — never a
+config file and overrides of their own, so the resume session's exports cannot
+drift from the submit session's), each (application, session) with its output
+root and rendered resume script, and TaskGraph lane/stage helpers. No command
+logic: cli/commands/watch.py is the loop, cli/commands/report.py the rollup."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from enum import StrEnum, unique
 from pathlib import Path
 
 from pydantic import Field
 
-import apptests
 from applications.base import Application, Stage
 from applications.registry import get_application
+from cli.graph import GraphNode, NodeRole, TaskGraph
 from cli.run_config import ResolvedSession, RunConfig
-from cli.run_report import DEFAULT_TAIL, StageSummary, outcome_text, summarize_stage
+from cli.run_report import DEFAULT_TAIL, StageSummary, summarize_stage
 from cli.selectors import build_configs
-from cli.shell import run_bash
-from cli.stage_outcomes import StageOutcome, StageRecord, StageState
 from cli.stages import SCRIPT_INDEX, stage_name, tests_enabled
 from identity import harness_commit, harness_version
-from jobs import (
-    QUEUED_UNKNOWN,
-    JobLedger,
-    TestLedger,
-    TestProvenance,
-    by_cluster,
-    path_of_test_ledger,
-    queue_states,
-    read_ledger,
-    read_test_ledger,
-)
+from jobs import TestLedger, TestProvenance
 from logs import get_logger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
@@ -44,40 +29,17 @@ from resolution import resolve_output_roots
 logger = get_logger("cli")
 
 _RESUME_INDEX = SCRIPT_INDEX[Stage.RESUME]
-
-
-@unique
-class PendingState(StrEnum):
-    """squeue's %T values while a job has not started yet (plus the poll's
-    own UNKNOWN); anything else in the queue counts as running (RUNNING,
-    COMPLETING, ...)."""
-
-    PENDING = "PENDING"
-    CONFIGURING = "CONFIGURING"
-    REQUEUED = "REQUEUED"
-    REQUEUE_HOLD = "REQUEUE_HOLD"
-    SUSPENDED = "SUSPENDED"
-    UNKNOWN = QUEUED_UNKNOWN
-
-
-# The same states as a set, for testing a plain squeue value: `state in
-# PendingState` raises TypeError for a str before Python 3.12.
-PENDING_STATES = frozenset(PendingState)
-
-
-@unique
-class SessionState(StrEnum):
-    """What one tick knows about one session."""
-
-    NOT_SUBMITTED = "not submitted"  # no ledger yet
-    WAITING = "waiting"  # a job is still queued or running
-    READY = "ready"  # every job gone, not evaluated
-    EVALUATED = "evaluated"  # the ledger says so
-    FAILED = "failed"  # this watch ran the resume; the ledger still says not evaluated
+_STAGE_ROLES = (
+    NodeRole.MODULEFILES,
+    NodeRole.SOURCE,
+    NodeRole.BUILD,
+    NodeRole.BUILD_FINISH,
+    NodeRole.DATA,
+)
 
 
 class WatchedSession(StrictModel):
-    """One (application, session) of the effective config as `watch` sees it."""
+    """One (application, session) of the effective config as `report` sees it."""
 
     application: str = Field(description="The application's registry name")
     session: str | None = Field(description="The sessions: key; None when nameless")
@@ -86,41 +48,12 @@ class WatchedSession(StrictModel):
         description="The toolchain the session's build used; None without one",
     )
     root: Path = Field(description="The session's output root (host path)")
-    script: Path = Field(description="The rendered resume script `watch` runs")
+    script: Path = Field(description="The rendered resume script for this session")
 
     @property
     def label(self) -> str:
         label = self.session or self.application
         return label if self.toolchain is None else f"{self.toolchain}/{label}"
-
-
-class SessionReport(StrictModel):
-    """What one tick found out about one session."""
-
-    state: SessionState = Field(description="The session's state as of this tick")
-    queued: int = Field(default=0, description="Jobs not started yet")
-    running: int = Field(default=0, description="Jobs in the queue and started")
-    done: int = Field(default=0, description="Jobs that have left the queue")
-    exit_status: int | None = Field(
-        default=None, description="The evaluating session's exit status, when evaluated"
-    )
-    detail: str | None = Field(
-        default=None,
-        description="Why a session `watch` stopped waiting for was never submitted",
-    )
-
-    def line(self) -> str:
-        if self.state is SessionState.NOT_SUBMITTED:
-            return f"not submitted ({self.detail})" if self.detail else "not submitted"
-        if self.state is SessionState.EVALUATED:
-            return f"evaluated (exit {self.exit_status})"
-        if self.state is SessionState.FAILED:
-            return f"evaluation failed (exit {self.exit_status})"
-        total = self.queued + self.running + self.done
-        return (
-            f"{total} job(s): {self.queued} queued, {self.running} running, "
-            f"{self.done} done; not evaluated"
-        )
 
 
 def session_root(config: RunConfig, app: Application, session: ResolvedSession) -> Path:
@@ -143,7 +76,7 @@ def configured_sessions(
 ) -> list[WatchedSession]:
     """Every (application, session) pair in config order, with its root and
     its resume script's path (rendered or not: `report` summarizes a session
-    evaluated in place too; `watch` checks submit_only on top)."""
+    evaluated in place too)."""
     watched: list[WatchedSession] = []
     for app in applications:
         if Stage.HARNESS not in app.stages:
@@ -162,115 +95,11 @@ def configured_sessions(
     return watched
 
 
-def read_session_ledger(watched: WatchedSession) -> JobLedger | None:
-    try:
-        return read_ledger(watched.root)
-    except ValueError:
-        return None
-
-
-def poll(
-    ledgers: Iterable[JobLedger | None], test_ledgers: Iterable[TestLedger | None] = ()
-) -> dict[str, str]:
-    """One look at the queue: one squeue for the job ids of every
-    unevaluated session and test run together — one per cluster the jobs
-    were submitted to, each naming its own (none asked when there is
-    nothing to ask about)."""
-    jobs = [
-        (job.job_id, job.cluster)
-        for ledger in ledgers
-        if ledger is not None and ledger.evaluated_at is None
-        for job in ledger.jobs
-    ]
-    jobs += [
-        (ledger.job.job_id, ledger.job.cluster)
-        for ledger in test_ledgers
-        if ledger is not None and ledger.evaluated_at is None and ledger.job is not None
-    ]
-    states: dict[str, str] = {}
-    for cluster, ids in by_cluster(jobs).items():
-        states.update(queue_states(ids, clusters=cluster))
-    return states
-
-
-def tick(
-    sessions: list[WatchedSession],
-    ledgers: dict[Path, JobLedger | None],
-    states: dict[str, str] | None = None,
-) -> dict[Path, SessionReport]:
-    """A report per session from one look at the queue: `states` when the
-    caller polled (the sessions and the test runs together), else one
-    squeue for these sessions' ids."""
-    if states is None:
-        states = poll(ledgers.values())
-    reports: dict[Path, SessionReport] = {}
-    for watched in sessions:
-        ledger = ledgers[watched.root]
-        if ledger is None:
-            reports[watched.root] = SessionReport(state=SessionState.NOT_SUBMITTED)
-            continue
-        if ledger.evaluated_at is not None:
-            reports[watched.root] = SessionReport(
-                state=SessionState.EVALUATED, exit_status=ledger.exit_status
-            )
-            continue
-        queued = running = done = 0
-        for job in ledger.jobs:
-            state = states.get(job.job_id)
-            if state is None:
-                done += 1
-            elif state in PENDING_STATES:
-                queued += 1
-            else:
-                running += 1
-        reports[watched.root] = SessionReport(
-            state=SessionState.READY
-            if queued == running == 0
-            else SessionState.WAITING,
-            queued=queued,
-            running=running,
-            done=done,
-        )
-    return reports
-
-
-def evaluate_session(watched: WatchedSession, logs_dir: Path) -> SessionReport:
-    """Run the session's resume script and read the ledger back: evaluated,
-    or failed (the session died; its log says why)."""
-    code = run_bash(watched.script, logs_dir)
-    ledger = read_session_ledger(watched)
-    if ledger is not None and ledger.evaluated_at is not None:
-        return SessionReport(
-            state=SessionState.EVALUATED, exit_status=ledger.exit_status
-        )
-    logger.error(
-        "%s: evaluation failed (exit %s); see the log of %s, then run "
-        "`ufs-chem-assay watch` again or the script by hand",
-        watched.label,
-        code,
-        watched.script.name,
-    )
-    return SessionReport(state=SessionState.FAILED, exit_status=code)
-
-
 # ── the applications' own tests ──────────────────────────────────────────────
 
 
-@unique
-class TestsState(StrEnum):
-    """What one tick knows about one application's test run."""
-
-    __test__ = False  # an enum, not a pytest class
-
-    NOT_SUBMITTED = "not submitted"  # no test ledger yet
-    WAITING = "waiting"  # the job is still queued or running
-    READY = "ready"  # the job is gone, not evaluated
-    EVALUATED = "evaluated"  # the ledger says so
-    FAILED = "failed"  # this watch tried to evaluate it and could not
-
-
 class WatchedTests(StrictModel):
-    """One application's own tests as `watch` and `report` see them."""
+    """One application's own tests as `report` sees them."""
 
     application: str = Field(description="The application's registry name")
     toolchain: str | None = Field(
@@ -285,38 +114,6 @@ class WatchedTests(StrictModel):
     def label(self) -> str:
         parts = [self.application, self.toolchain, self.build]
         return "tests " + "/".join(part for part in parts if part)
-
-
-class TestsReport(StrictModel):
-    """What one tick found out about one test run."""
-
-    __test__ = False
-
-    state: TestsState = Field(description="The run's state as of this tick")
-    job_id: str | None = Field(default=None, description="The run's Slurm job id")
-    queue_state: str | None = Field(
-        default=None, description="squeue's state of the job while it is queued"
-    )
-    exit_status: int | None = Field(
-        default=None, description="The run's verdict, when evaluated"
-    )
-    detail: str | None = Field(
-        default=None,
-        description="The evaluated run's summary, or why an evaluation failed",
-    )
-
-    def line(self) -> str:
-        if self.state is TestsState.NOT_SUBMITTED:
-            return f"not submitted ({self.detail})" if self.detail else "not submitted"
-        if self.state is TestsState.EVALUATED:
-            return self.detail or f"evaluated (exit {self.exit_status})"
-        if self.state is TestsState.FAILED:
-            return f"evaluation failed ({self.detail})"
-        if self.state is TestsState.WAITING:
-            how = "queued" if self.queue_state in PENDING_STATES else "running"
-            return f"job {self.job_id} {how} ({self.queue_state}); not evaluated"
-        done = "done" if self.job_id is not None else "run in place"
-        return f"job {self.job_id} {done}; not evaluated"
 
 
 def configured_tests(
@@ -341,187 +138,79 @@ def configured_tests(
     ]
 
 
-def read_tests_ledgers(
-    tests: list[WatchedTests],
-) -> tuple[dict[Path, TestLedger | None], dict[Path, TestsReport]]:
-    """Each test run's ledger by root (None before a submit), and a failed
-    report for each root whose ledger is there but cannot be read: that is
-    not "not submitted", and nothing a later check would change."""
-    ledgers: dict[Path, TestLedger | None] = {}
-    unreadable: dict[Path, TestsReport] = {}
-    for watched in tests:
-        ledgers[watched.root] = None
-        if not path_of_test_ledger(watched.root).is_file():
-            continue
-        try:
-            ledgers[watched.root] = read_test_ledger(watched.root)
-        except ValueError as exc:
-            unreadable[watched.root] = TestsReport(
-                state=TestsState.FAILED, exit_status=1, detail=str(exc)
-            )
-    return ledgers, unreadable
+# ── the task graph, by lane ──────────────────────────────────────────────────
 
 
-def _evaluated(ledger: TestLedger) -> TestsReport:
-    return TestsReport(
-        state=TestsState.EVALUATED,
-        job_id=ledger.job.job_id if ledger.job else None,
-        exit_status=ledger.exit_status,
-        detail=tests_line(ledger),
-    )
+def all_nodes(graph: TaskGraph | None) -> dict[str, GraphNode]:
+    """Every latest node in `graph` (`previous_nodes` overlaid by active
+    `nodes`; dry-run graphs contribute only carried-over `previous_nodes`)."""
+    if graph is None:
+        return {}
+    if graph.dry_run:
+        return dict(graph.previous_nodes)
+    return {**graph.previous_nodes, **graph.nodes}
 
 
-def tick_tests(
-    tests: list[WatchedTests],
-    ledgers: dict[Path, TestLedger | None],
-    states: dict[str, str],
-) -> dict[Path, TestsReport]:
-    """A report per test run from the tick's one look at the queue."""
-    reports: dict[Path, TestsReport] = {}
-    for watched in tests:
-        ledger = ledgers[watched.root]
-        if ledger is None:
-            reports[watched.root] = TestsReport(state=TestsState.NOT_SUBMITTED)
-        elif ledger.evaluated_at is not None:
-            reports[watched.root] = _evaluated(ledger)
-        else:
-            job_id = ledger.job.job_id if ledger.job else None
-            queue_state = states.get(job_id) if job_id is not None else None
-            reports[watched.root] = TestsReport(
-                state=TestsState.READY if queue_state is None else TestsState.WAITING,
-                job_id=job_id,
-                queue_state=queue_state,
-            )
-    return reports
-
-
-def evaluate_tests(watched: WatchedTests) -> TestsReport:
-    """Evaluate a test run whose job the tick just showed gone — in this
-    process: there is no resume script, only the accounting, the junit
-    report and one benchmark row (apptests.evaluate). A run that cannot be
-    evaluated is reported failed with the reason, never raised."""
-    try:
-        return _evaluated(apptests.evaluate(watched.root, left_queue=True))
-    except ValueError as exc:
-        return TestsReport(state=TestsState.FAILED, exit_status=1, detail=str(exc))
-
-
-# ── the stage record, by lane ────────────────────────────────────────────
-
-
-def lane_script(
-    stage: Stage,
-    application: str,
+def harness_node(
+    graph: TaskGraph | None,
     toolchain: str | None,
-    build: str | None,
-    session: str | None = None,
-) -> str:
-    """The file name `run` gives a stage script of one lane (the key of its
-    entry in the stage record):
-    <NN>-<stage>-<application>[-<toolchain>][-<build>][-<session>].sh."""
-    name = stage_name(stage, application, toolchain, session, build=build)
-    return f"{SCRIPT_INDEX[stage]:02d}-{name}.sh"
-
-
-def _first_not_passed(
-    record: StageRecord, scripts: Iterable[str]
-) -> StageOutcome | None:
-    for script in scripts:
-        outcome = record.outcomes.get(script)
-        if outcome is not None and outcome.state is not StageState.PASSED:
-            return outcome
+    application: str,
+    session: str | None,
+) -> GraphNode | None:
+    """The HARNESS node for `(toolchain, application, session)`, or None."""
+    for node in all_nodes(graph).values():
+        if (
+            node.role is NodeRole.HARNESS
+            and node.toolchain == toolchain
+            and node.application == application
+            and node.session == session
+        ):
+            return node
     return None
 
 
-def tests_cause(record: StageRecord, watched: WatchedTests) -> str | None:
-    """Why a test run that is not submitted never will be, from the stage
-    record: its application's source stage, or its variant's build or test
-    stage, failed or was skipped in their latest run. None when the record
-    has no such reason (the run may still be coming)."""
-    app, toolchain, build = watched.application, watched.toolchain, watched.build
-    outcome = _first_not_passed(
-        record,
-        [
-            lane_script(Stage.SOURCE, app, toolchain, None),
-            lane_script(Stage.BUILD, app, toolchain, build),
-            lane_script(Stage.TEST, app, toolchain, build),
-        ],
-    )
-    return None if outcome is None else f"{outcome.script} {outcome_text(outcome)}"
-
-
-def session_cause(record: StageRecord, watched: WatchedSession) -> str | None:
-    """The same for a session: its application's source, build or data
-    stage, or the session's own harness stage, failed or was skipped."""
-    app, toolchain = watched.application, watched.toolchain
-    outcome = _first_not_passed(
-        record,
-        [
-            *(
-                lane_script(stage, app, toolchain, None)
-                for stage in (Stage.SOURCE, Stage.BUILD, Stage.DATA)
-            ),
-            lane_script(Stage.HARNESS, app, toolchain, None, watched.session),
-        ],
-    )
-    return None if outcome is None else f"{outcome.script} {outcome_text(outcome)}"
-
-
-def _started(
-    selected: list[Stage],
-    record: StageRecord,
-    stages: Iterable[Stage],
-    scripts: Iterable[str],
-    ledgers: Iterable[Path],
-) -> bool:
-    if not selected or any(stage in selected for stage in stages):
-        return True  # the last run selected it (an empty selection: every stage)
-    if any(script in record.outcomes for script in scripts):
-        return True  # some run ran or skipped it
-    return any(path.is_file() for path in ledgers)  # made some other way
-
-
 def session_started(
-    config: RunConfig, record: StageRecord, watched: WatchedSession
+    config: RunConfig, graph: TaskGraph | None, watched: WatchedSession
 ) -> bool:
     """Whether a session is part of what was run under the root: the last
-    run selected the harness or resume stage, the stage record holds the
-    session's harness or resume script from any run, or its root has a
-    run manifest or job ledger. One no run started (C7's nameless session
-    after a source, build and test run) is left out of `report` and
-    `watch`."""
-    app, toolchain, session = watched.application, watched.toolchain, watched.session
-    stages = (Stage.HARNESS, Stage.RESUME)
-    return _started(
-        config.selected_stages,
-        record,
-        stages,
-        [lane_script(stage, app, toolchain, None, session) for stage in stages],
-        [
-            watched.root / CONVENTIONS.run_manifest,
-            watched.root / CONVENTIONS.job_ledger,
-        ],
-    )
+    run selected the harness or resume stage, the task graph holds the
+    session's harness or resume node from any run, or its root has a
+    run manifest or job ledger."""
+    selected = config.selected_stages
+    if not selected or Stage.HARNESS in selected or Stage.RESUME in selected:
+        return True
+    if any(
+        node.role in (NodeRole.HARNESS, NodeRole.RESUME)
+        and node.toolchain == watched.toolchain
+        and node.application == watched.application
+        and node.session == watched.session
+        for node in all_nodes(graph).values()
+    ):
+        return True
+    return (watched.root / CONVENTIONS.run_manifest).is_file() or (
+        watched.root / CONVENTIONS.job_ledger
+    ).is_file()
 
 
 def tests_started(
-    config: RunConfig, record: StageRecord, watched: WatchedTests
+    config: RunConfig, graph: TaskGraph | None, watched: WatchedTests
 ) -> bool:
-    """The same for a test run: the test stage selected, its lane's test
-    script in the record, or a test ledger at its root. A later build-only
-    run keeps the test runs an earlier one started, so their staleness
-    shows."""
-    return _started(
-        config.selected_stages,
-        record,
-        (Stage.TEST,),
-        [
-            lane_script(
-                Stage.TEST, watched.application, watched.toolchain, watched.build
-            )
-        ],
-        [watched.root / CONVENTIONS.test_ledger],
-    )
+    """Whether a test run is part of what was run under the root: the test
+    stage selected, its lane's test node in the graph, or a test ledger at
+    its root. A later build-only run keeps the test runs an earlier one
+    started, so their staleness shows."""
+    selected = config.selected_stages
+    if not selected or Stage.TEST in selected:
+        return True
+    if any(
+        node.role is NodeRole.TEST
+        and node.toolchain == watched.toolchain
+        and node.application == watched.application
+        and node.build == watched.build
+        for node in all_nodes(graph).values()
+    ):
+        return True
+    return (watched.root / CONVENTIONS.test_ledger).is_file()
 
 
 def configured_lanes(
@@ -537,40 +226,53 @@ def configured_lanes(
 
 
 def lane_outcomes(
-    record: StageRecord, toolchain: str | None, application: str, build: str | None
-) -> dict[Stage, StageOutcome]:
-    """The lane's latest source, build, test and data outcomes that the record
-    has: the source and data stages are the application's, the build and
-    test stages the variant's."""
-    found: dict[Stage, StageOutcome] = {}
-    for stage in (Stage.SOURCE, Stage.BUILD, Stage.TEST, Stage.DATA):
-        variant = build if stage in (Stage.BUILD, Stage.TEST) else None
-        outcome = record.outcomes.get(
-            lane_script(stage, application, toolchain, variant)
-        )
-        if outcome is not None:
-            found[stage] = outcome
+    graph: TaskGraph | None,
+    toolchain: str | None,
+    application: str,
+    build: str | None,
+) -> dict[NodeRole, GraphNode]:
+    """The lane's latest modulefiles, source, build, build-finish, test and
+    data nodes in `graph`."""
+    found: dict[NodeRole, GraphNode] = {}
+    for node in all_nodes(graph).values():
+        if node.toolchain != toolchain:
+            continue
+        if node.role is NodeRole.MODULEFILES:
+            found[NodeRole.MODULEFILES] = node
+        elif node.application != application:
+            continue
+        elif node.role in (NodeRole.SOURCE, NodeRole.DATA) or (
+            node.role in (NodeRole.BUILD, NodeRole.BUILD_FINISH, NodeRole.TEST)
+            and node.build == build
+        ):
+            found[node.role] = node
     return found
 
 
 def stage_summaries(
-    record: StageRecord,
+    graph: TaskGraph | None,
     lanes: Iterable[tuple[str | None, str, str | None]],
     *,
     tail: int = DEFAULT_TAIL,
+    target_ids: set[str] | None = None,
 ) -> list[StageSummary]:
-    """The report's stage lines: each lane's source, build and data outcome
-    in that order, a source or data stage once however many variants share
-    it."""
+    """The report's stage lines: each lane's modulefiles, source, build,
+    build-finish, and data nodes in that order, deduplicated by node ID
+    (optionally scoped to `target_ids`)."""
+    nodes = all_nodes(graph)
     seen: set[str] = set()
     summaries: list[StageSummary] = []
     for toolchain, application, build in lanes:
-        found = lane_outcomes(record, toolchain, application, build)
-        for stage in (Stage.SOURCE, Stage.BUILD, Stage.DATA):
-            outcome = found.get(stage)
-            if outcome is not None and outcome.script not in seen:
-                seen.add(outcome.script)
-                summaries.append(summarize_stage(outcome, record, tail=tail))
+        found = lane_outcomes(graph, toolchain, application, build)
+        for role in _STAGE_ROLES:
+            node = found.get(role)
+            if (
+                node is not None
+                and node.id not in seen
+                and (target_ids is None or node.id in target_ids)
+            ):
+                seen.add(node.id)
+                summaries.append(summarize_stage(node, nodes, tail=tail))
     return summaries
 
 
@@ -614,8 +316,8 @@ def provenance_for_tests(config: RunConfig, app: Application) -> TestProvenance:
 
 
 def tests_line(ledger: TestLedger) -> str:
-    """An evaluated test run's ledger as the half-line `watch` and
-    `evaluate-tests` print after its label."""
+    """An evaluated test run's ledger as the half-line `evaluate-tests`
+    prints after its label."""
     line = f"evaluated (exit {ledger.exit_status})"
     counts = ledger.tests
     if counts is None:

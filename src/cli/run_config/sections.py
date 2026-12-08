@@ -5,10 +5,9 @@ own, so a session overlay re-validates one section with the same rules."""
 
 from __future__ import annotations
 
-import shlex
 from pathlib import Path
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
@@ -267,27 +266,6 @@ class SlurmSection(StrictModel):
         task, then the extra directives verbatim."""
         return self.job_args(ntasks=self.ntasks, cpus=self.cpus)
 
-    def build_launcher(self, *, cpus: int, minutes: int) -> list[str]:
-        """The srun of one compile step under build_node: compute: the
-        account, QOS and partition of the driver jobs, the extra directives
-        verbatim (a cluster, a memory request), then one node, one task,
-        `cpus` cores and a `minutes` limit of its own — a build is not a
-        driver job, so the driver's task count and time limit do not apply."""
-        return [
-            "srun",
-            "-A",
-            self.account,
-            "-q",
-            self.qos,
-            "-p",
-            self.partition,
-            *shlex.split(self.extra_args),
-            "--nodes=1",
-            "--ntasks=1",
-            f"--cpus-per-task={cpus}",
-            f"--time={minutes}",
-        ]
-
     @property
     def srun_args_value(self) -> str:
         """ASSAY_SRUN_ARGS: the task count (always, so sbatch -n and srun
@@ -299,3 +277,33 @@ class UvSection(StrictModel):
     cache_dir: Path | None = Field(
         default=None, description="UV_CACHE_DIR; null means <root_dir>/uv-cache"
     )
+
+
+class ConcurrencySection(StrictModel):
+    """Task-graph execution concurrency caps (local tasks and per-QOS Slurm jobs)."""
+
+    local: int = Field(
+        default=1,
+        gt=0,
+        description=(
+            "Maximum number of local tasks (clones, builds, native/docker drivers, "
+            "analysis) running concurrently"
+        ),
+    )
+    qos: dict[str, int] = Field(
+        default_factory=dict,
+        description=(
+            "Per-Slurm-QOS cap on concurrently submitted or running jobs "
+            "(e.g. {'debug': 2})"
+        ),
+    )
+
+    @field_validator("qos")
+    @classmethod
+    def _validate_qos_caps(cls, value: dict[str, int]) -> dict[str, int]:
+        for name, cap in value.items():
+            if not name.strip():
+                raise ValueError("qos names must not be blank")
+            if cap <= 0:
+                raise ValueError(f"qos {name!r} cap must be positive, got {cap}")
+        return value

@@ -452,9 +452,6 @@ class _FakeRunConfigView:
     def mpi_configure_args(self) -> list[str]:
         return []
 
-    def build_launcher(self, _section: object, *, cpus: int) -> list[str]:
-        raise AssertionError(f"monetio never builds behind a launcher ({cpus})")
-
 
 def test_monetio_stage_lines_source_build_and_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

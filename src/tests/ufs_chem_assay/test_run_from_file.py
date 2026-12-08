@@ -31,7 +31,7 @@ def _daily(tmp_path: Path, **keys: object) -> Path:
 
 
 def _run(mocker: MockerFixture, config: Path, *args: str) -> int:
-    mocker.patch("cli.commands.run.run_bash", return_value=0)
+    mocker.patch("cli.commands.run.tick_graph")
     return main(["run", f"--config-file={config}", *args])
 
 
@@ -142,7 +142,7 @@ def test_every_run_writes_its_transcript(
     assert "LD_LIBRARY_PATH=[/opt/lib]" in text
     assert "PYTHONPATH=[]" in text
     assert "run-config.yaml" in text  # `wrote <root>/scripts/run-config.yaml`
-    assert "oneapi: ok" in text  # the stages' outcome
+    assert "ufs-chem-assay watch" in text  # hint to drive remaining stages
     # The handler is the run's alone: removed when run returns.
     assert namespace.handlers == handlers
 
@@ -152,7 +152,9 @@ def test_a_dry_run_writes_a_transcript_too(
 ) -> None:
     assert _run(mocker, _daily(tmp_path), "--dry-run") == 0
     (transcript,) = _transcripts(tmp_path)
-    assert "dry run: nothing executed" in transcript.read_text()
+    text = transcript.read_text()
+    assert "dry run: wrote" in text
+    assert "nothing executed" in text
 
 
 def test_a_config_that_does_not_load_writes_no_transcript(

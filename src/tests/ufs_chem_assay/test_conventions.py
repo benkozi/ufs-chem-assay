@@ -37,6 +37,8 @@ def test_pinned_values() -> None:
     assert CONVENTIONS.benchmarks == "benchmarks.csv"
     assert CONVENTIONS.upload_record == "upload.yaml"
     assert CONVENTIONS.effective_config == "run-config.yaml"
+    assert "stage_record" not in type(CONVENTIONS).model_fields
+    assert CONVENTIONS.task_graph == "graph.json"
     assert CONVENTIONS.staging_dirname == ".staging"
     assert CONVENTIONS.digest_chunk == 1024 * 1024
     assert CONVENTIONS.clock_format == "%Y-%m-%dT%H:%M:%SZ"
@@ -64,3 +66,7 @@ def test_settings_re_exports_the_conventions() -> None:
     import settings
 
     assert settings.CONVENTIONS is CONVENTIONS
+
+
+def test_task_graph_convention() -> None:
+    assert CONVENTIONS.task_graph == "graph.json"

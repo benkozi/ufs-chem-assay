@@ -81,22 +81,27 @@ uv run ufs-chem-assay watch --only tests
 uv run ufs-chem-assay report --only tests
 ```
 
-`run` goes one toolchain at a time: the whole stage list for `oneapi`,
-then for `gnu`. A failed stage stops only what depends on it — a failed
-build skips its own tests, a failed clone the rest of that application —
-and everything else still runs, so the test jobs of the builds that
-succeeded are submitted; `run` ends with one line per toolchain
-(`oneapi: ok`, `gnu: failed at 02-build-catchem-gnu-musica.sh (exit 1)`) and
-the first failure's exit status. `--toolchain gnu` runs one of them;
-`--application cece` one application; `--stage test` one stage, against
-the build that is already there.
+`run` renders every stage into `$ROOT/graph.json`, starts the first
+ready wave within `concurrency.local` (default `1`) and
+`concurrency.qos`, and returns; `watch --only tests` drives the task
+graph to completion and evaluates each test job when it leaves the
+queue. Toolchains share zero edges, so `oneapi` and `gnu` advance
+independently. A failed node blocks only what depends on it — a failed
+build (such as `02-build-catchem-gnu-musica.sh`) blocks its own tests, a
+failed clone blocks the rest of that application — and everything else
+still runs, so the test jobs of the builds that succeeded are submitted.
+`--toolchain gnu` runs one of them; `--application cece` one
+application; `--stage test` one stage, against the build that is already
+there.
 
-The build stage is the **offline compile probe**: each configure and
-each build is its own `srun` step on a compute node, where nothing can
-be fetched. CECE configures with `-DCECE_BUILD_TESTING=OFF` (its test
-stack is fetched at configure time), and the stage then finishes the
-same build directory on the login node with it back on, which is what
-the tests need. CATChem is two builds of one checkout
+The build stage is the **offline compile probe**: each compute build
+renders as a single Slurm batch job (`02-build-<application>-<toolchain>.sbatch`)
+on a compute node, where nothing can be fetched. CECE configures with
+`-DCECE_BUILD_TESTING=OFF` (its test stack is fetched at configure
+time), and once that compute build job succeeds, a separate login-node
+finish node (`02-build-finish-cece-<toolchain>.sh`) finishes the same
+build directory with `-DCECE_BUILD_TESTING=ON`, which is what the tests
+need. CATChem is two builds of one checkout
 (`applications.catchem.builds`): `compute`, with
 `-DCATCHEM_BUILD_MUSICA=OFF`, fetches nothing and is built whole on the
 compute node, tests included; `musica`, with MUSICA on, fetches at
@@ -246,8 +251,9 @@ one toolchain (`oneapi`: Intel's compilers with cray-mpich), from a C7
 login node. Sections 1 to 5 and 7 apply with these differences:
 
 - **The build is the compute-node build of section 3**, the same as on
-  Ursa: two `srun` steps on a C7 compute node (they carry
-  `--clusters=c7` from `slurm.extra_args`), then the login-node finish.
+  Ursa: one `sbatch` job on a C7 compute node (`02-build-*.sbatch`,
+  carrying `--clusters=c7` from `slurm.extra_args`), then the login-node
+  finish (`02-build-finish-cece-oneapi.sh`).
   The gates are Ursa's (`CECE dependency Kokkos: system`, the ArborX
   line) plus `CECE dependency yaml-cpp: system`: the C7 modulefile also
   loads the environment's `yaml-cpp`, which CECE then takes over its

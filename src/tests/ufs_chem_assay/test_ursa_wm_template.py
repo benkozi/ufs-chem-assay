@@ -14,6 +14,7 @@ from applications.registry import get_application
 from cli.main import main
 from cli.run_config import HARNESS_ROOT
 from cli.selectors import build_configs, toolchain_configs
+from cli.stages import render_build_finish, render_modulefiles
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR, load_run_config
 
 _WM = TEMPLATES_DIR / "ursa-wm.yaml"
@@ -138,44 +139,51 @@ def test_the_wm_template_loads_as_shipped() -> None:
 def test_the_wm_template_renders_the_standard_run(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash")
+    tick = mocker.patch("cli.commands.run.tick_graph")
     root = tmp_path / "root"
     command = ["run", f"--config-file={_WM}", f"--root-dir={root}", "--dry-run"]
     assert (
         main([*command, "--application", "cece catchem", "--toolchain=all", *_STANDARD])
         == 0
     )
-    run_bash.assert_not_called()
+    tick.assert_not_called()
     scripts = root / "scripts"
     assert sorted(p.name for p in scripts.glob("*.sh")) == sorted(
-        f"{slot}-{stage}-{name}-{toolchain}.sh"
-        for toolchain in ("oneapi", "gnu")
-        for name in ("cece", "catchem")
-        for slot, stage in (("01", "source"), ("02", "build"), ("04", "test"))
+        [
+            *(f"00-modulefiles-{tc}.sh" for tc in ("oneapi", "gnu")),
+            *(f"02-build-finish-cece-{tc}.sh" for tc in ("oneapi", "gnu")),
+            *(
+                f"{slot}-{stage}-{name}-{toolchain}.sh"
+                for toolchain in ("oneapi", "gnu")
+                for name in ("cece", "catchem")
+                for slot, stage in (("01", "source"), ("02", "build"), ("04", "test"))
+            ),
+        ]
     )
+    assert len(list(scripts.glob("02-build-*.sbatch"))) == 4
     assert len(list(scripts.glob("04-test-*.sbatch"))) == 4
-    config = load_run_config(_WM)
+    config = load_run_config(_WM, root_dir=root)
     for toolchain in ("oneapi", "gnu"):
         tree = root / toolchain
         fetched = tree / "ufs-weather-model"
         use = f"module use {fetched}/modulefiles"
         load = f"module load ufs_ursa.{toolchain}"
+        tc_config = config.for_toolchain(toolchain)
+        mf = render_modulefiles(tc_config)
+        assert mf is not None
+        assert mf.name == f"modulefiles-{toolchain}"
+        assert f"{_WM_URL} {fetched}" in mf.text
+        assert f"git -C {fetched} fetch --depth 1 origin develop" in mf.text
+        assert f"if [ ! -f {fetched}/modulefiles/ufs_ursa.{toolchain}.lua ]" in mf.text
         for name, checkout, script in (
             ("cece", tree / "CECE", "scripts/fetch_deps.sh"),
             ("catchem", tree / "CATChem", "util/fetch_deps.sh"),
         ):
             section = config.applications[name]
             source = (scripts / f"01-source-{name}-{toolchain}.sh").read_text()
-            # The modulefiles at the weather model's develop, the model at
-            # its commit, then the model's own script fills its deps/.
-            assert f"{_WM_URL} {fetched}" in source
-            assert f"git -C {fetched} fetch --depth 1 origin develop" in source
-            assert f"if [ ! -f {fetched}/modulefiles/ufs_ursa.{toolchain}.lua ]" in (
-                source
-            )
             assert section.ref in source
             assert f"{checkout}/{script}" in source
-            build = (scripts / f"02-build-{name}-{toolchain}.sh").read_text()
+            build = (scripts / f"02-build-{name}-{toolchain}.sbatch").read_text()
             module_lines = [
                 line for line in build.splitlines() if line.startswith("module ")
             ]
@@ -186,13 +194,19 @@ def test_the_wm_template_renders_the_standard_run(
             job = (scripts / f"04-test-{name}-{toolchain}.sbatch").read_text()
             assert use in job
             assert load in job
-        cece = (scripts / f"02-build-cece-{toolchain}.sh").read_text().splitlines()
-        srun = (
-            "srun -A epic -q debug -p u1-compute --nodes=1 --ntasks=1 "
-            "--cpus-per-task=8 --time=20 "
-        )
-        probe = [line for line in cece if line.startswith(srun)]
-        assert [line.removeprefix(srun).split()[:2] for line in probe] == [
+        cece = (scripts / f"02-build-cece-{toolchain}.sbatch").read_text().splitlines()
+        for directive in (
+            "#SBATCH -A epic",
+            "#SBATCH -q debug",
+            "#SBATCH -p u1-compute",
+            "#SBATCH -N 1",
+            "#SBATCH -n 1",
+            "#SBATCH -c 8",
+            "#SBATCH --time=20",
+        ):
+            assert directive in cece, directive
+        probe = [line for line in cece if line.startswith("cmake ")]
+        assert [line.split()[:2] for line in probe] == [
             ["cmake", "-S"],
             ["cmake", "--build"],
         ]
@@ -200,36 +214,41 @@ def test_the_wm_template_renders_the_standard_run(
         # may be fetched. The login-node finish may fetch the test stack.
         assert "-DCECE_BUILD_TESTING=OFF" in probe[0]
         assert _ON in probe[0]
-        (finish,) = [line for line in cece if line.startswith("cmake -S ")]
+        finish_script = render_build_finish(tc_config, get_application("cece"))
+        assert finish_script is not None
+        finish_lines = finish_script.text.splitlines()
+        (finish,) = [line for line in finish_lines if line.startswith("cmake -S ")]
         assert "-DCECE_BUILD_TESTING=ON" in finish
         assert _OFF in finish
-        gates = [line for line in cece if line.startswith("grep -Eq ")]
-        assert [gate.split("'")[1] for gate in gates] == 2 * [
+        expected_cece_gates = [
             "CECE dependency ESMF: system",
             "CECE dependency fetched sources:",
             "CECE dependency Kokkos: FetchContent",
             "CECE dependency mdspan: bundled with fetched Kokkos",
             "CECE dependency yaml-cpp: submodule",
-        ]  # after each configure
+        ]
+        for lines in (cece, finish_lines):
+            gates = [line for line in lines if line.startswith("grep -Eq ")]
+            assert [gate.split("'")[1] for gate in gates] == expected_cece_gates
         catchem = (
-            (scripts / f"02-build-catchem-{toolchain}.sh").read_text().splitlines()
+            (scripts / f"02-build-catchem-{toolchain}.sbatch").read_text().splitlines()
         )
-        whole = srun.replace("--time=20", "--time=30")
-        (configure, _compile) = [line for line in catchem if line.startswith(whole)]
+        assert "#SBATCH --time=30" in catchem
+        (configure, _compile) = [line for line in catchem if line.startswith("cmake ")]
         # The whole build on the compute node, MUSICA included.
         assert "-DCATCHEM_BUILD_MUSICA=ON" in configure
         assert _ON in configure
-        assert not [line for line in catchem if line.startswith("cmake -S ")]
+        assert render_build_finish(tc_config, get_application("catchem")) is None
         gates = [line for line in catchem if line.startswith("grep -Eq ")]
         assert [gate.split("'")[1] for gate in gates] == [
             "Using fetched dependency sources",
             "fetching and building Kokkos",
         ]
-    oneapi = (scripts / "02-build-cece-oneapi.sh").read_text()
+    oneapi = (scripts / "02-build-cece-oneapi.sbatch").read_text()
     assert "which mpiicx mpiicpx mpiifx cmake ctest" in oneapi
     assert "-DCMAKE_CXX_FLAGS=-fp-model=precise" in oneapi
     assert "MPIEXEC" not in oneapi
-    gnu = (scripts / "02-build-cece-gnu.sh").read_text()
+    gnu = (scripts / "02-build-cece-gnu.sbatch").read_text()
     assert "which mpicc mpic++ mpifort cmake ctest" in gnu
     assert '-DMPIEXEC_EXECUTABLE="$(command -v srun)"' in gnu
     assert "fp-model" not in gnu
@@ -252,14 +271,14 @@ def test_the_wm_template_renders_the_one_tree_build(
 ) -> None:
     # By name, after the standard run: it clones and fetches nothing, and a
     # failure of it is a finding about the two models in one tree.
-    run_bash = mocker.patch("cli.commands.run.run_bash")
+    tick = mocker.patch("cli.commands.run.tick_graph")
     root = tmp_path / "root"
     command = ["run", f"--config-file={_WM}", f"--root-dir={root}", "--dry-run"]
     assert (
         main([*command, "--application=wm-tree", "--toolchain=all", "--stage=build"])
         == 0
     )
-    run_bash.assert_not_called()
+    tick.assert_not_called()
     scripts = root / "scripts"
     assert sorted(p.name for p in scripts.glob("*.sh")) == [
         "02-build-wm-tree-gnu.sh",
@@ -267,15 +286,12 @@ def test_the_wm_template_renders_the_one_tree_build(
     ]
     for toolchain in ("oneapi", "gnu"):
         tree = root / toolchain
-        build = (scripts / f"02-build-wm-tree-{toolchain}.sh").read_text()
+        build = (scripts / f"02-build-wm-tree-{toolchain}.sbatch").read_text()
         assert f"module use {tree}/ufs-weather-model/modulefiles" in build
         assert f"module load ufs_ursa.{toolchain}" in build
-        srun = (
-            "srun -A epic -q debug -p u1-compute --nodes=1 --ntasks=1 "
-            "--cpus-per-task=8 --time=30 "
-        )
+        assert "#SBATCH --time=30" in build
         (configure, _compile) = [
-            line for line in build.splitlines() if line.startswith(srun)
+            line for line in build.splitlines() if line.startswith("cmake ")
         ]
         assert f"-B {tree}/wm-tree/build " in configure
         assert f"-DCECE_DIR={tree}/CECE -DCATCHEM_DIR={tree}/CATChem " in configure
@@ -312,5 +328,6 @@ def test_the_wm_template_renders_the_one_tree_build(
         == 0
     )
     assert sorted(p.name for p in (everything / "scripts").glob("*wm-tree*")) == [
-        "02-build-wm-tree-oneapi.sh"
+        "02-build-wm-tree-oneapi.sbatch",
+        "02-build-wm-tree-oneapi.sh",
     ]
