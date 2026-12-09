@@ -1,0 +1,198 @@
+"""The ufs-weather-model adapter's side of `ufs-chem-assay run`: its run-config
+section, source stage (recursive clone + optional CECE/CATChem offline
+`fetch_deps`), and self-scheduled `tests/rt.sh` test plan."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from pydantic import Field, ValidationInfo, field_validator
+
+from applications.base import (
+    ApplicationRunSection,
+    RunConfigView,
+    Stage,
+    TestPlan,
+    _as_exports,
+)
+from cli.stages import fetch_deps_lines, q, source_lines
+from platforms import Runtime
+
+_TARGET_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+_VALID_COMPILERS = frozenset({"oneapi", "intel", "gnu"})
+
+_CECE_SUBMODULE = Path("CECE")
+_CATCHEM_SUBMODULE = Path("CATChem")
+_CECE_FETCH_SCRIPT = "scripts/fetch_deps.sh"
+_CATCHEM_FETCH_SCRIPT = "util/fetch_deps.sh"
+
+
+class UfsWeatherModelRunSection(ApplicationRunSection):
+    """Run-config section for `applications.ufs-weather-model`."""
+
+    fetch_deps: bool = Field(
+        default=False,
+        description=(
+            "true: the source stage runs CECE/scripts/fetch_deps.sh and "
+            "CATChem/util/fetch_deps.sh on the login node so rt.sh's offline "
+            "compute-node compile succeeds against spack-stack 2.1.1"
+        ),
+    )
+    targets: list[str] = Field(
+        default_factory=lambda: ["catchem_control"],
+        min_length=1,
+        description=(
+            "UFS weather model regression test names from tests/rt.conf to "
+            "build and run (e.g. ['catchem_control']); additional targets can "
+            "be added without changing the schema"
+        ),
+    )
+    compiler: str | None = Field(
+        default=None,
+        description=(
+            "Compiler name passed to rt.conf / rt.sh (oneapi, intel, or gnu); "
+            "null derives it from the active toolchain name"
+        ),
+    )
+    compile_args: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Extra CMake flags appended to matched COMPILE line(s) in the "
+            "generated per-run rt.conf (e.g. ['-DOPENMP=OFF'] for a non-threaded "
+            "variant); never mutates the checkout's tracked tests/rt.conf"
+        ),
+    )
+    test_vars: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Variables assigned after sourcing tests/<target> in a temporary "
+            "untracked wrapper tests/tests/__assay_<variant>_<target> (removed "
+            "on EXIT) — overrides defaults set by default_vars.sh such as "
+            "THRD: '2', FHMAX, or WLCLK without mutating tracked files"
+        ),
+    )
+    test_env: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Environment variables exported before invoking tests/rt.sh "
+            "(e.g. RT_SUFFIX, RTPWD, or INPUTDATA_ROOT)"
+        ),
+    )
+    skip_baseline: bool = Field(
+        default=False,
+        description=(
+            "true: pass -w to rt.sh to skip baseline comparison (useful before "
+            "baselines exist or during early bring-up); false: compare against "
+            "rt.sh's default RTPWD baseline"
+        ),
+    )
+    compile_only: bool = Field(
+        default=False,
+        description="true: pass -o to rt.sh to compile targets without running them",
+    )
+    rt_args: list[str] = Field(
+        default_factory=list,
+        description="Additional verbatim CLI flags forwarded to tests/rt.sh (e.g. ['-v'])",
+    )
+    rundir_root: Path | None = Field(
+        default=None,
+        description=(
+            "Optional base directory exported as RUNDIR_ROOT for rt.sh (a "
+            "per-run/variant subdirectory is created beneath it); null lets "
+            "rt.sh use its platform default (PTMP/USER/FV3_RT/rt_<pid>)"
+        ),
+    )
+
+    @field_validator("targets")
+    @classmethod
+    def _targets_valid_and_unique(cls, value: list[str]) -> list[str]:
+        for target in value:
+            if not _TARGET_NAME.fullmatch(target):
+                raise ValueError(
+                    f"targets: {target!r} is not a valid WM test target name"
+                )
+        if len(set(value)) != len(value):
+            raise ValueError(f"targets: duplicate target names in {value}")
+        return value
+
+    @field_validator("compiler")
+    @classmethod
+    def _compiler_supported(cls, value: str | None) -> str | None:
+        if value is not None and value not in _VALID_COMPILERS:
+            valid = ", ".join(sorted(_VALID_COMPILERS))
+            raise ValueError(f"compiler: must be one of {valid}; got {value!r}")
+        return value
+
+    @field_validator("test_vars", "test_env", mode="before")
+    @classmethod
+    def _maps_are_exports(cls, value: object, info: ValidationInfo) -> object:
+        return _as_exports(value, str(info.field_name))
+
+    def runtime_problems(self, runtime: Runtime) -> list[str]:
+        problems: list[str] = []
+        if runtime is Runtime.DOCKER:
+            problems.append(
+                "ufs-weather-model runs natively via tests/rt.sh on HPC "
+                "(the slurm or native runtime), not the docker runtime"
+            )
+        return problems
+
+
+def _as_wm(section: ApplicationRunSection) -> UfsWeatherModelRunSection:
+    assert isinstance(section, UfsWeatherModelRunSection), type(section)
+    return section
+
+
+def _required_file_check(path: Path, description: str) -> list[str]:
+    missing = f"{path} is missing ({description})"
+    return [
+        f"if [ ! -f {q(path)} ]; then",
+        f"  echo {q(missing)} >&2; exit 1",
+        "fi",
+    ]
+
+
+def stage_lines(
+    stage: Stage,
+    config: RunConfigView,
+    section: ApplicationRunSection,
+    checkout: Path,
+) -> list[str]:
+    """Shell lines for `Stage.SOURCE` (recursive clone/update, submodule
+    verification, and optional CECE/CATChem `fetch_deps.sh`)."""
+    _ = config
+    wm = _as_wm(section)
+    if stage is not Stage.SOURCE:
+        raise ValueError(f"the {stage.value} stage is not the adapter's")
+    extra_checks = [
+        *_required_file_check(checkout / "tests" / "rt.sh", "UFS WM rt.sh script"),
+        *_required_file_check(checkout / "tests" / "rt.conf", "UFS WM rt.conf"),
+        *_required_file_check(
+            checkout / _CECE_SUBMODULE / "CMakeLists.txt",
+            "CECE submodule not initialized",
+        ),
+        *_required_file_check(
+            checkout / _CATCHEM_SUBMODULE / "CMakeLists.txt",
+            "CATChem submodule not initialized",
+        ),
+        f"git -C {q(checkout)} submodule status",
+    ]
+    lines = source_lines(checkout, wm, extra_checks=extra_checks)
+    if wm.fetch_deps:
+        lines.extend(fetch_deps_lines(checkout / _CECE_SUBMODULE, _CECE_FETCH_SCRIPT))
+        lines.extend(
+            fetch_deps_lines(checkout / _CATCHEM_SUBMODULE, _CATCHEM_FETCH_SCRIPT)
+        )
+    return lines
+
+
+def test_plan(section: ApplicationRunSection, junit: str) -> TestPlan:
+    """Self-scheduled `tests/rt.sh` test plan: runs on the login node and
+    submits/waits on its own Slurm compile and test jobs."""
+    _ = _as_wm(section), junit
+    return TestPlan(
+        requires="tests/rt.sh",
+        command="tests/rt.sh",
+        self_scheduled=True,
+    )
