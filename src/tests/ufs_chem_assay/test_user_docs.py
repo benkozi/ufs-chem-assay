@@ -30,9 +30,11 @@ def _user_facing_files() -> list[Path]:
 def test_templates_live_in_config() -> None:
     assert TEMPLATES_DIR == _REPO_ROOT / "config"
     assert sorted(p.name for p in TEMPLATES_DIR.glob("*.yaml")) == [
+        "gaea-c7-wm-rt.yaml",
         "gaea-c7.yaml",
         "local.yaml",
         "ursa-kokkos.yaml",
+        "ursa-wm-rt.yaml",
         "ursa-wm.yaml",
         "ursa.yaml",
     ]
