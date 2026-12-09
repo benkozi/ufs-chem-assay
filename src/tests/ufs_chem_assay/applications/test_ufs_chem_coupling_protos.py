@@ -21,7 +21,12 @@ from applications.ufs_chem_coupling_protos.settings import (
 )
 from cli.main import main
 from cli.run_config import HARNESS_ROOT, RunConfig
-from cli.stages import HARNESS_VENV_OFF, render_stage
+from cli.stages import (
+    BUILD_OK_MARKER,
+    HARNESS_VENV_OFF,
+    render_build_finish,
+    render_stage,
+)
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
     load_run_config,
@@ -42,10 +47,6 @@ _SECTION: dict[str, object] = {
     "modulefile": "ufs_ursa.oneapi",
     "modulepath": ["modulefiles", "/envs/stack/modules/Core"],
 }
-_BUILD_SRUN = (
-    "srun -A epic -q debug -p u1-compute --nodes=1 --ntasks=1 "
-    "--cpus-per-task=8 --time=10"
-)
 _CONFIGURE = (
     f"cmake -S {_CLONE}/superbuild -B {_BUILD} -DCMAKE_BUILD_TYPE=RelWithDebInfo "
     f"2>&1 | tee {_BUILD}/configure.log"
@@ -381,20 +382,28 @@ def test_the_gates_run_in_bash(
         assert message in done.stderr
 
 
-def test_a_compute_build_is_two_srun_steps_then_the_gates(
+def test_a_compute_build_is_sbatch_job_then_the_gates(
     app: Application, tmp_path: Path
 ) -> None:
     # Nothing is fetched (the models' test stacks and MUSICA are off in the
     # superbuild's recipe): the compute-node build is the whole build.
     config = _config(tmp_path, build_node="compute", tests={"enabled": True})
-    lines = _lines(config, Stage.BUILD, app)
-    srun = [line for line in lines if line.startswith("srun ")]
-    assert srun == [f"{_BUILD_SRUN} {_CONFIGURE}", f"{_BUILD_SRUN} {_COMPILE}"]
-    assert not any("login-node finish" in line for line in lines)
-    # The exports precede both steps (srun hands the environment on); the
-    # gates follow the build.
-    assert lines.index(_UV_ON_PATH) < lines.index(srun[0])
-    assert lines[lines.index(srun[1]) + 1].startswith("cat ")
+    job = render_stage(Stage.BUILD, config, app).attachments[".sbatch"].splitlines()
+    cmake_lines = [line for line in job if line.startswith("cmake ")]
+    assert cmake_lines == [_CONFIGURE, _COMPILE]
+    assert not any(line.startswith("srun ") for line in job)
+    assert render_build_finish(config, app) is None
+    # rm -f <marker> precedes _pins; exports precede configure/build;
+    # touch <marker> comes AFTER _gates so a failing post-build gate never
+    # creates .assay-build-ok.
+    rm_marker = job.index(f"rm -f {_BUILD}/{BUILD_OK_MARKER}")
+    first_pin = next(i for i, line in enumerate(job) if line.startswith("pin_cece="))
+    first_gate = next(i for i, line in enumerate(job) if line.startswith("cat "))
+    last_gate = max(i for i, line in enumerate(job) if line.startswith("grep -F "))
+    touch_marker = job.index(f"touch {_BUILD}/{BUILD_OK_MARKER}")
+    assert rm_marker < first_pin < job.index(_UV_ON_PATH) < job.index(_CONFIGURE)
+    assert job.index(_COMPILE) < first_gate < last_gate < touch_marker
+    assert touch_marker == len(job) - 1
 
 
 # ── test ─────────────────────────────────────────────────────────────────────
@@ -555,7 +564,7 @@ def test_the_gaea_c7_template_builds_and_tests_the_prototypes(
     template = TEMPLATES_DIR / "gaea-c7.yaml"
     # After the two models' sections: the applications run in the file's order.
     assert list(load_run_config(template).applications)[-1] == _NAME
-    run_bash = mocker.patch("cli.commands.run.run_bash")
+    tick = mocker.patch("cli.commands.run.tick_graph")
     root = tmp_path / "root"
     assert (
         main(
@@ -572,10 +581,11 @@ def test_the_gaea_c7_template_builds_and_tests_the_prototypes(
         )
         == 0
     )
-    run_bash.assert_not_called()
+    tick.assert_not_called()
     scripts = root / "scripts"
     assert sorted(p.name for p in scripts.glob(f"*{_NAME}*")) == [
         f"01-source-{_NAME}-oneapi.sh",
+        f"02-build-{_NAME}-oneapi.sbatch",
         f"02-build-{_NAME}-oneapi.sh",
         f"04-test-{_NAME}-oneapi.sbatch",
         f"04-test-{_NAME}-oneapi.sh",
@@ -583,20 +593,27 @@ def test_the_gaea_c7_template_builds_and_tests_the_prototypes(
     # Its own checkout under the toolchain's directory, beside CECE's and
     # CATChem's and sharing nothing with them.
     clone = root / "oneapi" / _NAME
-    build = (scripts / f"02-build-{_NAME}-oneapi.sh").read_text().splitlines()
+    build = (scripts / f"02-build-{_NAME}-oneapi.sbatch").read_text().splitlines()
     assert "module load ufs_gaeac7.oneapi" in build
-    # A compute-node build: the superbuild's configure and its one build, each
-    # an srun on C7, the build with the time three builds need.
-    srun = (
-        "srun -A epic -q normal -p batch --clusters=c7 --nodes=1 --ntasks=1 "
-        "--cpus-per-task=8 --time=30 "
-    )
-    configure, compile_ = [line for line in build if line.startswith(srun)]
+    # A compute-node build: the superbuild's configure and its one build
+    # inside a C7 .sbatch job with the time three builds need.
+    for directive in (
+        "#SBATCH -A epic",
+        "#SBATCH -q normal",
+        "#SBATCH -p batch",
+        "#SBATCH --clusters=c7",
+        "#SBATCH -N 1",
+        "#SBATCH -n 1",
+        "#SBATCH -c 8",
+        "#SBATCH --time=30",
+    ):
+        assert directive in build, directive
+    configure, compile_ = [line for line in build if line.startswith("cmake ")]
     # What the superbuild forwards to CECE, CATChem and the prototypes: the
     # build type, the toolchain's flag, and srun as the tests' MPI launcher.
     # And, for the prototypes alone, C7's headroom on their memory-per-PET
     # ceilings: 0.8 GB over the image's, 2.0 GB for the C48 runs.
-    assert configure.removeprefix(srun) == (
+    assert configure == (
         f"cmake -S {clone}/superbuild -B {clone}/build "
         "-DCMAKE_BUILD_TYPE=RelWithDebInfo "
         "-DPROTOS_CMAKE_ARGS=-DPROTOS_MEMORY_CEILING_HEADROOM_KB=800000 "
@@ -604,9 +621,7 @@ def test_the_gaea_c7_template_builds_and_tests_the_prototypes(
         '-DMPIEXEC_EXECUTABLE="$(command -v srun)" -DMPIEXEC_NUMPROC_FLAG=-n '
         f"2>&1 | tee {clone}/build/configure.log"
     )
-    assert compile_.removeprefix(srun) == (
-        f"cmake --build {clone}/build --target all --parallel 8"
-    )
+    assert compile_ == (f"cmake --build {clone}/build --target all --parallel 8")
     # After the build: the environment's packages, never fetched ones.
     gate_lines = [line for line in build if "configure gate failed" in line]
     gates = [line.split("'")[1] for line in gate_lines]

@@ -9,11 +9,19 @@ from pathlib import Path
 
 import pytest
 
-from applications.base import Application, ApplicationRunSection, Stage
+from applications.base import Application, ApplicationRunSection, BuildNode, Stage
 from applications.registry import REGISTRY, get_application
 from cli.run_config import HARNESS_ROOT, ResolvedSession, RunConfig
-from cli.stages import HARNESS_VENV_OFF, SCRIPT_INDEX, render_stage, source_lines
+from cli.stages import (
+    BUILD_OK_MARKER,
+    HARNESS_VENV_OFF,
+    SCRIPT_INDEX,
+    render_build_finish,
+    render_stage,
+    source_lines,
+)
 from platforms import Platform
+from runner import BUILD_TEMPLATE_PATH, render_job_script
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
     load_run_config,
@@ -1023,14 +1031,8 @@ def test_harness_stage_exports_the_module_environment_for_the_driver_jobs(
         assert absent not in text, absent
 
 
-# ── Build placement: the login node, or a compute node behind srun ───────────
+# ── Build placement: the login node, or a compute-node .sbatch job ──────────
 
-# The Ursa template's slurm: section as the compile step's srun (one node, one
-# task, build_jobs cpus, build_minutes).
-_BUILD_SRUN = (
-    "srun -A epic -q debug -p u1-compute --nodes=1 --ntasks=1 "
-    "--cpus-per-task=8 --time=10"
-)
 _TESTED_CECE: dict[str, object] = {
     "applications.cece.cmake_args": ["-DCMAKE_BUILD_TYPE=Debug", "-DENABLE_ESMF=ON"],
     "applications.cece.targets": ["all"],
@@ -1043,50 +1045,104 @@ def _starting(lines: list[str], prefix: str) -> list[int]:
 
 
 def test_login_build_is_the_default_and_says_so(ursa: RunConfig) -> None:
-    lines = render_stage(Stage.BUILD, ursa, _CECE).text.splitlines()
+    script = render_stage(Stage.BUILD, ursa, _CECE)
+    assert script.attachments == {}
+    lines = script.text.splitlines()
     assert lines[_BODY] == "echo 'build node: login'"  # first, after the banner
     assert not any("srun" in line for line in lines)
     # One configure with the cmake_args as written: no test-stack flag added.
     assert len(_starting(lines, "cmake -S")) == 1
+    assert BUILD_OK_MARKER not in script.text
     assert "CECE_BUILD_TESTING" not in "\n".join(lines)
+    assert render_build_finish(ursa, _CECE) is None
 
 
-def test_compute_build_probes_offline_behind_srun(tmp_path: Path) -> None:
+def test_compute_build_renders_sbatch_job_and_wrapper(tmp_path: Path) -> None:
     config = _ursa(tmp_path, {"applications.cece.build_node": "compute"})
-    lines = render_stage(Stage.BUILD, config, _CECE).text.splitlines()
+    script = render_stage(Stage.BUILD, config, _CECE)
     clone = str(config.checkout_dir(_CECE))
-    assert (
-        lines[_BODY]
-        == f"echo {shlex.quote('build node: compute (' + _BUILD_SRUN + ')')}"
-    )
-    # Configure and build are two srun steps (two allocations), never one
-    # spanning both; the configure has the test stack off, because GTest and
-    # RapidCheck are fetched at configure time and compute nodes have no network.
-    configure, build = _starting(lines, "srun ")
-    assert lines[configure] == (
-        f"{_BUILD_SRUN} cmake -S {clone} -B {clone}/build -DCMAKE_BUILD_TYPE=Release "
+    # The .sh script is a thin manual-submission wrapper.
+    wrapper = script.text.splitlines()
+    assert wrapper[_BODY:] == [
+        f"mkdir -p {clone} {_URSA_ROOT}/logs",
+        f"sbatch --parsable {_URSA_ROOT}/scripts/02-build-cece.sbatch",
+    ]
+    # The .sbatch attachment holds the pure compute-node build without srun.
+    job = script.attachments[".sbatch"].splitlines()
+    for directive in (
+        "#SBATCH --job-name=ufs-chem-assay-build-cece",
+        f"#SBATCH --output={_URSA_ROOT}/logs/02-build-cece-%j.log",
+        f"#SBATCH --chdir={clone}",
+        "#SBATCH --time=10",
+        "#SBATCH -A epic",
+        "#SBATCH -q debug",
+        "#SBATCH -p u1-compute",
+        "#SBATCH -N 1",
+        "#SBATCH -n 1",
+        "#SBATCH -c 8",
+    ):
+        assert directive in job, directive
+    for venv_line in HARNESS_VENV_OFF:
+        assert venv_line in job
+    assert any(line.startswith("trap ") and " EXIT" in line for line in job)
+    assert not any("|| status=$?" in line for line in job)
+    rm_marker = job.index(f"rm -f {clone}/build/{BUILD_OK_MARKER}")
+    touch_marker = job.index(f"touch {clone}/build/{BUILD_OK_MARKER}")
+    body_start = job.index("echo 'build node: compute'")
+    assert rm_marker < body_start
+    assert touch_marker == len(job) - 1
+    assert not any(line.startswith("srun ") for line in job)
+    (configure,) = _starting(job, "cmake -S")
+    (build,) = _starting(job, "cmake --build")
+    assert job[configure] == (
+        f"cmake -S {clone} -B {clone}/build -DCMAKE_BUILD_TYPE=Release "
         f"-DCECE_BUILD_TESTING=OFF 2>&1 | tee {clone}/build/configure.log"
     )
-    assert lines[build] == (
-        f"{_BUILD_SRUN} cmake --build {clone}/build "
-        "--target cece_standalone_driver --parallel 8"
+    assert job[build] == (
+        f"cmake --build {clone}/build --target cece_standalone_driver --parallel 8"
     )
-    note = lines[configure - 1]
+    note = job[configure - 1]
     assert note.startswith("echo ")
     assert "-DCECE_BUILD_TESTING=OFF" in note
     assert "no network" in note
-    # Modules and the probe run in the login shell (srun inherits them); the
-    # gates sit between the two steps.
-    assert lines.index("module list") < configure
-    assert _starting(lines, "which ")[0] < configure
-    mpi = next(i for i, line in enumerate(lines) if "Found MPI" in line)
-    assert configure < mpi < build
-    # Tests are off: the stage ends with the probe — no login-node finish.
-    assert build == len(lines) - 1
-    assert len([line for line in lines if "cmake -S" in line]) == 1
+    assert job.index("module list") < configure
+    assert _starting(job, "which ")[0] < configure
+    mpi = next(i for i, line in enumerate(job) if "Found MPI" in line)
+    assert configure < mpi < build < touch_marker
+    # Tests are off: no login-node finish.
+    assert render_build_finish(config, _CECE) is None
 
 
-def test_compute_build_launcher_follows_the_section_and_the_slurm_keys(
+def test_compute_build_sbatch_exit_trap_on_mid_body_failure(tmp_path: Path) -> None:
+    marker = tmp_path / BUILD_OK_MARKER
+    marker.write_text("stale\n")
+    rendered = render_job_script(
+        job_name="test-build-fail",
+        out_path=tmp_path / "build.log",
+        root_dir=tmp_path,
+        minutes=5,
+        directives=[],
+        module_lines=[],
+        env={},
+        command="echo before\nfalse\necho after",
+        srun_args="",
+        template_text=BUILD_TEMPLATE_PATH.read_text(),
+        extra={"marker_path": shlex.quote(str(marker))},
+    )
+    script = tmp_path / "build.sbatch"
+    script.write_text(rendered)
+    result = subprocess.run(
+        ["bash", str(script)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode != 0
+    assert "tic:" in result.stdout
+    assert "toc:" in result.stdout
+    assert "before" in result.stdout
+    assert "after" not in result.stdout
+    assert not marker.exists()
+
+
+def test_compute_build_sbatch_follows_the_section_and_the_slurm_keys(
     tmp_path: Path,
 ) -> None:
     config = _ursa(
@@ -1101,13 +1157,20 @@ def test_compute_build_launcher_follows_the_section_and_the_slurm_keys(
             "slurm.extra_args": "--clusters=c6",
         },
     )
-    lines = render_stage(Stage.BUILD, config, _CECE).text.splitlines()
-    launcher = (
-        "srun -A bil-fire3 -q normal -p batch --clusters=c6 --nodes=1 --ntasks=1 "
-        "--cpus-per-task=4 --time=25"
-    )
-    assert len(_starting(lines, f"{launcher} cmake ")) == 2
-    assert lines[-1].endswith("--parallel 4")
+    job = render_stage(Stage.BUILD, config, _CECE).attachments[".sbatch"].splitlines()
+    for directive in (
+        "#SBATCH -A bil-fire3",
+        "#SBATCH -q normal",
+        "#SBATCH -p batch",
+        "#SBATCH --clusters=c6",
+        "#SBATCH -N 1",
+        "#SBATCH -n 1",
+        "#SBATCH -c 4",
+        "#SBATCH --time=25",
+    ):
+        assert directive in job, directive
+    (build,) = _starting(job, "cmake --build")
+    assert job[build].endswith("--parallel 4")
 
 
 def test_compute_build_finishes_on_the_login_node_when_tests_are_enabled(
@@ -1116,40 +1179,132 @@ def test_compute_build_finishes_on_the_login_node_when_tests_are_enabled(
     config = _ursa(
         tmp_path, {"applications.cece.build_node": "compute", **_TESTED_CECE}
     )
-    lines = render_stage(Stage.BUILD, config, _CECE).text.splitlines()
     clone = str(config.checkout_dir(_CECE))
     args = "-DCMAKE_BUILD_TYPE=Debug -DENABLE_ESMF=ON"
-    where = f"build node: compute ({_BUILD_SRUN}), then login (tests)"
-    assert lines[_BODY] == f"echo {shlex.quote(where)}"
-    # Phase 1, the compute-node probe; phase 2, the login-node finish: the
-    # same build directory re-configured with the test stack on, the gates
-    # again, the build reusing the compute-built objects.
-    probe_configure, probe_build = _starting(lines, "srun ")
-    finish_configure, finish_build = _starting(lines, "cmake ")
-    assert probe_configure < probe_build < finish_configure < finish_build
-    assert lines[probe_configure] == (
-        f"{_BUILD_SRUN} cmake -S {clone} -B {clone}/build {args} "
+    # Phase 1: the compute-node .sbatch job has only the offline build.
+    job = render_stage(Stage.BUILD, config, _CECE).attachments[".sbatch"].splitlines()
+    assert "echo 'build node: compute'" in job
+    (probe_configure,) = _starting(job, "cmake -S")
+    (probe_build,) = _starting(job, "cmake --build")
+    assert job[probe_configure] == (
+        f"cmake -S {clone} -B {clone}/build {args} "
         f"-DCECE_BUILD_TESTING=OFF 2>&1 | tee {clone}/build/configure.log"
     )
-    assert lines[finish_configure] == (
-        f"cmake -S {clone} -B {clone}/build {args} "
-        f"-DCECE_BUILD_TESTING=ON 2>&1 | tee {clone}/build/configure.log"
-    )
-    assert lines[probe_build] == (
-        f"{_BUILD_SRUN} cmake --build {clone}/build --target all --parallel 8"
-    )
-    assert lines[finish_build] == (
+    assert job[probe_build] == (
         f"cmake --build {clone}/build --target all --parallel 8"
     )
-    assert finish_build == len(lines) - 1
-    assert "-DCECE_BUILD_TESTING=ON" in lines[finish_configure - 1]  # the note
-    # Every gate is checked after each configure.
+    assert "-DCECE_BUILD_TESTING=ON" not in "\n".join(job)
+    # Phase 2: render_build_finish produces the login-node finish script.
+    finish_script = render_build_finish(config, _CECE)
+    assert finish_script is not None
+    assert finish_script.name == "build-finish-cece"
+    assert finish_script.attachments == {}
+    finish = finish_script.text.splitlines()
+    assert finish[:3] == [
+        "#!/bin/bash",
+        "set -euo pipefail",
+        'echo ">>> stage: build-finish (cece)"',
+    ]
+    assert finish[3 : 3 + len(HARNESS_VENV_OFF)] == HARNESS_VENV_OFF
+    assert "-DCECE_BUILD_TESTING=ON" in finish[_BODY]  # finish_note
+    assert "module list" in finish
+    assert _starting(finish, "which ")
+    (finish_configure,) = _starting(finish, "cmake -S")
+    (finish_build,) = _starting(finish, "cmake --build")
+    assert finish[finish_configure] == (
+        f"cmake -S {clone} -B {clone}/build {args} "
+        f"-DCECE_BUILD_TESTING=ON 2>&1 | tee {clone}/build/configure-finish.log"
+    )
+    assert finish[finish_build] == (
+        f"cmake --build {clone}/build --target all --parallel 8"
+    )
+    assert finish_build == len(finish) - 1
+    # Every gate is checked after each configure, against its own log.
     for needle in ("Found MPI", "netcdf", "CECE dependency ESMF: system"):
-        gates = [
-            i for i, line in enumerate(lines) if needle in line and "grep -" in line
-        ]
-        assert any(probe_configure < i < probe_build for i in gates), needle
-        assert any(finish_configure < i < finish_build for i in gates), needle
+        assert any(
+            probe_configure < i < probe_build
+            and needle in line
+            and "configure.log" in line
+            for i, line in enumerate(job)
+        ), needle
+        assert any(
+            finish_configure < i < finish_build
+            and needle in line
+            and "configure-finish.log" in line
+            for i, line in enumerate(finish)
+        ), needle
+
+
+def test_render_build_finish_returns_none_when_no_finish_is_needed(
+    local: RunConfig, tmp_path: Path
+) -> None:
+    # Docker build with tests enabled: no finish.
+    assert render_build_finish(local, _CECE) is None
+    # Login build with tests enabled: no finish.
+    login_tested = _ursa(tmp_path, _TESTED_CECE)
+    assert render_build_finish(login_tested, _CECE) is None
+    # Compute build with tests disabled: no finish.
+    compute_untested = _ursa(tmp_path, {"applications.cece.build_node": "compute"})
+    assert render_build_finish(compute_untested, _CECE) is None
+    # Non-CECE app on compute with tests enabled: no finish.
+    smoke = get_application("kokkos-smoke")
+    smoke_cfg = _ursa(
+        tmp_path,
+        {
+            "applications.kokkos-smoke": {
+                "git_url": "git@github.com:ufs-community/CECE.git",
+                "ref": "main",
+                "build_node": "compute",
+                "tests": {"enabled": True},
+            }
+        },
+    )
+    assert render_build_finish(smoke_cfg, smoke) is None
+
+
+def test_render_build_finish_qualifies_toolchain_and_build_variant(
+    tmp_path: Path,
+) -> None:
+    config = (
+        _ursa(
+            tmp_path,
+            {
+                "applications.cece.modulefile": None,
+                "applications.cece.builds": {
+                    "dbg": {
+                        "build_node": "compute",
+                        "cmake_args": ["-DCMAKE_BUILD_TYPE=Debug", "-DENABLE_ESMF=ON"],
+                        "targets": ["all"],
+                        "tests": {"enabled": True},
+                    }
+                },
+                "toolchains": {"oneapi": {"modulefile": "ufs_ursa.oneapi"}},
+            },
+        )
+        .for_toolchain("oneapi")
+        .for_build("cece", "dbg")
+    )
+    finish = render_build_finish(config, _CECE)
+    assert finish is not None
+    assert finish.name == "build-finish-cece-oneapi-dbg"
+    assert (
+        'echo ">>> stage: build-finish (cece, oneapi, dbg)"' in finish.text.splitlines()
+    )
+
+
+def test_compute_build_non_cmake_section_falls_back_to_one_cpu(
+    ursa: RunConfig,
+) -> None:
+    stub = stub_application()
+    section = ApplicationRunSection(
+        git_url="git@example.invalid:org/stub.git",
+        ref="main",
+        build_node=BuildNode.COMPUTE,
+    )
+    config = ursa.model_copy(update={"applications": {stub.name: section}})
+    job = render_stage(Stage.BUILD, config, stub).attachments[".sbatch"].splitlines()
+    assert "#SBATCH -n 1" in job
+    assert "#SBATCH -c 1" in job
 
 
 def test_login_build_with_tests_is_one_configure(tmp_path: Path) -> None:
@@ -1161,6 +1316,7 @@ def test_login_build_with_tests_is_one_configure(tmp_path: Path) -> None:
     assert len(_starting(lines, "cmake -S")) == 1
     assert "CECE_BUILD_TESTING" not in "\n".join(lines)
     assert lines[-1].endswith("--target all --parallel 8")
+    assert render_build_finish(config, _CECE) is None
 
 
 def test_esmf_builds_gate_on_the_systems_esmf(ursa: RunConfig, tmp_path: Path) -> None:
@@ -1419,9 +1575,14 @@ def test_build_and_test_stages_start_outside_the_harness_venv(
         tmp_path,
         **{"harness.runtime": "native", "harness.submit_only": False},
     )
+    finish = render_build_finish(compute, _CECE)
+    assert finish is not None
     scripts = {
         "login build": render_stage(Stage.BUILD, _tests_on(tmp_path), _CECE).text,
-        "compute build": render_stage(Stage.BUILD, compute, _CECE).text,
+        "compute build job": render_stage(Stage.BUILD, compute, _CECE).attachments[
+            ".sbatch"
+        ],
+        "compute build finish": finish.text,
         "docker build": render_stage(Stage.BUILD, local, _CECE).text,
         "slurm test stage": render_stage(Stage.TEST, compute, _CECE).text,
         "slurm test job": render_stage(Stage.TEST, compute, _CECE).attachments[

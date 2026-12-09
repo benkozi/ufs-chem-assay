@@ -1,6 +1,6 @@
-"""`ufs-chem-assay cancel`: scancel what is still in the queue — a session's
-driver jobs (its jobs.yaml) or an application's own test job (its
-tests.yaml)."""
+"""`ufs-chem-assay cancel`: cancel what is still running — a task-graph root's
+live Slurm jobs and same-host local workers (`--root-dir`), a session's driver
+jobs (`--output-root`), or an application's own test job (`--tests-root`)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,9 @@ from pathlib import Path
 
 import apptests
 from cli.commands import Subparsers
+from cli.graph import read_graph
+from cli.scheduler import cancel_graph
+from cli.sessions import load_effective
 from jobs import cancel_jobs, read_ledger
 from logs import get_logger
 
@@ -19,12 +22,18 @@ def register(subparsers: Subparsers, name: str) -> None:
     cancel_parser = subparsers.add_parser(
         name,
         help=(
-            "scancel what is still in the Slurm queue: a session's driver jobs "
-            "(--output-root, its jobs.yaml) or an application's own test job "
-            "(--tests-root, its tests.yaml)"
+            "cancel what is still running: a run root's task graph (--root-dir), "
+            "a session's driver jobs (--output-root, its jobs.yaml), or an "
+            "application's own test job (--tests-root, its tests.yaml)"
         ),
     )
     roots = cancel_parser.add_mutually_exclusive_group(required=True)
+    roots.add_argument(
+        "--root-dir",
+        type=Path,
+        default=None,
+        help="the run root holding graph.json (cancels live Slurm jobs and same-host local workers)",
+    )
     roots.add_argument(
         "--output-root",
         type=Path,
@@ -43,14 +52,42 @@ def register(subparsers: Subparsers, name: str) -> None:
     cancel_parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="name the jobs that would be cancelled; cancel nothing",
+        help="name the jobs/workers that would be cancelled; cancel nothing",
     )
 
 
+def _cancel_root(root_dir: Path, *, dry_run: bool) -> int:
+    resolved = root_dir.resolve()
+    try:
+        config = load_effective(resolved)
+        graph = read_graph(resolved)
+    except ValueError as exc:
+        logger.info("%s; nothing to cancel", exc)
+        return 0
+    if graph is None:
+        logger.info("%s: no task graph; nothing to cancel", resolved)
+        return 0
+    slurm_ids, local_ids = cancel_graph(resolved, config, graph, dry_run=dry_run)
+    if not slurm_ids and not local_ids:
+        logger.info("%s: nothing running; nothing to cancel", resolved)
+        return 0
+    verb = "dry run: would cancel" if dry_run else "cancelled"
+    if slurm_ids:
+        logger.info(
+            "%s %s Slurm job(s): %s", verb, len(slurm_ids), ", ".join(slurm_ids)
+        )
+    if local_ids:
+        logger.info(
+            "%s %s local worker(s): %s", verb, len(local_ids), ", ".join(local_ids)
+        )
+    return 0
+
+
 def handler(args: argparse.Namespace) -> int:
-    """scancel a session's jobs — or a tests root's job — still in the
-    queue (one call); a root with no ledger or with nothing queued is a
-    no-op."""
+    """Cancel a run root's active task-graph work, a session's jobs, or a tests
+    root's job; a root with no graph/ledger or nothing running is a no-op."""
+    if args.root_dir is not None:
+        return _cancel_root(args.root_dir, dry_run=args.dry_run)
     if args.tests_root is not None:
         output_root = args.tests_root.resolve()
         try:

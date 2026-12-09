@@ -16,6 +16,9 @@ import pytest
 import yaml
 
 from benchmarks import BENCHMARK_COLUMNS
+from cli.graph import read_graph
+from cli.main import main
+from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR
 
 _RUNNER_ROOT = Path(__file__).resolve().parents[3]  # <repo root>/
 
@@ -597,3 +600,43 @@ def test_dry_run_records_baseline_states_without_syncing(tmp_path: Path) -> None
     assert [b["state"] for b in manifest["baselines"]] == ["would-sync"] * 2
     assert sorted(b["ulid"] for b in manifest["baselines"]) == sorted(_pinned_ulids())
     assert not (tmp_path / "baseline-root").exists()
+
+
+@pytest.mark.parametrize(
+    ("template", "extra_args"),
+    [
+        ("local.yaml", []),
+        ("ursa.yaml", []),
+        (
+            "ursa-kokkos.yaml",
+            ["--toolchain=all", "--stage=source", "--stage=build", "--stage=test"],
+        ),
+        (
+            "ursa-wm.yaml",
+            ["--toolchain=all", "--stage=source", "--stage=build", "--stage=test"],
+        ),
+        (
+            "gaea-c7.yaml",
+            ["--toolchain=all", "--stage=source", "--stage=build", "--stage=test"],
+        ),
+    ],
+)
+def test_shipped_templates_dry_run_graph_matches_rendered_scripts(
+    tmp_path: Path, template: str, extra_args: list[str]
+) -> None:
+    root = tmp_path / "root"
+    rc = main(
+        [
+            "run",
+            f"--config-file={TEMPLATES_DIR / template}",
+            f"--root-dir={root}",
+            "--application=all",
+            *extra_args,
+            "--dry-run",
+        ]
+    )
+    assert rc == 0
+    graph = read_graph(root)
+    assert graph is not None
+    assert graph.dry_run is True
+    assert {p.stem for p in (root / "scripts").glob("*.sh")} == set(graph.nodes)

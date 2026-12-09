@@ -266,11 +266,18 @@ def test_readme_documents_the_new_surfaces() -> None:
         "kokkos-runbook.md",
         "config/ursa-wm.yaml",
         "wm-runbook.md",
+        "graph.json",
+        "concurrency:",
+        "cancel --root-dir",
+        "02-build-finish-",
+        "stage-blocked",
     ):
         assert needle in text, needle
     assert "buid-test-tweaks" not in text
     assert "benkozi/CECE" not in text
     assert "ursa-gcafs-anthro.yaml" not in text  # retired: one Ursa template
+    assert "--not-submitted-ticks" not in text
+    assert "stages.yaml" not in text
 
 
 def test_user_docs_never_say_example() -> None:
@@ -346,7 +353,7 @@ def test_kokkos_runbook_names_scripts_the_template_renders(
 ) -> None:
     # CATChem has two build variants, and a variant is part of a script's
     # name: every script the runbook cites is one a dry run writes.
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     root = tmp_path / "root"
     assert (
         main(
@@ -437,7 +444,7 @@ def test_wm_runbook_names_scripts_the_template_renders(
 ) -> None:
     # Every script the runbook cites is one a dry run of its two commands
     # writes: the standard run, then the one-tree build.
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     root = tmp_path / "root"
     command = [
         "run",

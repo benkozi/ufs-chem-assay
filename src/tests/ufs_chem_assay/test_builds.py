@@ -222,7 +222,7 @@ def test_selected_builds_must_be_variants(tmp_path: Path) -> None:
 def test_an_empty_builds_map_renders_exactly_as_none(
     tmp_path: Path, mocker: MockerFixture, template: str, flags: list[str]
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     raw = yaml.safe_load((TEMPLATES_DIR / template).read_text())
     # An empty map where the template has none; a template's own variants
     # stay (they are not what this compares).
@@ -265,7 +265,7 @@ def test_an_empty_builds_map_renders_exactly_as_none(
 def test_run_renders_one_source_and_a_build_and_test_per_variant(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     path = _kokkos_file(tmp_path)
     root = tmp_path / "root"
     command = ["run", f"--config-file={path}", f"--root-dir={root}"]
@@ -285,6 +285,7 @@ def test_run_renders_one_source_and_a_build_and_test_per_variant(
     scripts = root / "scripts"
     assert sorted(p.name for p in scripts.iterdir()) == [
         "01-source-catchem-oneapi.sh",  # one checkout serves every variant
+        "02-build-catchem-oneapi-compute.sbatch",
         "02-build-catchem-oneapi-compute.sh",
         "02-build-catchem-oneapi-musica.sh",
         "04-test-catchem-oneapi-compute.sbatch",
@@ -294,15 +295,17 @@ def test_run_renders_one_source_and_a_build_and_test_per_variant(
         "run-config.yaml",
     ]
     clone = root / "oneapi" / "CATChem"
-    compute = (scripts / "02-build-catchem-oneapi-compute.sh").read_text()
-    assert ">>> stage: build (catchem, oneapi, compute)" in compute
+    compute_sh = (scripts / "02-build-catchem-oneapi-compute.sh").read_text()
+    assert ">>> stage: build (catchem, oneapi, compute)" in compute_sh
+    assert "sbatch --parsable " in compute_sh
+    compute = (scripts / "02-build-catchem-oneapi-compute.sbatch").read_text()
     assert f"-B {clone}/build-compute " in compute
-    assert "srun " in compute  # the compute variant's build node
     assert "-DCATCHEM_BUILD_MUSICA=OFF" in compute
     assert "login-node finish" not in compute  # MUSICA off: the whole build
     musica = (scripts / "02-build-catchem-oneapi-musica.sh").read_text()
     assert f"-B {clone}/build-musica " in musica
     assert "srun " not in musica
+    assert "sbatch " not in musica
     assert "grep -Eq 'MUSICA found'" in musica
     test = (scripts / "04-test-catchem-oneapi-musica.sh").read_text()
     assert f"[ -f {clone}/build-musica/CTestTestfile.cmake ]" in test
@@ -325,7 +328,7 @@ def test_run_renders_one_source_and_a_build_and_test_per_variant(
 def test_build_narrows_the_variants_run_renders(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     path = _kokkos_file(tmp_path)
     root = tmp_path / "root"
     assert (
@@ -347,6 +350,7 @@ def test_build_narrows_the_variants_run_renders(
     assert names == [
         "02-build-catchem-oneapi-musica.sh",
         "02-build-cece-oneapi.sh",  # no variants: its one build
+        "02-build-finish-cece-oneapi.sh",
         "02-build-kokkos-smoke-oneapi.sh",
     ]
     effective = yaml.safe_load((root / "scripts" / "run-config.yaml").read_text())
@@ -356,7 +360,7 @@ def test_build_narrows_the_variants_run_renders(
 def test_an_unknown_build_name_is_an_error(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     path = _kokkos_file(tmp_path)
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         code = main(
@@ -379,7 +383,7 @@ def test_driver_stages_refuse_an_application_with_variants(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     # A driver session runs against one build; which one is not designed yet.
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     path = run_config_file(
         tmp_path,
         "ursa.yaml",
@@ -441,7 +445,7 @@ def test_the_job_script_and_the_provenance_follow_the_variant(tmp_path: Path) ->
 def test_submit_tests_finds_the_variants_job(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     path = _kokkos_file(tmp_path)
     root = tmp_path / "root"
     stages = ["--stage=build", "--stage=test"]
@@ -515,7 +519,7 @@ def test_evaluate_tests_records_the_variant_of_a_run_in_place(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     # native runtime: the test stage runs ctest in place, then evaluate-tests.
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     login = {
         name: {**overlay, "build_node": "login"}  # type: ignore[dict-item]
         for name, overlay in _BUILDS.items()
@@ -562,100 +566,86 @@ def test_evaluate_tests_records_the_variant_of_a_run_in_place(
 # ── a failure stops only what depends on it ──────────────────────────────
 
 
-def _run_lanes(
-    tmp_path: Path,
-    mocker: MockerFixture,
-    caplog: pytest.LogCaptureFixture,
-    failing: dict[str, int],
-    *stages: str,
-) -> tuple[int, list[str]]:
-    """Run the Ursa template's oneapi toolchain with the named scripts
-    failing (name -> exit code); the scripts that ran, and the status."""
-    ran: list[str] = []
-
-    def bash(path: Path, _logs: Path, **_kw: object) -> int:
-        ran.append(path.name)
-        return failing.get(path.name, 0)
-
-    mocker.patch("cli.commands.run.run_bash", side_effect=bash)
+def _build_lane_graph(tmp_path: Path, mocker: MockerFixture, *stages: str) -> Path:
+    mocker.patch("cli.commands.run.tick_graph")
     path = _kokkos_file(tmp_path)
-    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        code = main(
+    root = tmp_path / "root"
+    assert (
+        main(
             [
                 "run",
                 f"--config-file={path}",
-                f"--root-dir={tmp_path / 'root'}",
+                f"--root-dir={root}",
                 "--application=all",
                 "--toolchain=oneapi",
                 *(f"--stage={stage}" for stage in stages),
             ]
         )
-    return code, ran
-
-
-def test_a_failed_build_skips_only_its_own_tests(
-    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
-) -> None:
-    # The MUSICA build fails: CECE's, CATChem's compute and the smoke
-    # project's tests are still submitted; only the musica tests are not.
-    code, ran = _run_lanes(
-        tmp_path,
-        mocker,
-        caplog,
-        {"02-build-catchem-oneapi-musica.sh": 2},
-        "build",
-        "test",
+        == 0
     )
-    assert code == 2
-    assert ran == [
-        "02-build-cece-oneapi.sh",
-        "02-build-catchem-oneapi-compute.sh",
-        "02-build-catchem-oneapi-musica.sh",  # exit 2
-        "02-build-kokkos-smoke-oneapi.sh",
-        "04-test-cece-oneapi.sh",
-        "04-test-catchem-oneapi-compute.sh",
-        "04-test-kokkos-smoke-oneapi.sh",
-    ]
+    return root
+
+
+def test_a_failed_build_blocks_only_its_own_tests(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    from cli.graph import NodeState, read_graph, write_graph
+    from cli.scheduler import reconcile_graph
+    from cli.sessions import load_effective
+
+    root = _build_lane_graph(tmp_path, mocker, "build", "test")
+    graph = read_graph(root)
+    assert graph is not None
+    graph.nodes["02-build-catchem-oneapi-musica"].state = NodeState.FAILED
+    graph.nodes["02-build-catchem-oneapi-musica"].exit_status = 2
+    write_graph(root, graph)
+    reconcile_graph(root, load_effective(root), graph)
+    assert graph.nodes["04-test-catchem-oneapi-musica"].state is NodeState.BLOCKED
     assert (
-        "skipped 04-test-catchem-oneapi-musica.sh: "
-        "02-build-catchem-oneapi-musica.sh failed (exit 2)"
-    ) in caplog.text
-    assert "oneapi: failed at 02-build-catchem-oneapi-musica.sh (exit 2)" in caplog.text
-
-
-def test_a_failed_clone_skips_every_build_of_that_application(
-    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
-) -> None:
-    code, ran = _run_lanes(
-        tmp_path,
-        mocker,
-        caplog,
-        {"01-source-catchem-oneapi.sh": 128},
-        "source",
-        "build",
-        "test",
+        graph.nodes["04-test-catchem-oneapi-musica"].blocked_by
+        == "02-build-catchem-oneapi-musica"
     )
-    assert code == 128
-    assert not [name for name in ran if "catchem" in name and "source" not in name]
-    assert "04-test-cece-oneapi.sh" in ran
-    assert "04-test-kokkos-smoke-oneapi.sh" in ran
+    assert graph.nodes["04-test-cece-oneapi"].state is NodeState.PENDING
+    assert graph.nodes["04-test-catchem-oneapi-compute"].state is NodeState.PENDING
+    assert graph.nodes["04-test-kokkos-smoke-oneapi"].state is NodeState.PENDING
 
 
-def test_every_failure_is_reported_and_the_first_is_the_status(
-    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+def test_a_failed_clone_blocks_every_build_of_that_application(
+    tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    code, ran = _run_lanes(
-        tmp_path,
-        mocker,
-        caplog,
-        {"02-build-cece-oneapi.sh": 3, "04-test-catchem-oneapi-compute.sh": 1},
-        "build",
-        "test",
-    )
-    assert code == 3
-    assert "04-test-cece-oneapi.sh" not in ran
-    assert "04-test-catchem-oneapi-musica.sh" in ran
-    assert (
-        "oneapi: failed at 02-build-cece-oneapi.sh (exit 3), "
-        "04-test-catchem-oneapi-compute.sh (exit 1)"
-    ) in caplog.text
+    from cli.graph import NodeState, read_graph, write_graph
+    from cli.scheduler import reconcile_graph
+    from cli.sessions import load_effective
+
+    root = _build_lane_graph(tmp_path, mocker, "source", "build", "test")
+    graph = read_graph(root)
+    assert graph is not None
+    graph.nodes["01-source-catchem-oneapi"].state = NodeState.FAILED
+    graph.nodes["01-source-catchem-oneapi"].exit_status = 128
+    write_graph(root, graph)
+    reconcile_graph(root, load_effective(root), graph)
+    for node_id, node in graph.nodes.items():
+        if "catchem" in node_id and "source" not in node_id:
+            assert node.state is NodeState.BLOCKED
+            assert node.blocked_by == "01-source-catchem-oneapi"
+    assert graph.nodes["04-test-cece-oneapi"].state is NodeState.PENDING
+    assert graph.nodes["04-test-kokkos-smoke-oneapi"].state is NodeState.PENDING
+
+
+def test_unrelated_failures_block_only_their_own_downstream(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    from cli.graph import NodeState, read_graph, write_graph
+    from cli.scheduler import reconcile_graph
+    from cli.sessions import load_effective
+
+    root = _build_lane_graph(tmp_path, mocker, "build", "test")
+    graph = read_graph(root)
+    assert graph is not None
+    graph.nodes["02-build-cece-oneapi"].state = NodeState.FAILED
+    graph.nodes["04-test-catchem-oneapi-compute"].state = NodeState.FAILED
+    write_graph(root, graph)
+    reconcile_graph(root, load_effective(root), graph)
+    assert graph.nodes["04-test-cece-oneapi"].state is NodeState.BLOCKED
+    assert graph.nodes["04-test-catchem-oneapi-musica"].state is NodeState.PENDING
+    assert graph.nodes["04-test-kokkos-smoke-oneapi"].state is NodeState.PENDING

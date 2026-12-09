@@ -111,11 +111,11 @@ class Conventions(StrictModel):
         "run-config.yaml",
         description="The effective run config `run` writes beside the rendered stage scripts",
     )
-    stage_record: str = Field(
-        "stages.yaml",
+    task_graph: str = Field(
+        "graph.json",
         description=(
-            "Written beside the effective config by `run`: the latest outcome of every "
-            "stage script it ran or skipped, which `report` and `watch` read"
+            "Written at <root_dir>/graph.json by `run`: the persisted DAG task "
+            "graph and node outcomes"
         ),
     )
 

@@ -11,6 +11,7 @@ import yaml
 
 from cli import transfers
 from cli.commands import Subparsers
+from cli.graph import read_graph
 from cli.run_config import HARNESS_ROOT
 from cli.run_report import (
     DEFAULT_TAIL,
@@ -29,16 +30,17 @@ from cli.selectors import (
     toolchain_configs,
 )
 from cli.sessions import (
+    all_nodes,
     configured_lanes,
     configured_sessions,
     configured_tests,
+    harness_node,
     lane_outcomes,
     load_effective,
     session_started,
     stage_summaries,
     tests_started,
 )
-from cli.stage_outcomes import read_stage_record
 from logs import as_command, get_logger, log_to_file
 from models.conventions import CONVENTIONS
 
@@ -222,9 +224,11 @@ def handler(args: argparse.Namespace) -> int:
             sessions = selected_sessions(config, args.session)
             builds = toolchain_configs(config, args.toolchain)
             check_builds(config, applications, args.build)
-            record = read_stage_record(root_dir / "scripts")
+            graph = read_graph(root_dir)
+            nodes = all_nodes(graph)
+            dry_run = graph.dry_run if graph is not None else False
             stages = stage_summaries(
-                record,
+                graph,
                 [
                     lane
                     for build in builds
@@ -241,7 +245,7 @@ def handler(args: argparse.Namespace) -> int:
                     t
                     for build in builds
                     for t in configured_tests(build, applications, args.build)
-                    if tests_started(config, record, t)
+                    if tests_started(config, graph, t)
                 ]
             )
         except ValueError as exc:
@@ -256,12 +260,14 @@ def handler(args: argparse.Namespace) -> int:
                     toolchain=w.toolchain,
                     logs_dir=root_dir / "logs",
                     tail=args.tail,
+                    node=harness_node(graph, w.toolchain, w.application, w.session),
+                    all_nodes=nodes,
                 )
                 for build in builds
                 for w in configured_sessions(
                     build, applications, sessions, root_dir / "scripts"
                 )
-                if session_started(config, record, w)
+                if session_started(config, graph, w)
             ]
         try:
             tests = [
@@ -271,7 +277,9 @@ def handler(args: argparse.Namespace) -> int:
                     toolchain=t.toolchain,
                     build=t.build,
                     tail=args.tail,
-                    lane=lane_outcomes(record, t.toolchain, t.application, t.build),
+                    lane=lane_outcomes(graph, t.toolchain, t.application, t.build),
+                    all_nodes=nodes,
+                    dry_run=dry_run,
                     capture=args.capture,
                 )
                 for t in watched_tests

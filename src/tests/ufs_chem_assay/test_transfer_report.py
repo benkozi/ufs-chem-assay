@@ -16,8 +16,16 @@ import yaml
 from pytest_mock import MockerFixture
 
 from applications.base import Stage
+from cli.graph import (
+    GraphNode,
+    NodeKind,
+    NodeRole,
+    NodeState,
+    TaskGraph,
+    read_graph,
+    write_graph,
+)
 from cli.main import main
-from cli.stage_outcomes import StageOutcome, StageState, record_outcome
 from jobs import TestJob, TestProvenance
 from platforms import Platform, Runtime
 from tests.ufs_chem_assay.test_tests_watch import (
@@ -37,34 +45,55 @@ from tests.ufs_chem_assay.test_tests_watch import (
 _T0 = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
 
 
-def _outcome(
+def _set_node(
     root: Path,
-    script: str,
+    node_id: str,
+    role: NodeRole,
     stage: Stage,
     *,
     run_id: str = "01JRUN1",
-    state: StageState = StageState.PASSED,
-    log: str | None = None,
+    state: NodeState = NodeState.PASSED,
+    log: Path | None = None,
     started_at: datetime = _T0,
+    replace_graph_run: bool = False,
 ) -> None:
-    record_outcome(
-        root / "scripts",
-        StageOutcome(
-            script=script,
-            stage=stage,
-            application="cece",
-            toolchain=None,
-            build=None,
-            session=None,
-            state=state,
-            exit_status=0 if state is StageState.PASSED else 2,
-            started_at=started_at,
-            finished_at=started_at,
-            log=None if log is None else root / "logs" / log,
-            cause=None,
-            run_id=run_id,
-        ),
+    graph = read_graph(root)
+    assert graph is not None
+    graph.dry_run = False
+    node = GraphNode(
+        id=node_id,
+        script=f"{node_id}.sh",
+        role=role,
+        stage=stage,
+        application="cece",
+        toolchain=None,
+        build=None,
+        session=None,
+        kind=NodeKind.LOCAL,
+        state=state,
+        exit_status=0 if state is NodeState.PASSED else 2,
+        started_at=started_at,
+        finished_at=started_at,
+        log=log,
+        run_id=run_id,
     )
+    if replace_graph_run:
+        previous = {
+            nid: n
+            for nid, n in {**graph.previous_nodes, **graph.nodes}.items()
+            if nid != node_id
+        }
+        graph = TaskGraph(
+            run_id=run_id,
+            created_at=started_at,
+            dry_run=False,
+            nodes={node_id: node},
+            previous_nodes=previous,
+        )
+    else:
+        graph.run_id = run_id
+        graph.nodes[node_id] = node
+    write_graph(root, graph)
 
 
 def _root(
@@ -87,9 +116,25 @@ def _root(
     root = _render(tmp_path / name, mocker, {**_TESTS_ENABLED, **(overrides or {})})
     (root / "logs").mkdir(exist_ok=True)
     (root / "logs" / "02-build-cece-1.log").write_text("configuring\nbuilt\n")
-    _outcome(root, "01-source-cece.sh", Stage.SOURCE)
-    _outcome(root, "02-build-cece.sh", Stage.BUILD, log="02-build-cece-1.log")
-    _outcome(root, "04-test-cece.sh", Stage.TEST)
+    write_graph(
+        root,
+        TaskGraph(run_id="01JRUN1", created_at=_T0, dry_run=False, nodes={}),
+    )
+    _set_node(root, "01-source-cece", NodeRole.SOURCE, Stage.SOURCE)
+    _set_node(
+        root,
+        "02-build-cece",
+        NodeRole.BUILD,
+        Stage.BUILD,
+        log=root / "logs" / "02-build-cece-1.log",
+    )
+    _set_node(
+        root,
+        "04-test-cece",
+        NodeRole.TEST,
+        Stage.TEST,
+        log=root / "tests" / "cece" / f"tests-{job_id}.out",
+    )
     _submitted(
         root,
         job_id,
@@ -119,6 +164,8 @@ def _payload(root: Path, name: str, *, zipped: bool = False) -> Path:
     payload = root.parent / name
     for part in ("scripts", "logs", "tests"):
         shutil.copytree(root / part, payload / part)
+    if (root / "graph.json").is_file():
+        shutil.copy2(root / "graph.json", payload / "graph.json")
     shutil.rmtree(root)
     if not zipped:
         return payload
@@ -193,14 +240,16 @@ def test_a_failed_stages_log_is_read_from_the_payload(
 ) -> None:
     root = _root(tmp_path, mocker, "a", _PASSING, failed=False)
     (root / "logs" / "02-build-cece-2.log").write_text("configuring\nerror: no ESMF\n")
-    _outcome(
+    _set_node(
         root,
-        "02-build-cece.sh",
+        "02-build-cece",
+        NodeRole.BUILD,
         Stage.BUILD,
         run_id="01JRUN2",
-        state=StageState.FAILED,
-        log="02-build-cece-2.log",
+        state=NodeState.FAILED,
+        log=root / "logs" / "02-build-cece-2.log",
         started_at=_T0 + timedelta(hours=1),
+        replace_graph_run=True,
     )
     payload = _payload(root, "p")
     messages = _report(caplog, f"--transfer={payload}", expect=1)
@@ -505,12 +554,14 @@ def test_against_flags_an_earlier_payload_that_did_not_run_the_root(
     old_root = _root(
         tmp_path, mocker, "old", _PASSING, failed=False, run_id="01JOLD", job_id="4100"
     )
-    _outcome(
+    _set_node(
         old_root,
-        "02-build-cece.sh",
+        "02-build-cece",
+        NodeRole.BUILD,
         Stage.BUILD,
         run_id="01JRUN2",
         started_at=_T0 + timedelta(hours=1),
+        replace_graph_run=True,
     )
     old = _payload(old_root, "old-payload")
     new = _payload(
@@ -560,10 +611,10 @@ def test_payloads_that_lack_things_are_still_read_and_compared(
     new = _payload(
         _root(tmp_path, mocker, "new", _PASSING, failed=False), "new-payload"
     )
-    # The newer payload: no stage record (nothing says which run was last),
-    # a run twice as long with twice the memory, and a second tests root
-    # whose ledger cannot be read.
-    (new / "scripts" / "stages.yaml").unlink()
+    # The newer payload: no task graph (pre-DAG payload: nothing says which run
+    # was last, 0 stages), a run twice as long with twice the memory, and a
+    # second tests root whose ledger cannot be read.
+    (new / "graph.json").unlink()
     rows = new / "tests" / "cece" / "benchmarks.csv"
     rows.write_text(
         rows.read_text().replace(",60.0,", ",120.0,").replace(",1000,", ",2000,")

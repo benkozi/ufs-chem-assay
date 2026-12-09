@@ -4,6 +4,8 @@
 # host). Runs as shipped from the checkout (`--application` is required: name
 # one or more applications, e.g. `cece`, `monetio`, `"monetio cece"`, or `all`):
 #   ufs-chem-assay run --config-file=config/local.yaml --application cece [--dry-run]
+# Stages render to <root_dir>/scripts/ and <root_dir>/graph.json; `run --watch`
+# (or `ufs-chem-assay watch`) drives the task graph to completion.
 # Every key is listed; command-line overrides change any of them:
 #   --override harness:suite_config=exhaustive-maccity-run-only-suite.yaml applications:cece:ref=develop
 # To run the AERONET suite natively against `<root_dir>/monetio`:
@@ -100,5 +102,8 @@ harness:
   suite_config_search_path: []  # ASSAY_SUITE_CONFIG_SEARCH_PATH
 slurm:  # direct execution
 toolchains: {}  # named compiler suites (`run --toolchain`); none locally: the image is the toolchain
+concurrency:  # task-graph concurrency caps for `run` and `watch` (<root_dir>/graph.json)
+  local: 1  # max concurrent local stage workers (default 1)
+  qos: {}  # optional per-Slurm-QOS cap (unused locally)
 uv:
   cache_dir:

@@ -255,14 +255,14 @@ def test_module_init_follows_the_platform() -> None:
 def test_build_placement_defaults_to_the_login_node() -> None:
     for name in ("ursa.yaml", "local.yaml"):
         config = load_run_config(TEMPLATES_DIR / name)
+        assert not hasattr(config, "build_launcher")
         for section in config.applications.values():
             assert section.build_node is BuildNode.LOGIN
             assert section.build_minutes == 10
             assert section.tests.enabled is False
-            assert config.build_launcher(section, cpus=8) == []
 
 
-def test_compute_build_launcher_is_the_slurm_sections_srun(tmp_path: Path) -> None:
+def test_compute_build_uses_slurm_job_args_not_build_launcher(tmp_path: Path) -> None:
     path = run_config_file(
         tmp_path,
         overrides={
@@ -274,21 +274,12 @@ def test_compute_build_launcher_is_the_slurm_sections_srun(tmp_path: Path) -> No
     config = load_run_config(path)
     section = config.applications["cece"]
     assert section.build_node is BuildNode.COMPUTE
-    assert config.build_launcher(section, cpus=6) == [
-        "srun",
-        "-A",
-        "epic",
-        "-q",
-        "debug",
-        "-p",
-        "u1-compute",
-        "--clusters=c6",
-        "--mem=0",
-        "--nodes=1",
-        "--ntasks=1",
-        "--cpus-per-task=6",
-        "--time=15",
-    ]
+    assert config.slurm is not None
+    assert not hasattr(config, "build_launcher")
+    assert not hasattr(config.slurm, "build_launcher")
+    assert config.slurm.job_args(ntasks=1, cpus=6) == (
+        "-A epic -q debug -p u1-compute -N 1 -n 1 -c 6 --clusters=c6 --mem=0"
+    )
 
 
 def test_compute_build_needs_the_slurm_runtime(tmp_path: Path) -> None:
@@ -1109,3 +1100,39 @@ def test_cece_tests_are_judged_by_the_definitions_cmake_keeps() -> None:
         "-DCMAKE_BUILD_TYPE=Release", "-DENABLE_ESMF=ON", "-DCMAKE_BUILD_TYPE=Debug"
     )
     assert restored.runtime_problems(Runtime.SLURM) == []
+
+
+def test_concurrency_defaults_and_overrides(tmp_path: Path) -> None:
+    from cli.run_config import ConcurrencySection
+
+    assert ConcurrencySection().local == 1
+    assert ConcurrencySection().qos == {}
+
+    path = run_config_file(tmp_path)
+    config = load_run_config(path)
+    assert config.concurrency.local == 1
+    assert config.concurrency.qos == {}
+
+    overridden = load_run_config(
+        path,
+        overrides=["concurrency:local=2", "concurrency:qos:debug=3"],
+    )
+    assert overridden.concurrency.local == 2
+    assert overridden.concurrency.qos == {"debug": 3}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "needle"),
+    [
+        ({"concurrency.local": 0}, "greater than 0"),
+        ({"concurrency.qos": {"": 1}}, "blank"),
+        ({"concurrency.qos": {"   ": 1}}, "blank"),
+        ({"concurrency.qos": {"debug": 0}}, "positive"),
+    ],
+)
+def test_concurrency_rejects_invalid_values(
+    tmp_path: Path, overrides: dict[str, object], needle: str
+) -> None:
+    path = run_config_file(tmp_path, overrides=overrides)
+    with pytest.raises(ValidationError, match=needle):
+        load_run_config(path)

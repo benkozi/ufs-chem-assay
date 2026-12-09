@@ -41,7 +41,7 @@ def _config(tmp_path: Path, transfer: bool = True) -> Path:
 def root(tmp_path: Path, mocker: MockerFixture) -> Path:
     """A root a run rendered (its scripts, records and transcript), with a
     tests root, a CMake cache, and a source file that is not evidence."""
-    mocker.patch("cli.commands.run.run_bash", return_value=0)
+    mocker.patch("cli.commands.run.tick_graph")
     assert main(["run", f"--config-file={_config(tmp_path)}", "--dry-run"]) == 0
     root = tmp_path / "root"
     tests = root / "oneapi" / "tests" / "catchem" / "compute"
@@ -93,6 +93,7 @@ def test_the_evidence_is_copied_with_the_report(
     assert sorted(p.name for p in (tmp_path / "transfer").iterdir()) == ["assay-x.zip"]
     files = _members(archive)
     assert "scripts/run-config.yaml" in files
+    assert "graph.json" in files
     assert any(
         re.fullmatch(r"scripts/\d\d-build-catchem-oneapi-compute\.sh", f) for f in files
     )
@@ -209,7 +210,7 @@ def test_a_root_without_toolchains_is_archived_from_its_own_layout(
     data = yaml.safe_load(config.read_text())
     data["transfer_dir"] = str(tmp_path / "transfer")
     config.write_text(yaml.safe_dump(data, sort_keys=False))
-    mocker.patch("cli.commands.run.run_bash", return_value=0)
+    mocker.patch("cli.commands.run.tick_graph")
     assert main(["run", f"--config-file={config}", "--dry-run"]) == 0
     (root / "tests" / "cece").mkdir(parents=True)
     (root / "tests" / "cece" / "tests.yaml").write_text("{}\n")

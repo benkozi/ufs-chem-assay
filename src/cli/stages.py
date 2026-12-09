@@ -29,6 +29,8 @@ from applications.base import (
     Application,
     ApplicationRunSection,
     ApplicationSettings,
+    BuildNode,
+    CMakeRunSection,
     RunConfigView,
     Stage,
     TestPlan,
@@ -46,6 +48,7 @@ from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from platforms import Runtime
 from runner import (
+    BUILD_TEMPLATE_PATH,
     TESTS_TEMPLATE_PATH,
     docker_prefix,
     render_job_script,
@@ -55,6 +58,7 @@ from settings import Settings
 
 _DRIVER_COMBOS = "src/tests/test_driver_combos.py"
 _SHEBANG = "#!/bin/bash"
+BUILD_OK_MARKER: str = ".assay-build-ok"
 
 # Harness settings that the harness: section does not mirror one-to-one:
 # top-level keys, the baselines: section, and the slurm/env-derived ones.
@@ -192,6 +196,52 @@ class OfflineBuild(StrictModel):
     finish_note: str = Field(description="One line for the log: what the finish adds")
 
 
+def _cmake_body(
+    config: RunConfigView,
+    section: ApplicationRunSection,
+    *,
+    module_dir: Path,
+    source: Path,
+    build: Path,
+    cmake_args: list[str],
+    targets: list[str],
+    build_jobs: int,
+    gates: list[str],
+    default_probe: str,
+    log_name: str,
+    prepare: list[str] | None = None,
+    pre_configure: list[str] | None = None,
+) -> list[str]:
+    """Shared shell lines for CMake setup, configure, gates, and parallel build."""
+    log = build / log_name
+    # The toolchain's MPI launcher last, as the shell words they are
+    # (one resolves a path where this line runs): never quoted here.
+    command = " ".join(
+        [
+            f"cmake -S {q(source)} -B {q(build)}",
+            *(q(arg) for arg in cmake_args),
+            *config.mpi_configure_args(),
+        ]
+    )
+    compile_targets = " ".join(
+        [
+            f"cmake --build {q(build)}",
+            *(f"--target {q(target)}" for target in targets),
+            f"--parallel {build_jobs}",
+        ]
+    )
+    return [
+        *module_block(config, module_dir, section),
+        toolchain_probe(section, default_probe),
+        f"mkdir -p {q(build)}",
+        *(prepare or []),
+        *(pre_configure or []),
+        f"{command} 2>&1 | tee {q(log)}",
+        *gates,
+        compile_targets,
+    ]
+
+
 def cmake_stage(
     config: RunConfigView,
     section: ApplicationRunSection,
@@ -207,78 +257,75 @@ def cmake_stage(
     offline: OfflineBuild | None = None,
     prepare: list[str] | None = None,
 ) -> list[str]:
-    """The build stage of a CMake application, in the three shapes of
-    build_node. Always first: the node, the module block (`module_dir` is
-    the checkout whose own modulefiles are the default path), the toolchain
-    probe, the build directory, and `prepare`: the application's own lines
-    for the environment the configure and the build run in (they come after
-    the module load, so they can undo what it exported, and the compute
-    node's srun steps inherit them). Then, on the login node: one configure with
-    `cmake_args`, teed to <build>/configure.log, the `gates` (shell lines
-    over that log), the build. On a compute node: the configure and the
-    build as two srun steps (two allocations, never one spanning both) in
-    the module environment this shell loaded, with `offline.args` when the
-    application must turn something off to configure without a network —
-    and, with tests enabled, the login-node finish: `offline.finish_args`
-    into the same build directory, the gates again, a build reusing the
-    compute-built objects. Without `offline` the compute build is the whole
-    build: nothing differs between the nodes."""
-    log = build / "configure.log"
-    launcher = config.build_launcher(section, cpus=build_jobs)
-    prefix = "".join(f"{q(part)} " for part in launcher)
-
-    def configure(args: list[str]) -> list[str]:
-        # The toolchain's MPI launcher last, as the shell words they are
-        # (one resolves a path where this line runs): never quoted here.
-        command = " ".join(
-            [
-                f"cmake -S {q(source)} -B {q(build)}",
-                *(q(arg) for arg in args),
-                *config.mpi_configure_args(),
-            ]
-        )
-        return [f"{command} 2>&1 | tee {q(log)}", *gates]
-
-    compile_targets = " ".join(
-        [
-            f"cmake --build {q(build)}",
-            *(f"--target {q(target)}" for target in targets),
-            f"--parallel {build_jobs}",
-        ]
+    """The build stage of a CMake application: on the login node, one
+    configure with `cmake_args`, teed to <build>/configure.log, the `gates`,
+    and the build. On a compute node (rendered into its own `.sbatch` job by
+    `render_stage`), the same pure shell lines without `srun` prefixes, using
+    `offline.args` when the application must turn something off to configure
+    without a network (a two-phase login-node finish, if any, is rendered
+    separately via `cmake_finish_lines` / `render_build_finish`)."""
+    compute = (
+        config.runtime is Runtime.SLURM and section.build_node is BuildNode.COMPUTE
     )
-    setup = [
-        *module_block(config, module_dir, section),
-        toolchain_probe(section, default_probe),
-        f"mkdir -p {q(build)}",
-        *(prepare or []),
-    ]
-    if not launcher:
-        return [
-            f"echo {q('build node: login')}",
-            *setup,
-            *configure(cmake_args),
-            compile_targets,
-        ]
-    finish = offline is not None and section.tests.enabled
-    where = f"build node: compute ({' '.join(launcher)})"
-    probe_configure, *probe_gates = configure(
-        cmake_args if offline is None else offline.args
+    banner = "build node: compute" if compute else "build node: login"
+    active_args = cmake_args if not compute or offline is None else offline.args
+    pre_configure = (
+        [f"echo {q(offline.note)}"] if compute and offline is not None else None
     )
-    lines = [
-        f"echo {q(where + (', then login (tests)' if finish else ''))}",
-        *setup,
-        *([] if offline is None else [f"echo {q(offline.note)}"]),
-        f"{prefix}{probe_configure}",
-        *probe_gates,
-        f"{prefix}{compile_targets}",
+    return [
+        f"echo {q(banner)}",
+        *_cmake_body(
+            config,
+            section,
+            module_dir=module_dir,
+            source=source,
+            build=build,
+            cmake_args=active_args,
+            targets=targets,
+            build_jobs=build_jobs,
+            gates=gates,
+            default_probe=default_probe,
+            log_name="configure.log",
+            prepare=prepare,
+            pre_configure=pre_configure,
+        ),
     ]
-    if offline is not None and finish:
-        lines += [
-            f"echo {q(offline.finish_note)}",
-            *configure(offline.finish_args),
-            compile_targets,
-        ]
-    return lines
+
+
+def cmake_finish_lines(
+    config: RunConfigView,
+    section: ApplicationRunSection,
+    *,
+    module_dir: Path,
+    source: Path,
+    build: Path,
+    targets: list[str],
+    build_jobs: int,
+    gates: list[str],
+    default_probe: str,
+    offline: OfflineBuild,
+    prepare: list[str] | None = None,
+) -> list[str]:
+    """Login-node finish after an offline compute-node build: re-configure
+    into the same build directory with `offline.finish_args` teed to
+    `<build>/configure-finish.log`, check `gates`, and compile `targets`."""
+    return [
+        f"echo {q(offline.finish_note)}",
+        *_cmake_body(
+            config,
+            section,
+            module_dir=module_dir,
+            source=source,
+            build=build,
+            cmake_args=offline.finish_args,
+            targets=targets,
+            build_jobs=build_jobs,
+            gates=gates,
+            default_probe=default_probe,
+            log_name="configure-finish.log",
+            prepare=prepare,
+        ),
+    ]
 
 
 def ctest_plan(tests: TestsSection, junit: str, build_dir: str = "build") -> TestPlan:
@@ -436,8 +483,8 @@ def modulefiles_lines(config: RunConfig) -> list[str]:
 def _source(
     config: RunConfig, app: Application, section: ApplicationRunSection
 ) -> list[str]:
-    """The source stage: the toolchain's modulefiles first (any application's
-    source stage can then run alone), then the adapter's own lines."""
+    """The source stage: verify modulefiles_repo does not collide with this
+    checkout, then return the adapter's own source lines."""
     directory = config.modulefiles_dir
     if directory is not None and directory == config.checkout_dir(app):
         raise ValueError(
@@ -445,7 +492,48 @@ def _source(
             f"{directory} is also the checkout of {app.name}; the modulefiles "
             "are a sparse checkout of one directory and cannot share it"
         )
-    return [*modulefiles_lines(config), *app.stage_lines(Stage.SOURCE, config, section)]
+    return app.stage_lines(Stage.SOURCE, config, section)
+
+
+def render_modulefiles(config: RunConfig) -> ShellScript | None:
+    """Stand-alone script that fetches a toolchain's `modulefiles_repo`:
+    None when the config has no toolchain or no `modulefiles_repo`."""
+    if config.toolchain is None or config.modulefiles_repo is None:
+        return None
+    lines = [
+        _SHEBANG,
+        "set -euo pipefail",
+        f'echo ">>> stage: modulefiles ({config.toolchain})"',
+        *modulefiles_lines(config),
+    ]
+    return ShellScript(
+        name=f"modulefiles-{config.toolchain}",
+        text="\n".join(lines) + "\n",
+    )
+
+
+def render_build_finish(config: RunConfig, app: Application) -> ShellScript | None:
+    """Login-node finish script for a two-phase compute build (e.g. CECE's
+    test stack); None when the application has no finish lines for `config`."""
+    section = config.applications[app.name]
+    body = app.build_finish_lines(config, section)
+    if not body:
+        return None
+    parts = ["build-finish", app.name, config.toolchain, section.build_name]
+    name = "-".join(part for part in parts if part is not None)
+    who = app.name
+    if config.toolchain is not None:
+        who = f"{who}, {config.toolchain}"
+    if section.build_name is not None:
+        who = f"{who}, {section.build_name}"
+    lines = [
+        _SHEBANG,
+        "set -euo pipefail",
+        f'echo ">>> stage: build-finish ({who})"',
+        *HARNESS_VENV_OFF,
+        *body,
+    ]
+    return ShellScript(name=name, text="\n".join(lines) + "\n")
 
 
 def clean_python_env(
@@ -849,6 +937,55 @@ def _test(
     return lines, {}
 
 
+def _build(
+    config: RunConfig, app: Application, section: ApplicationRunSection, name: str
+) -> tuple[list[str], dict[str, str]]:
+    """The build stage's body and attachments: on a login node (or non-Slurm
+    runtime), the adapter's lines directly; on a compute node under Slurm,
+    the adapter's lines rendered as a pure-node `.sbatch` attachment and a
+    thin manual-submission wrapper as the `.sh` body."""
+    body = app.stage_lines(Stage.BUILD, config, section)
+    if (
+        config.runtime is not Runtime.SLURM
+        or section.build_node is not BuildNode.COMPUTE
+    ):
+        return body, {}
+    assert config.slurm is not None, "slurm runtime needs a slurm: section"
+    cpus = section.build_jobs if isinstance(section, CMakeRunSection) else 1
+    stem = f"{SCRIPT_INDEX[Stage.BUILD]:02d}-{name}"
+    logs_dir = config.root_dir / "logs"
+    scripts_dir = config.root_dir / "scripts"
+    checkout = config.checkout_dir(app)
+    job = render_job_script(
+        job_name="-".join(
+            part
+            for part in (
+                HARNESS_NAME,
+                "build",
+                app.name,
+                config.toolchain,
+                section.build_name,
+            )
+            if part is not None
+        ),
+        out_path=logs_dir / f"{stem}-%j.log",
+        root_dir=checkout,
+        minutes=section.build_minutes,
+        directives=sbatch_directives(config.slurm.job_args(ntasks=1, cpus=cpus)),
+        module_lines=HARNESS_VENV_OFF,
+        env={},
+        command="\n".join(body),
+        srun_args="",
+        template_text=BUILD_TEMPLATE_PATH.read_text(),
+        extra={"marker_path": q(checkout / section.build_dirname / BUILD_OK_MARKER)},
+    )
+    wrapper = [
+        f"mkdir -p {q(checkout)} {q(logs_dir)}",
+        f"sbatch --parsable {q(scripts_dir / f'{stem}.sbatch')}",
+    ]
+    return wrapper, {".sbatch": job}
+
+
 def _required_session(
     config: RunConfig, session: ResolvedSession | None
 ) -> ResolvedSession:
@@ -917,8 +1054,8 @@ def render_stage(
         body = _source(config, app, section)
         name = stage_name(stage, app.name, config.toolchain, build=section.build_name)
     else:
-        body = app.stage_lines(stage, config, section)
         name = stage_name(stage, app.name, config.toolchain, build=section.build_name)
+        body, attachments = _build(config, app, section, name)
     if config.toolchain is not None:
         who = f"{who}, {config.toolchain}"
     if section.build_name is not None:

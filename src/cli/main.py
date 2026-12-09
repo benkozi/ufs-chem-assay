@@ -1,24 +1,29 @@
 """The harness CLI.
 
 `ufs-chem-assay run --config-file=X [--session NAME ...] [--override
-K:P=V ...] [--watch]`: render the stage scripts for the selected
-applications (the flags, else the file's selected_* keys, else every one) —
-per session for the harness and resume stages — and run them in order
-with bash, on this node; with --watch, then watch the root. A run config
-may `extends:` another. Under the slurm runtime the harness stage's
-pytest session submits every driver job at once and, with
-harness.submit_only, stops; the resume stage (rendered beside it,
-executed under --stage resume) evaluates the finished jobs.
+K:P=V ...] [--watch]`: render the stage scripts and persisted DAG task graph
+(`<root_dir>/graph.json`) for the selected applications (the flags, else the
+file's selected_* keys, else every one) — per session for the harness and
+resume stages — start the initial ready wave (detached local workers and/or
+Slurm batch jobs), and return; with --watch, drive the graph to completion
+under `watch`. A run config may `extends:` another. Under the slurm runtime
+the harness stage's pytest session submits every driver job at once and, with
+harness.submit_only, stops; the resume stage (rendered beside it) evaluates
+the finished jobs once `watch` observes them leave the queue.
 
-`ufs-chem-assay watch [--root-dir DIR] [--session NAME ...] [--interval S]
-[--once]`: the loop over the last `run`'s submit-only sessions — poll
-Slurm, run each session's resume script when its jobs are done, exit with
-the sessions' statuses. `ufs-chem-assay cancel --output-root PATH`:
-scancel a session's jobs still queued (cli/watch.py). `ufs-chem-assay
-report [--root-dir DIR | --output-root PATH] [--session NAME ...] [--tail N]
-[--write PATH] [--quiet]`: the rollup of what the sessions left behind —
-states, test counts, one block per issue with the paths to open — from the
-files alone, exit 1 when anything is wrong (cli/run_report.py).
+`ufs-chem-assay watch [--root-dir DIR] [--application NAME ...]
+[--toolchain NAME ...] [--build NAME ...] [--session NAME ...]
+[--only sessions|tests] [--interval S] [--once]`: drive `<root_dir>/graph.json`
+until every targeted node settles — reap detached local workers, poll Slurm
+once per cluster, start ready downstream nodes within concurrency caps,
+evaluate finished test jobs in-process, run resume scripts, and log the run
+report. `ufs-chem-assay cancel (--root-dir DIR | --output-root PATH |
+--tests-root PATH)`: cancel every live Slurm job and same-host local worker in
+`graph.json`, or scancel a single session's or test run's jobs. `ufs-chem-assay
+report [--root-dir DIR | --output-root PATH | --transfer PATH] [--session NAME ...]
+[--tail N] [--write PATH] [--quiet]`: the rollup of what the graph, sessions,
+and test runs left behind — from the files alone, exit 1 when anything is
+wrong (cli/run_report.py).
 
 `ufs-chem-assay submit-tests --application NAME [--root-dir DIR]
 [--resubmit]` and `evaluate-tests --application NAME [--root-dir DIR]

@@ -6,13 +6,15 @@
 # The standard run is the two models, the three build-and-test stages for every toolchain:
 #   ufs-chem-assay run --config-file=config/ursa-wm.yaml --application "cece catchem" \
 #     --toolchain all --stage source --stage build --stage test [--dry-run]
-#   ufs-chem-assay watch --only tests  # evaluates each test job when it leaves the queue
+#   ufs-chem-assay watch --only tests  # drives the task graph and evaluates each test job
 #   ufs-chem-assay report --only tests
 # Then both models as subdirectories of one CMake tree, the way the weather model adds its components, from the
 # checkouts and the fetched sources the standard run left:
 #   ufs-chem-assay run --config-file=config/ursa-wm.yaml --application wm-tree --toolchain all --stage build
 # Each toolchain is its own build under <root_dir>/<toolchain>/ (the fetched modulefiles, checkouts, build
-# directories, tests roots); its scripts are <root_dir>/scripts/<NN>-<stage>-<application>-<toolchain>.sh.
+# directories, tests roots); its scripts are <root_dir>/scripts/<NN>-<stage>-<application>-<toolchain>.sh
+# (plus 00-modulefiles-<toolchain>.sh, 02-build-*.sbatch, and 02-build-finish-cece-<toolchain>.sh) and its DAG
+# lives in <root_dir>/graph.json.
 # Keys not listed keep their defaults (config/ursa.yaml lists every key); command-line overrides change any of
 # them: --override applications:catchem:build_minutes=60 slurm:qos=batch
 platform: ursa  # optional: detected from the hostname when absent; --platform wins
@@ -23,7 +25,7 @@ platform: ursa  # optional: detected from the hostname when absent; --platform w
 toolchains:
   oneapi:
     modulefile: ufs_ursa.oneapi  # the weather model's own file, not this checkout's modulefiles/ufs_ursa.oneapi.lua
-    modulefiles_repo:  # every source stage brings <root_dir>/oneapi/ufs-weather-model/modulefiles to this ref
+    modulefiles_repo:  # 00-modulefiles-oneapi.sh brings <root_dir>/oneapi/ufs-weather-model/modulefiles to this ref
       git_url: https://github.com/ufs-community/ufs-weather-model.git
       ref: develop  # followed: the source-stage log names the commit; a full commit id here holds it still
     modulepath: []  # nothing else: the file names its own stack root, and the fetched directory is added last
@@ -75,7 +77,7 @@ applications:  # one section per application in the run, keyed by adapter name
       - 'CECE dependency Kokkos: FetchContent'  # built in tree from <checkout>/deps/kokkos
       - 'CECE dependency mdspan: bundled with fetched Kokkos'
       - 'CECE dependency yaml-cpp: submodule'  # CECE's own extern/yaml-cpp
-    build_node: compute  # configure and compile offline on a compute node, then a login-node finish (the test stack)
+    build_node: compute  # offline sbatch compute build (02-build-*.sbatch), then 02-build-finish-* on login (tests)
     build_minutes: 20  # Kokkos, kokkos-kernels and ArborX are part of the build
     tests:  # ctest, one Slurm job: ctest on the node, each MPI test launching its own ranks
       enabled: true
@@ -133,9 +135,9 @@ applications:  # one section per application in the run, keyed by adapter name
     build_minutes: 30  # the debug QOS's cap
     tests:
       enabled: false  # the adapter has no test stage
-slurm:  # the account, QOS and partition of the compile sruns and the test jobs
+slurm:  # the account, QOS and partition of the compute build jobs and the test jobs
   account: epic
-  qos: debug  # 30 min cap per job; the compile steps take build_minutes, the test jobs tests.minutes
+  qos: debug  # 30 min cap per job; compute builds take build_minutes, test jobs tests.minutes
   partition: u1-compute
   queue_wait_s: 3600  # queue allowance per test job before the harness cancels it
   poll_s: 30

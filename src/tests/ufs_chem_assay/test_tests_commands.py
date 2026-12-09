@@ -46,7 +46,7 @@ def _render(
 ) -> Path:
     """A `run --dry-run` at tmp_path/root: the effective config and the
     scripts on disk, nothing executed."""
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     tmp_path.mkdir(parents=True, exist_ok=True)
     config = run_config_file(
         tmp_path, template, overrides=overrides, root_dir=tmp_path / "root"
@@ -313,7 +313,7 @@ def test_submit_tests_records_the_pass_marker_of_a_reportless_suite(
 ) -> None:
     mocker.patch("apptests.submit_job", return_value=JobRef("4242", None))
     mocker.patch("apptests.queue_states", return_value={})
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     config = run_config_file(
         tmp_path,
         overrides={

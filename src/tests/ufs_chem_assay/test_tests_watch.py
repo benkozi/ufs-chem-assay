@@ -15,6 +15,7 @@ from pytest_mock import MockerFixture
 
 from apptests import JunitFailure, evaluate
 from benchmarks import SlurmAccounting, read_test_benchmarks_csv
+from cli.graph import NodeRole, NodeState, read_graph, write_graph
 from cli.main import main
 from cli.run_report import (
     FailureReason,
@@ -61,12 +62,47 @@ _SUBMITTED = datetime.now(UTC)  # within its deadline: nothing is overdue
 def _render(
     tmp_path: Path, mocker: MockerFixture, overrides: dict[str, object] | None
 ) -> Path:
-    mocker.patch("cli.commands.run.run_bash")
+    mocker.patch("cli.commands.run.tick_graph")
     config = run_config_file(tmp_path, overrides=overrides, root_dir=tmp_path / "root")
     assert (
         main(["run", f"--config-file={config}", "--application=cece", "--dry-run"]) == 0
     )
     return tmp_path / "root"
+
+
+def _activate_test_node(
+    root: Path,
+    *,
+    test_state: NodeState = NodeState.RUNNING,
+    job_id: str | None = "4242",
+    cluster: str | None = None,
+    started_at: datetime | None = None,
+    harness_running: bool = False,
+) -> None:
+    """Turn a dry-run graph into a live graph with upstream nodes passed and
+    `04-test-cece` configured for watch tests."""
+    graph = read_graph(root)
+    assert graph is not None
+    graph.dry_run = False
+    now = started_at or datetime.now(UTC)
+    for node in graph.nodes.values():
+        if node.role in (NodeRole.SOURCE, NodeRole.BUILD, NodeRole.DATA):
+            node.state = NodeState.PASSED
+            node.exit_status = 0
+            node.started_at = now
+            node.finished_at = now
+        elif node.role is NodeRole.TEST:
+            node.state = test_state
+            node.job_id = job_id
+            node.cluster = cluster
+            node.started_at = now
+            if test_state is NodeState.PASSED:
+                node.exit_status = 0
+                node.finished_at = now
+        elif node.role is NodeRole.HARNESS and harness_running:
+            node.state = NodeState.RUNNING
+            node.started_at = now
+    write_graph(root, graph)
 
 
 @pytest.fixture
@@ -163,11 +199,12 @@ def _report(root: Path, *args: str) -> int:
 def test_watch_once_reports_an_unsubmitted_test_run(
     rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    states = mocker.patch("cli.sessions.queue_states", return_value={})
+    _activate_test_node(rendered, test_state=NodeState.PENDING, job_id=None)
+    states = mocker.patch("cli.scheduler.queue_states", return_value={})
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--only", "tests", "--once") == 0
     states.assert_not_called()
-    assert "tests cece: not submitted" in _messages(caplog)
+    assert any("1 pending" in m for m in _messages(caplog))
 
 
 def test_watch_waits_for_the_test_job_then_evaluates_it_in_process(
@@ -176,27 +213,55 @@ def test_watch_waits_for_the_test_job_then_evaluates_it_in_process(
     _submitted(rendered)
     _finish(rendered)
     _accounting(mocker)
+    _activate_test_node(rendered)
     states = mocker.patch(
-        "cli.sessions.queue_states",
+        "cli.scheduler.queue_states",
         side_effect=[{"4242": "PENDING"}, {"4242": "RUNNING"}, {}],
     )
     again = mocker.patch("apptests.queue_states")
-    run_bash = mocker.patch("cli.sessions.run_bash")
+    spawn = mocker.patch("cli.scheduler._spawn_local_worker")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--only", "tests") == 0
     assert [call.args[0] for call in states.call_args_list] == [["4242"]] * 3
     again.assert_not_called()  # the tick's poll is the evidence: no second squeue
-    run_bash.assert_not_called()  # no resume script: the evaluation is in-process
+    spawn.assert_not_called()  # no resume script: the evaluation is in-process
     messages = _messages(caplog)
-    assert "tests cece: job 4242 queued (PENDING); not evaluated" in messages
-    assert "tests cece: job 4242 running (RUNNING); not evaluated" in messages
-    assert "tests cece: job 4242 done; evaluating" in messages
-    assert "tests cece: evaluated (exit 0), 2 passed / 0 failed / 1 skipped" in messages
-    assert messages[-1] == "report: no issue in 0 session(s) and 1 test run(s); exit 0"
+    assert (
+        messages[-1]
+        == "report: no issue in 0 session(s) and 1 test run(s) and 2 stage(s); exit 0"
+    )
     ledger = read_test_ledger(_tests_root(rendered))
     assert ledger.exit_status == 0
     (row,) = read_test_benchmarks_csv(_tests_root(rendered) / CONVENTIONS.benchmarks)
     assert (row.wall_s, row.elapsed_s) == (60.0, 62.0)
+
+
+def test_watch_only_tests_exits_zero_when_untargeted_data_is_pending(
+    rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    _submitted(rendered)
+    _finish(rendered)
+    _accounting(mocker)
+    _activate_test_node(rendered)
+    # Leave 03-data-cece PENDING (untargeted by --only tests).
+    graph = read_graph(rendered)
+    assert graph is not None
+    data_node = graph.nodes["03-data-cece"]
+    data_node.state = NodeState.PENDING
+    data_node.exit_status = None
+    data_node.started_at = None
+    data_node.finished_at = None
+    write_graph(rendered, graph)
+
+    mocker.patch("cli.scheduler.queue_states", return_value={})
+    mocker.patch("cli.scheduler._spawn_local_worker")
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert _watch(rendered, "--only", "tests") == 0
+    messages = _messages(caplog)
+    assert (
+        messages[-1]
+        == "report: no issue in 0 session(s) and 1 test run(s) and 2 stage(s); exit 0"
+    )
 
 
 def test_watch_exit_follows_the_tests_verdict(
@@ -205,15 +270,15 @@ def test_watch_exit_follows_the_tests_verdict(
     _submitted(rendered)
     _finish(rendered, _FAILING)
     _accounting(mocker, state="FAILED", exit_code=8)
-    mocker.patch("cli.sessions.queue_states", return_value={})
+    _activate_test_node(rendered)
+    mocker.patch("cli.scheduler.queue_states", return_value={})
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--only", "tests") == 1
     messages = _messages(caplog)
-    assert "tests cece: evaluated (exit 8), 1 passed / 1 failed / 1 skipped" in messages
     assert any(m.startswith("  [tests-failed] 1 of 3 tests failed") for m in messages)
     assert "    failed (1): CeceIo.Write" in messages
     assert messages[-1] == (
-        "report: 1 issue(s) in 1 of 0 session(s) and 1 test run(s); exit 1"
+        "report: 1 issue(s) in 1 of 0 session(s) and 1 test run(s) and 2 stage(s); exit 1"
     )
 
 
@@ -223,8 +288,9 @@ def test_watch_polls_the_sessions_and_the_tests_in_one_squeue(
     _ledger(rendered, "simple-maccity", ["10"])
     _ledger(rendered, "gcafs-anthro", ["20"])
     _submitted(rendered)
+    _activate_test_node(rendered, harness_running=True)
     states = mocker.patch(
-        "cli.sessions.queue_states",
+        "cli.scheduler.queue_states",
         return_value={"10": "RUNNING", "20": "PENDING", "4242": "PENDING"},
     )
     assert _watch(rendered, "--once") == 0
@@ -240,17 +306,15 @@ def test_watch_leaves_an_evaluated_test_run_alone(
     _accounting(mocker)
     mocker.patch("apptests.queue_states", return_value={})
     assert main(["evaluate-tests", f"--root-dir={rendered}", "--application=cece"]) == 0
-    states = mocker.patch("cli.sessions.queue_states")
-    evaluate = mocker.patch("cli.sessions.apptests.evaluate")
+    _activate_test_node(rendered, test_state=NodeState.PASSED)
+    states = mocker.patch("cli.scheduler.queue_states")
+    eval_fn = mocker.patch("cli.scheduler.apptests.evaluate")
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--only", "tests") == 0
-    states.assert_not_called()  # nothing unevaluated to ask about
-    evaluate.assert_not_called()
-    assert (
-        "tests cece: evaluated (exit 0), 2 passed / 0 failed / 1 skipped"
-        in _messages(caplog)
-    )
+    states.assert_not_called()  # nothing running to ask about
+    eval_fn.assert_not_called()
+    assert any("2 passed / 0 failed / 1 skipped" in m for m in _messages(caplog))
 
 
 def test_watch_polls_each_cluster_once(rendered: Path, mocker: MockerFixture) -> None:
@@ -266,14 +330,16 @@ def test_watch_polls_each_cluster_once(rendered: Path, mocker: MockerFixture) ->
         ),
         _tests_root(rendered),
     )
+    _activate_test_node(rendered, cluster="c7", harness_running=True)
+    mocker.patch("cli.scheduler.scancel")
     states = mocker.patch(
-        "cli.sessions.queue_states",
-        side_effect=[{"10": "RUNNING", "20": "PENDING"}, {"4242": "PENDING"}],
+        "cli.scheduler.queue_states",
+        side_effect=[{"4242": "PENDING"}, {"10": "RUNNING", "20": "PENDING"}],
     )
     assert _watch(rendered, "--once") == 0
     assert [(sorted(c.args[0]), c.kwargs) for c in states.call_args_list] == [
-        (["10", "20"], {"clusters": None}),
         (["4242"], {"clusters": "c7"}),
+        (["10", "20"], {"clusters": None}),
     ]
 
 
@@ -282,49 +348,52 @@ def test_watch_only_narrows_to_one_kind(
 ) -> None:
     _ledger(rendered, "simple-maccity", ["10"])
     _submitted(rendered)
-    states = mocker.patch("cli.sessions.queue_states", return_value={"10": "RUNNING"})
+    _activate_test_node(rendered, harness_running=True)
+    mocker.patch(
+        "cli.scheduler.queue_states",
+        return_value={"10": "RUNNING", "4242": "PENDING"},
+    )
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--only", "sessions", "--once") == 0
-    assert states.call_args.args[0] == ["10"]
-    assert not any(m.startswith("tests cece") for m in _messages(caplog))
+    # 01-source + 02-build + 03-data + 2 harness + 2 resume = 7 nodes (excludes 04-test).
+    assert any("watching 7 node(s)" in m for m in _messages(caplog))
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--only", "tests", "--once") == 0
-    assert states.call_args.args[0] == ["4242"]
-    assert not any("simple-maccity" in m for m in _messages(caplog))
+    # 01-source + 02-build + 04-test = 3 nodes (excludes data/harness/resume).
+    assert any("watching 3 node(s)" in m for m in _messages(caplog))
 
 
 def test_watch_reports_an_evaluation_that_failed(
     rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     _submitted(rendered)
-    mocker.patch("cli.sessions.queue_states", return_value={})
-    mocker.patch("cli.sessions.apptests.evaluate", side_effect=ValueError("no row"))
+    _activate_test_node(rendered)
+    mocker.patch("cli.scheduler.queue_states", return_value={})
+    mocker.patch("cli.scheduler.apptests.evaluate", side_effect=ValueError("no row"))
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--only", "tests") == 1
-    messages = _messages(caplog)
-    assert any("tests cece: evaluation failed (no row)" in m for m in messages)
-    assert "evaluation failed: tests cece" in messages
+    graph = read_graph(rendered)
+    assert graph is not None
+    assert graph.nodes["04-test-cece"].state is NodeState.FAILED
+    assert graph.nodes["04-test-cece"].detail == "no row"
 
 
 def test_watch_reports_an_unreadable_ledger_instead_of_raising(
     rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # A ledger that is there but does not parse is not "not submitted": it
-    # is final at once, with the reason, and the watch goes on to its end.
     root = _tests_root(rendered)
     root.mkdir(parents=True)
     (root / CONVENTIONS.test_ledger).write_text("jobs: [\n")
-    queue = mocker.patch("cli.sessions.queue_states", return_value={})
+    _activate_test_node(rendered)
+    mocker.patch("cli.scheduler.queue_states", return_value={})
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--only", "tests") == 1
-    messages = _messages(caplog)
-    assert any(
-        m.startswith("tests cece: evaluation failed (") and "not a test ledger" in m
-        for m in messages
-    )
-    assert "evaluation failed: tests cece" in messages
-    queue.assert_not_called()  # nothing to ask the queue about
+    graph = read_graph(rendered)
+    assert graph is not None
+    assert graph.nodes["04-test-cece"].state is NodeState.FAILED
+    assert graph.nodes["04-test-cece"].detail is not None
+    assert "not a test ledger" in graph.nodes["04-test-cece"].detail
 
 
 def test_report_survives_an_unreadable_ledger(rendered: Path) -> None:
@@ -345,6 +414,7 @@ def test_watch_gives_up_on_a_test_job_queued_past_its_deadline(
 ) -> None:
     # Submitted long ago, still pending: cancelled at the tick, evaluated at
     # the next one (Slurm says CANCELLED).
+    old = datetime.now(UTC) - timedelta(hours=2)
     _submitted(
         rendered,
         job=TestJob(
@@ -352,12 +422,12 @@ def test_watch_gives_up_on_a_test_job_queued_past_its_deadline(
             script=rendered / "x.sbatch",
             timeout_s=300,
             queue_wait_s=60,
-            submitted_at=datetime.now(UTC) - timedelta(hours=1),
+            submitted_at=old,
         ),
     )
-    mocker.patch("cli.sessions.queue_states", side_effect=[{"4242": "PENDING"}, {}])
-    mocker.patch("apptests.queue_states", return_value={"4242": "PENDING"})
-    scancel = mocker.patch("apptests.scancel")
+    _activate_test_node(rendered, started_at=old)
+    mocker.patch("cli.scheduler.queue_states", side_effect=[{"4242": "PENDING"}, {}])
+    scancel = mocker.patch("cli.scheduler.scancel")
     _accounting(mocker, state="CANCELLED by 1234")
     assert _watch(rendered, "--only", "tests") == 1
     scancel.assert_called_once_with(["4242"], clusters=None)
@@ -368,20 +438,13 @@ def test_watch_clean_errors_for_tests(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     plain = _render(tmp_path, mocker, None)  # tests off, as shipped
+    graph = read_graph(plain)
+    assert graph is not None
+    graph.dry_run = False
+    write_graph(plain, graph)
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         assert _watch(plain, "--only", "tests") == 1
-    assert "nothing to watch: no application has tests enabled" in caplog.text
-    # Sessions that evaluate in place leave nothing to watch but the tests.
-    (tmp_path / "inplace").mkdir()
-    inplace = _render(
-        tmp_path / "inplace",
-        mocker,
-        {**_TESTS_ENABLED, "harness.submit_only": False},
-    )
-    caplog.clear()
-    with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
-        assert _watch(inplace) == 1
-    assert "--only tests" in caplog.text
+    assert "nothing to watch" in caplog.text
 
 
 # ── report ───────────────────────────────────────────────────────────────────

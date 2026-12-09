@@ -14,7 +14,12 @@ from applications.catchem.cli import CatchemRunSection
 from applications.catchem.settings import CatchemSettings
 from applications.registry import get_application
 from cli.run_config import HARNESS_ROOT, RunConfig
-from cli.stages import HARNESS_VENV_OFF, render_stage
+from cli.stages import (
+    BUILD_OK_MARKER,
+    HARNESS_VENV_OFF,
+    render_build_finish,
+    render_stage,
+)
 from platforms import Runtime
 from tests.ufs_chem_assay.run_configs import load_run_config, run_config_file
 
@@ -30,10 +35,6 @@ _SECTION: dict[str, object] = {
     "modulefile": "ufs_ursa.oneapi",
     "modulepath": ["modulefiles", "/envs/stack/modules/Core"],
 }
-_BUILD_SRUN = (
-    "srun -A epic -q debug -p u1-compute --nodes=1 --ntasks=1 "
-    "--cpus-per-task=8 --time=10"
-)
 _ARGS = (
     "-DCMAKE_BUILD_TYPE=Debug -DCATCHEM_ENABLE_KOKKOS=ON "
     "-DCATCHEM_BUILD_MUSICA=ON -DCATCHEM_BUILD_NUOPC=ON"
@@ -235,8 +236,8 @@ def test_musica_builds_on_the_login_node_only(tmp_path: Path) -> None:
 
 
 def test_a_compute_build_is_the_whole_build(app: Application, tmp_path: Path) -> None:
-    # MUSICA off, nothing is fetched: configure and compile on the compute
-    # node, the test stack included, and no login-node finish.
+    # MUSICA off, nothing is fetched: configure and compile inside the compute
+    # .sbatch job, the test stack included, and no login-node finish.
     offline = _ARGS.replace("-DCATCHEM_BUILD_MUSICA=ON", "-DCATCHEM_BUILD_MUSICA=OFF")
     config = _config(
         tmp_path,
@@ -244,19 +245,17 @@ def test_a_compute_build_is_the_whole_build(app: Application, tmp_path: Path) ->
         cmake_args=offline.split(),
         tests={"enabled": True},
     )
-    lines = _lines(config, Stage.BUILD, app)
+    job = render_stage(Stage.BUILD, config, app).attachments[".sbatch"].splitlines()
     log = f"{_CLONE}/build/configure.log"
-    srun = [line for line in lines if line.startswith("srun ")]
-    assert srun == [
-        f"{_BUILD_SRUN} cmake -S {_CLONE} -B {_CLONE}/build {offline} 2>&1 | tee {log}",
-        f"{_BUILD_SRUN} cmake --build {_CLONE}/build --target all --parallel 8",
+    cmake_lines = [line for line in job if line.startswith("cmake ")]
+    assert cmake_lines == [
+        f"cmake -S {_CLONE} -B {_CLONE}/build {offline} 2>&1 | tee {log}",
+        f"cmake --build {_CLONE}/build --target all --parallel 8",
     ]
-    assert (
-        lines[_BODY]
-        == f"echo {shlex.quote('build node: compute (' + _BUILD_SRUN + ')')}"
-    )
-    assert lines[-1] == srun[-1]  # the compute-node compile is the last line
-    assert not any("login-node finish" in line for line in lines)
+    assert "echo 'build node: compute'" in job
+    assert job[-1] == f"touch {_CLONE}/build/{BUILD_OK_MARKER}"
+    assert not any(line.startswith("srun ") for line in job)
+    assert render_build_finish(config, app) is None
 
 
 _FALLBACK = "yaml-cpp not found on system, using internal version"

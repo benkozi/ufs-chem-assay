@@ -8,13 +8,11 @@ import logging
 import re
 from pathlib import Path
 
-import pytest
-import yaml
 from pytest_mock import MockerFixture
 
 import logs
 from cli.main import main
-from cli.shell import run_bash, write_script
+from cli.shell import log_header, write_script
 from cli.stages import ShellScript
 from identity import harness_commit, harness_version
 from logs import LOGGER_NAME
@@ -70,13 +68,9 @@ def test_each_command_tags_its_lines(tmp_path: Path) -> None:
 # ── stage log headers ───────────────────────────────────────────────────────
 
 
-def test_a_stage_log_starts_with_the_command_and_the_run(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_stage_log_starts_with_the_command_and_the_run(tmp_path: Path) -> None:
     logs.set_command("run")
-    assert run_bash(_probe(tmp_path), tmp_path / "logs", run_id="01ABC") == 0
-    (log,) = (tmp_path / "logs").glob("09-probe-stub-*.log")
-    header, *output = log.read_text().splitlines()
+    header = log_header(_probe(tmp_path), "01ABC").rstrip("\n")
     commit = harness_commit() or "unknown"
     assert re.fullmatch(
         rf"# ufs-chem-assay run: 09-probe-stub\.sh \(run 01ABC, harness "
@@ -84,24 +78,20 @@ def test_a_stage_log_starts_with_the_command_and_the_run(
         r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}\)",
         header,
     ), header
-    assert output == ["hello"]
-    # The header is the log file's alone: the terminal shows the script's
-    # output and the CLI's "running ..." line.
-    assert "# ufs-chem-assay" not in capsys.readouterr().out
 
 
 def test_a_resume_log_names_watch(tmp_path: Path) -> None:
     logs.set_command("watch")
-    run_bash(_probe(tmp_path), tmp_path / "logs")
-    (log,) = (tmp_path / "logs").glob("09-probe-stub-*.log")
-    header = log.read_text().splitlines()[0]
+    header = log_header(_probe(tmp_path), None).rstrip("\n")
     assert header.startswith("# ufs-chem-assay watch: 09-probe-stub.sh (harness ")
 
 
-def test_run_passes_its_run_id_to_every_stage_log(
+def test_run_records_one_run_id_across_every_graph_node(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    run_bash = mocker.patch("cli.commands.run.run_bash", return_value=0)
+    from cli.graph import read_graph
+
+    mocker.patch("cli.commands.run.tick_graph")
     root = tmp_path / "root"
     code = main(
         [
@@ -114,8 +104,7 @@ def test_run_passes_its_run_id_to_every_stage_log(
         ]
     )
     assert code == 0
-    record = yaml.safe_load((root / "scripts" / "stages.yaml").read_text())
-    (run_id,) = {o["run_id"] for o in record["outcomes"].values()}
-    # Three sources; CECE's build, CATChem's two and the prototypes'.
-    assert run_bash.call_count == 7
-    assert {call.kwargs["run_id"] for call in run_bash.call_args_list} == {run_id}
+    graph = read_graph(root)
+    assert graph is not None
+    assert {n.run_id for n in graph.nodes.values()} == {graph.run_id}
+    assert len(graph.nodes) == 8  # 3 source, 4 build, 1 build-finish

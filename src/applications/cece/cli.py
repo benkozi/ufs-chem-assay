@@ -12,6 +12,7 @@ from pydantic import Field
 
 from applications.base import (
     ApplicationRunSection,
+    BuildNode,
     CMakeRunSection,
     RunConfigView,
     Stage,
@@ -19,6 +20,7 @@ from applications.base import (
 )
 from cli.stages import (
     OfflineBuild,
+    cmake_finish_lines,
     cmake_stage,
     ctest_plan,
     disconnected_arg,
@@ -114,6 +116,38 @@ def _as_cece(section: ApplicationRunSection) -> CeceRunSection:
     return section
 
 
+def _gates(log: Path, section: CeceRunSection) -> list[str]:
+    return [
+        # Configure-log gates: the toolchain must come from the modules.
+        f'grep -q "Found MPI" {q(log)} || {{ echo "configure did not find MPI" >&2; exit 1; }}',
+        f'grep -qi "netcdf" {q(log)} || {{ echo "configure did not mention netCDF" >&2; exit 1; }}',
+        # With ESMF on, it must be the environment's, never a fetched one.
+        *gate_lines(log, [ESMF_GATE] if section.cmake_on(_ESMF) else []),
+        *gate_lines(log, [FETCHED_SOURCES_GATE] if section.fetch_deps else []),
+        # The run config's gates: what this module environment claims to supply.
+        *gate_lines(log, section.configure_gates),
+    ]
+
+
+def _offline(section: CeceRunSection) -> OfflineBuild:
+    online = [disconnected_arg(offline=False)] if section.fetch_deps else []
+    offline = [disconnected_arg(offline=True)] if section.fetch_deps else []
+    # A compute node cannot fetch: the test stack is off for the probe
+    # and back on for the login-node finish; the test stage never compiles.
+    return OfflineBuild(
+        args=[*section.cmake_args, f"{_TESTING}=OFF", *offline],
+        note=(
+            f"compute-node configure with {_TESTING}=OFF: GTest and RapidCheck "
+            "are fetched at configure time and a compute node has no network"
+        ),
+        finish_args=[*section.cmake_args, f"{_TESTING}=ON", *online],
+        finish_note=(
+            f"login-node finish with {_TESTING}=ON: the test stack, built "
+            "into the same build directory"
+        ),
+    )
+
+
 def _build(config: RunConfigView, checkout: Path, section: CeceRunSection) -> list[str]:
     clone = checkout
     targets = " ".join(f"--target {q(target)}" for target in section.targets)
@@ -127,11 +161,9 @@ def _build(config: RunConfigView, checkout: Path, section: CeceRunSection) -> li
             )
         ]
     build = clone / section.build_dirname
-    log = build / "configure.log"
     # fetch_deps: no argument names the sources; each configure is told
     # whether its node has a network, and must have read <checkout>/deps.
     online = [disconnected_arg(offline=False)] if section.fetch_deps else []
-    offline = [disconnected_arg(offline=True)] if section.fetch_deps else []
     return cmake_stage(
         config,
         section,
@@ -141,31 +173,35 @@ def _build(config: RunConfigView, checkout: Path, section: CeceRunSection) -> li
         cmake_args=[*section.cmake_args, *online],
         targets=section.targets,
         build_jobs=section.build_jobs,
-        gates=[
-            # Configure-log gates: the toolchain must come from the modules.
-            f'grep -q "Found MPI" {q(log)} || {{ echo "configure did not find MPI" >&2; exit 1; }}',
-            f'grep -qi "netcdf" {q(log)} || {{ echo "configure did not mention netCDF" >&2; exit 1; }}',
-            # With ESMF on, it must be the environment's, never a fetched one.
-            *gate_lines(log, [ESMF_GATE] if section.cmake_on(_ESMF) else []),
-            *gate_lines(log, [FETCHED_SOURCES_GATE] if section.fetch_deps else []),
-            # The run config's gates: what this module environment claims to supply.
-            *gate_lines(log, section.configure_gates),
-        ],
+        gates=_gates(build / "configure.log", section),
         default_probe="which cmake ${CC:-} ${CXX:-} ${FC:-}",
-        # A compute node cannot fetch: the test stack is off for the probe
-        # and back on for the login-node finish; the test stage never compiles.
-        offline=OfflineBuild(
-            args=[*section.cmake_args, f"{_TESTING}=OFF", *offline],
-            note=(
-                f"compute-node configure with {_TESTING}=OFF: GTest and RapidCheck "
-                "are fetched at configure time and a compute node has no network"
-            ),
-            finish_args=[*section.cmake_args, f"{_TESTING}=ON", *online],
-            finish_note=(
-                f"login-node finish with {_TESTING}=ON: the test stack, built "
-                "into the same build directory"
-            ),
-        ),
+        offline=_offline(section),
+    )
+
+
+def build_finish_lines(
+    config: RunConfigView, section: ApplicationRunSection, checkout: Path
+) -> list[str]:
+    """Login-node finish for a compute-node CECE build with tests enabled."""
+    cece = _as_cece(section)
+    if (
+        config.runtime is not Runtime.SLURM
+        or cece.build_node is not BuildNode.COMPUTE
+        or not cece.tests.enabled
+    ):
+        return []
+    build = checkout / cece.build_dirname
+    return cmake_finish_lines(
+        config,
+        cece,
+        module_dir=checkout,
+        source=checkout,
+        build=build,
+        targets=cece.targets,
+        build_jobs=cece.build_jobs,
+        gates=_gates(build / "configure-finish.log", cece),
+        default_probe="which cmake ${CC:-} ${CXX:-} ${FC:-}",
+        offline=_offline(cece),
     )
 
 

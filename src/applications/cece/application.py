@@ -86,5 +86,10 @@ class CeceApplication(Application):
     ) -> list[str]:
         return cli.stage_lines(stage, config, section, config.checkout_dir(self))
 
+    def build_finish_lines(
+        self, config: RunConfigView, section: ApplicationRunSection
+    ) -> list[str]:
+        return cli.build_finish_lines(config, section, config.checkout_dir(self))
+
     def test_plan(self, section: ApplicationRunSection, junit: str) -> TestPlan:
         return cli.test_plan(section, junit)

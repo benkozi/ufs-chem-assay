@@ -68,7 +68,7 @@ class BuildNode(StrEnum):
     """Where an application's configure and build run (slurm runtime)."""
 
     LOGIN = "login"  # where the CLI runs: network access, so fetches work
-    COMPUTE = "compute"  # behind srun: the offline compile probe
+    COMPUTE = "compute"  # via sbatch: the offline compile probe
 
 
 def _as_exports(value: object, key: str) -> object:
@@ -112,12 +112,6 @@ class RunConfigView(Protocol):
         CMake build, as shell words already quoted (one of them resolves a
         path where the configure runs); none without a toolchain or with
         FindMPI's own default."""
-
-    def build_launcher(self, section: ApplicationRunSection, *, cpus: int) -> list[str]:
-        """The command prefix of one compile step (a configure, a build) of
-        `section`: empty on the login node; under build_node: compute, the
-        srun that gives the step one task with `cpus` cores for the
-        section's build_minutes, charged as the slurm: section says."""
 
 
 class ApplicationSettings(BaseSettings):
@@ -604,7 +598,7 @@ class BuildOverlay(StrictModel):
     build_minutes: int | None = Field(
         default=None,
         gt=0,
-        description="build_node: compute only: each compile step's time limit",
+        description="build_node: compute only: the compile sbatch job's time limit",
     )
     tests: TestsSection | None = Field(
         default=None,
@@ -705,8 +699,8 @@ class ApplicationRunSection(StrictModel):
         default=BuildNode.LOGIN,
         description=(
             "Where the configure and the build run. login: where the CLI runs, "
-            "with network access. compute (slurm runtime only): each behind its "
-            "own srun, as an offline compile probe — the adapter turns off what "
+            "with network access. compute (slurm runtime only): submitted as an "
+            "sbatch job for an offline compile probe — the adapter turns off what "
             "would fetch at configure time, and with tests.enabled finishes the "
             "build on the login node"
         ),
@@ -715,8 +709,8 @@ class ApplicationRunSection(StrictModel):
         default=10,
         gt=0,
         description=(
-            "build_node: compute only: the time limit, in minutes, of each "
-            "compile step's srun"
+            "build_node: compute only: the time limit, in minutes, of the "
+            "compile sbatch job"
         ),
     )
     tests: TestsSection = Field(
@@ -1037,6 +1031,15 @@ class Application(ABC):
     ) -> list[str]:
         """The shell lines of the source, build, or data stage for this
         application (the test, harness and resume stages are shared)."""
+
+    def build_finish_lines(
+        self, config: RunConfigView, section: ApplicationRunSection
+    ) -> list[str]:
+        """Login-node finish lines after a compute-node build (e.g. building
+        the test stack when the compute node cannot fetch it). Empty by
+        default; adapters with a two-phase offline build override it."""
+        _ = config, section
+        return []
 
     def test_plan(self, section: ApplicationRunSection, junit: str) -> TestPlan | None:
         """The application's own test suite as the test stage launches it:

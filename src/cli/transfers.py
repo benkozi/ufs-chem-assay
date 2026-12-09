@@ -22,9 +22,9 @@ from pathlib import Path
 import yaml
 from pydantic import Field
 
-from applications.base import Stage
 from apptests import JunitCase, captured_lines, junit_details
 from benchmarks import TestBenchmarkRow, read_test_benchmarks_csv
+from cli.graph import GraphNode, NodeRole, TaskGraph, read_graph
 from cli.run_report import (
     Issue,
     RunReport,
@@ -32,8 +32,7 @@ from cli.run_report import (
     short_commit,
     summarize_tests,
 )
-from cli.sessions import lane_outcomes, stage_summaries
-from cli.stage_outcomes import StageRecord, read_stage_record
+from cli.sessions import all_nodes, lane_outcomes, stage_summaries
 from jobs import CapturedLine, TestLedger, read_test_ledger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
@@ -105,41 +104,50 @@ def run_config(transfer: Path) -> dict[str, object]:
     return raw if isinstance(raw, dict) else {}
 
 
-def stage_record(transfer: Path) -> StageRecord:
-    """The payload's stage record with each log where the payload has it."""
-    record = read_stage_record(transfer / "scripts")
-    return StageRecord(
-        outcomes={
-            script: outcome.model_copy(
-                update={
-                    "log": (
-                        None
-                        if outcome.log is None
-                        else transfer / "logs" / outcome.log.name
-                    )
-                }
-            )
-            for script, outcome in record.outcomes.items()
+def _remap_log(transfer: Path, log: Path | None) -> Path | None:
+    if log is None:
+        return None
+    if log.parent.name == "logs":
+        return transfer / "logs" / log.name
+    return log
+
+
+def _remap_nodes(transfer: Path, nodes: dict[str, GraphNode]) -> dict[str, GraphNode]:
+    return {
+        node_id: node.model_copy(update={"log": _remap_log(transfer, node.log)})
+        for node_id, node in nodes.items()
+    }
+
+
+def task_graph(transfer: Path) -> TaskGraph:
+    """The payload's task graph with each log under logs/ remapped into the
+    payload; an empty TaskGraph when the payload predates graph.json."""
+    graph = read_graph(transfer)
+    if graph is None:
+        return TaskGraph(run_id="", created_at=datetime.now(UTC))
+    return graph.model_copy(
+        update={
+            "nodes": _remap_nodes(transfer, graph.nodes),
+            "previous_nodes": _remap_nodes(transfer, graph.previous_nodes),
         }
     )
 
 
-def _last_run(record: StageRecord) -> str | None:
-    """The run id of the stage that started last: the transfer's own run."""
-    if not record.outcomes:
-        return None
-    return max(record.outcomes.values(), key=lambda o: o.started_at).run_id
+def _last_run(graph: TaskGraph) -> str | None:
+    """The run id of the transfer's own run; None without an active task graph."""
+    return graph.run_id if graph.nodes else None
 
 
 def summaries_of_tests(
-    transfer: Path, record: StageRecord, *, tail: int, capture: Sequence[str] = ()
+    transfer: Path, graph: TaskGraph, *, tail: int, capture: Sequence[str] = ()
 ) -> list[TestsSummary]:
     """One summary per tests root of the payload, each from its own ledger
     (which names the application, toolchain and build) and the files beside
-    it. A root whose test stage the record's last run did not run is marked
+    it. A root whose test stage the graph's last run did not run is marked
     carried over: the payload holds every tests root of the remote root,
     whatever the run that was transferred selected."""
-    last = _last_run(record)
+    last = _last_run(graph)
+    nodes = all_nodes(graph)
     summaries: list[TestsSummary] = []
     for root in roots_with_tests(transfer):
         try:
@@ -153,8 +161,8 @@ def summaries_of_tests(
                 ledger.toolchain,
                 ledger.build,
             )
-        lane = lane_outcomes(record, toolchain, application, build)
-        tested = lane.get(Stage.TEST)
+        lane = lane_outcomes(graph, toolchain, application, build)
+        tested = lane.get(NodeRole.TEST)
         summary = summarize_tests(
             root,
             application=application,
@@ -162,12 +170,18 @@ def summaries_of_tests(
             build=build,
             tail=tail,
             lane=lane,
+            all_nodes=nodes,
+            dry_run=graph.dry_run,
             relocated=True,
             capture=capture,
         )
         summaries.append(
             summary.model_copy(
-                update={"carried_over": tested is not None and tested.run_id != last}
+                update={
+                    "carried_over": tested is not None
+                    and last is not None
+                    and tested.run_id != last
+                }
             )
         )
     return summaries
@@ -204,11 +218,13 @@ def report(
     has) and its test runs. No sessions: a transfer carries no output
     roots. `transfer` and `label` are what `opened` gave; `shown` is the
     payload as the user named it."""
-    record = stage_record(transfer)
+    graph = task_graph(transfer)
+    nodes = all_nodes(graph)
     lanes = list(
         dict.fromkeys(
-            (outcome.toolchain, outcome.application, outcome.build)
-            for outcome in record.outcomes.values()
+            (node.toolchain, node.application, node.build)
+            for node in nodes.values()
+            if node.application is not None
         )
     )
     return RunReport(
@@ -220,12 +236,12 @@ def report(
                 update={"issues": _named(summary.issues, transfer, label)}
             )
             for summary in summaries_of_tests(
-                transfer, record, tail=tail, capture=capture
+                transfer, graph, tail=tail, capture=capture
             )
         ],
         stages=[
             stage.model_copy(update={"issues": _named(stage.issues, transfer, label)})
-            for stage in stage_summaries(record, lanes, tail=tail)
+            for stage in stage_summaries(graph, lanes, tail=tail)
         ],
     )
 
@@ -266,8 +282,8 @@ def runs(transfer: Path) -> dict[str, TransferRun]:
     """The payload's test runs by the label the report gives them. A root
     whose ledger cannot be read has nothing to compare and is left out (the
     report says what is wrong with it)."""
-    record = stage_record(transfer)
-    last = _last_run(record)
+    graph = task_graph(transfer)
+    last = _last_run(graph)
     found: dict[str, TransferRun] = {}
     for root in roots_with_tests(transfer):
         try:
@@ -282,13 +298,15 @@ def runs(transfer: Path) -> dict[str, TransferRun]:
             }
         )
         tested = lane_outcomes(
-            record, ledger.toolchain, ledger.application, ledger.build
-        ).get(Stage.TEST)
+            graph, ledger.toolchain, ledger.application, ledger.build
+        ).get(NodeRole.TEST)
         found[_label(ledger)] = TransferRun(
             ledger=ledger,
             row=next((r for r in rows if r.run_id == ledger.run_id), None),
             cases=junit_details(ledger).cases,
-            carried_over=tested is not None and tested.run_id != last,
+            carried_over=tested is not None
+            and last is not None
+            and tested.run_id != last,
         )
     return found
 

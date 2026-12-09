@@ -35,7 +35,6 @@ import yaml
 from pydantic import Field
 from ulid import ULID
 
-from applications.base import Stage
 from apptests import JunitFailure, captured_lines, junit_details, junit_reports
 from baselines.models import BASELINE_CONVENTIONS
 from baselines.plan import read_run, read_test_report
@@ -45,7 +44,7 @@ from benchmarks import (
     read_benchmarks_csv,
     read_test_benchmarks_csv,
 )
-from cli.stage_outcomes import StageOutcome, StageRecord, StageState
+from cli.graph import GraphNode, NodeRole, NodeState
 from jobs import (
     CapturedLine,
     JobLedger,
@@ -82,9 +81,9 @@ class IssueKind(StrEnum):
     TESTS_FAILED = "tests-failed"  # the junit report names failed tests
     TESTS_JOB_FAILED = "tests-job-failed"  # nonzero without a failed test to name
     TESTS_STALE = "tests-stale"  # the result predates the latest build or test stage
-    # A stage script `run` executed (the stage record, not a root).
+    # A task-graph node `run`/`watch` executed (graph.json, not a root).
     STAGE_FAILED = "stage-failed"  # exited nonzero
-    STAGE_SKIPPED = "stage-skipped"  # not run: an earlier stage it needs failed
+    STAGE_BLOCKED = "stage-blocked"  # not run: an upstream node failed or was blocked
 
 
 @unique
@@ -119,9 +118,15 @@ _DRIVER_KINDS = frozenset(
 )
 _TEST_RESULTS: tuple[TestResult, ...] = ("passed", "failed", "skipped")
 _TESTS_KINDS = frozenset({IssueKind.TESTS_FAILED, IssueKind.TESTS_JOB_FAILED})
-_STAGE_KINDS = frozenset({IssueKind.STAGE_FAILED, IssueKind.STAGE_SKIPPED})
-# The stages a test run stands on, in the order a missing run's cause is sought.
-_TEST_LANE = (Stage.SOURCE, Stage.BUILD, Stage.TEST)
+_STAGE_KINDS = frozenset({IssueKind.STAGE_FAILED, IssueKind.STAGE_BLOCKED})
+# The lane roles a test run stands on, in the order a missing run's cause is sought.
+_TEST_LANE = (
+    NodeRole.MODULEFILES,
+    NodeRole.SOURCE,
+    NodeRole.BUILD,
+    NodeRole.BUILD_FINISH,
+    NodeRole.TEST,
+)
 _STAMP = "%Y-%m-%d %H:%M UTC"
 
 
@@ -373,18 +378,27 @@ class TestsSummary(StrictModel):
 
 
 class StageSummary(StrictModel):
-    """One stage script's latest outcome as the report sees it."""
+    """One task-graph node's latest outcome as the report sees it."""
 
-    outcome: StageOutcome = Field(description="The script's entry in the stage record")
+    node: GraphNode = Field(description="The node's entry in the task graph")
     issues: list[Issue] = Field(
-        description="A failed or skipped stage's issue; empty when it passed"
+        description="A failed, blocked, or unfinished node's issue; empty when it passed"
     )
 
     @property
     def label(self) -> str:
-        o = self.outcome
-        parts = [o.application, o.toolchain, o.build]
-        return f"{o.stage.value} " + "/".join(part for part in parts if part)
+        n = self.node
+        if n.role is NodeRole.MODULEFILES:
+            return (
+                f"modulefiles {n.toolchain}"
+                if n.toolchain is not None
+                else "modulefiles"
+            )
+        parts = [n.application, n.toolchain, n.build]
+        joined = "/".join(part for part in parts if part)
+        if n.role is NodeRole.BUILD_FINISH:
+            return f"build-finish {joined}"
+        return f"{n.stage.value} {joined}"
 
     @property
     def ok(self) -> bool:
@@ -719,6 +733,8 @@ def summarize_session(
     toolchain: str | None = None,
     logs_dir: Path | None = None,
     tail: int = DEFAULT_TAIL,
+    node: GraphNode | None = None,
+    all_nodes: Mapping[str, GraphNode] | None = None,
 ) -> SessionSummary:
     """Classify one session root from its files (and, with `logs_dir`, the
     session's newest log — the toolchain is part of its name), in the order
@@ -730,6 +746,8 @@ def summarize_session(
         session=session,
         log_path=newest_log(logs_dir, application, session, toolchain),
         tail=tail,
+        node=node,
+        all_nodes=all_nodes,
     )
     summary.toolchain = toolchain
     return summary
@@ -742,14 +760,25 @@ def _classify_session(
     session: str | None,
     log_path: Path | None,
     tail: int,
+    node: GraphNode | None = None,
+    all_nodes: Mapping[str, GraphNode] | None = None,
 ) -> SessionSummary:
     log = _parse_log(log_path)
     issues: list[Issue] = []
     if not (root / CONVENTIONS.run_manifest).is_file():
+        if node is not None and node.state is not NodeState.PASSED:
+            if node.state is NodeState.BLOCKED and node.blocked_by:
+                cause = _cause_text(node.blocked_by, all_nodes)
+                why = f"{node.script} blocked by {node.blocked_by} ({cause})"
+            else:
+                why = f"{node.script} {outcome_text(node)}"
+            detail = f"no {CONVENTIONS.run_manifest} at {root}; {why}"
+        else:
+            detail = f"no {CONVENTIONS.run_manifest} at {root}; the harness stage has not run"
         issues.append(
             Issue(
                 kind=IssueKind.NOT_SUBMITTED,
-                detail=f"no {CONVENTIONS.run_manifest} at {root}; the harness stage has not run",
+                detail=detail,
             )
         )
         return _summary(root, application, session, log=log_path, issues=issues)
@@ -932,44 +961,69 @@ def _test_rows(root: Path) -> list[TestBenchmarkRow]:
         return []
 
 
-def outcome_text(outcome: StageOutcome) -> str:
-    """failed (exit N), passed, or skipped."""
-    if outcome.state is StageState.FAILED:
-        return f"failed (exit {outcome.exit_status})"
-    return outcome.state.value
+def outcome_text(node: GraphNode) -> str:
+    """failed (exit N), failed, blocked (by <id>), blocked, passed, pending, or running."""
+    if node.state is NodeState.FAILED:
+        return (
+            f"failed (exit {node.exit_status})"
+            if node.exit_status is not None
+            else "failed"
+        )
+    if node.state is NodeState.BLOCKED:
+        return f"blocked (by {node.blocked_by})" if node.blocked_by else "blocked"
+    return node.state.value
+
+
+def _cause_text(
+    blocked_by: str,
+    all_nodes: Mapping[str, GraphNode] | None,
+    lane: Mapping[NodeRole, GraphNode] | None = None,
+) -> str:
+    cause = (all_nodes or {}).get(blocked_by)
+    if cause is None and lane is not None:
+        cause = next((n for n in lane.values() if n.id == blocked_by), None)
+    return outcome_text(cause) if cause is not None else "failed"
 
 
 def summarize_stage(
-    outcome: StageOutcome, record: StageRecord, *, tail: int = DEFAULT_TAIL
+    node: GraphNode,
+    all_nodes: Mapping[str, GraphNode],
+    *,
+    tail: int = DEFAULT_TAIL,
 ) -> StageSummary:
-    """One stage's outcome with its issue: a failed stage's log tail and
-    path, or the failure that skipped it."""
+    """One task-graph node's outcome with its issue: a failed node's log tail
+    and path, the upstream failure that blocked it, or not-evaluated when
+    still pending/running."""
     issues: list[Issue] = []
-    if outcome.state is StageState.FAILED:
-        log = outcome.log
+    if node.state is NodeState.FAILED:
+        log = node.log
+        detail = f"{node.script} {outcome_text(node)}"
+        if node.detail:
+            detail = f"{detail}: {node.detail}"
         issues.append(
             Issue(
                 kind=IssueKind.STAGE_FAILED,
-                detail=f"{outcome.script} {outcome_text(outcome)}",
-                exit_code=outcome.exit_status,
+                detail=detail,
+                exit_code=node.exit_status,
                 out_tail=(tail_lines(log, tail) or []) if log is not None else [],
                 paths=[log] if log is not None and log.is_file() else [],
             )
         )
-    elif outcome.state is StageState.SKIPPED:
-        cause = record.outcomes.get(outcome.cause or "")
-        why = (
-            f"{outcome.cause} {outcome_text(cause)}"
-            if cause is not None
-            else f"{outcome.cause} failed"
-        )
+    elif node.state is NodeState.BLOCKED:
+        if node.blocked_by:
+            cause = _cause_text(node.blocked_by, all_nodes)
+            detail = f"{node.script} blocked by {node.blocked_by} ({cause})"
+        else:
+            detail = f"{node.script} blocked"
+        issues.append(Issue(kind=IssueKind.STAGE_BLOCKED, detail=detail))
+    elif node.state in (NodeState.PENDING, NodeState.RUNNING):
         issues.append(
             Issue(
-                kind=IssueKind.STAGE_SKIPPED,
-                detail=f"{outcome.script} was skipped: {why}",
+                kind=IssueKind.NOT_EVALUATED,
+                detail=f"{node.script} is {node.state.value}",
             )
         )
-    return StageSummary(outcome=outcome, issues=issues)
+    return StageSummary(node=node, issues=issues)
 
 
 # What a line of a failed test's output looks like when it says why.
@@ -1013,30 +1067,44 @@ def _created_at(run_id: str) -> datetime | None:
 
 
 def _stale(
-    created: datetime | None, lane: Mapping[Stage, StageOutcome]
+    created: datetime | None, lane: Mapping[NodeRole, GraphNode]
 ) -> Issue | None:
-    """A ledger older than the lane's latest build, or than its latest test
-    stage when that one did not pass: the result shown is not this build's."""
+    """A ledger older than the lane's latest build or build-finish, or than its
+    latest test stage when that one did not pass: the result shown is not this
+    build's."""
     if created is None:
         return None
-    build, test = lane.get(Stage.BUILD), lane.get(Stage.TEST)
-    later: tuple[StageOutcome, str] | None = None
-    if build is not None and build.started_at > created:
-        later = (build, "build")
-    elif (
-        test is not None
-        and test.started_at > created
-        and test.state is not StageState.PASSED
+    later: tuple[GraphNode, str] | None = None
+    for role, what in (
+        (NodeRole.BUILD, "build"),
+        (NodeRole.BUILD_FINISH, "build finish"),
     ):
-        later = (test, "test stage")
+        node = lane.get(role)
+        if (
+            node is not None
+            and node.started_at is not None
+            and node.started_at > created
+        ):
+            later = (node, what)
+            break
+    if later is None:
+        test = lane.get(NodeRole.TEST)
+        if (
+            test is not None
+            and test.started_at is not None
+            and test.started_at > created
+            and test.state is not NodeState.PASSED
+        ):
+            later = (test, "test stage")
     if later is None:
         return None
-    outcome, what = later
+    node, what = later
+    assert node.started_at is not None
     return Issue(
         kind=IssueKind.TESTS_STALE,
         detail=(
-            f"this test run predates the latest {what} ({outcome.script}, "
-            f"{outcome_text(outcome)} at {outcome.started_at.strftime(_STAMP)}); the "
+            f"this test run predates the latest {what} ({node.script}, "
+            f"{outcome_text(node)} at {node.started_at.strftime(_STAMP)}); the "
             f"result is from {created.strftime(_STAMP)}"
         ),
     )
@@ -1049,7 +1117,9 @@ def summarize_tests(
     toolchain: str | None = None,
     build: str | None = None,
     tail: int = DEFAULT_TAIL,
-    lane: Mapping[Stage, StageOutcome] | None = None,
+    lane: Mapping[NodeRole, GraphNode] | None = None,
+    all_nodes: Mapping[str, GraphNode] | None = None,
+    dry_run: bool = False,
     relocated: bool = False,
     capture: Sequence[str] = (),
 ) -> TestsSummary:
@@ -1058,32 +1128,41 @@ def summarize_tests(
     state), the junit report (the failed tests' names) and the last `tail`
     lines of the output. A run that failed is one issue: TESTS_FAILED when
     the report names failed tests, TESTS_JOB_FAILED otherwise (a job killed
-    by its limit, a report never written). `lane`: the stage record's latest
-    source, build and test stage of this run's application, toolchain and
-    variant — naming why a run is missing, and flagging one older than the
-    latest build (TESTS_STALE). `relocated`: the root is a copy on another
-    machine (a transfer), so the run's output and junit reports are read
-    beside the ledger, by name, not where the ledger says they are.
-    `capture`: more patterns than the run's own tests.capture, searched for
-    in the junit reports now (ValueError for one that is not a regular
-    expression)."""
+    by its limit, a report never written). `lane`: the task graph's latest
+    modulefiles, source, build, build-finish and test nodes of this run's
+    application, toolchain and variant — naming why a run is missing, and
+    flagging one older than the latest build (TESTS_STALE). `relocated`: the
+    root is a copy on another machine (a transfer), so the run's output and
+    junit reports are read beside the ledger, by name, not where the ledger
+    says they are. `capture`: more patterns than the run's own tests.capture,
+    searched for in the junit reports now (ValueError for one that is not a
+    regular expression)."""
     lane = lane or {}
     if not path_of_test_ledger(root).is_file():
-        cause = next(
-            (
-                outcome
-                for stage in _TEST_LANE
-                if (outcome := lane.get(stage)) is not None
-                and outcome.state is not StageState.PASSED
-            ),
-            None,
-        )
-        detail = (
-            f"no test run recorded ({root} has no "
-            f"{CONVENTIONS.test_ledger}): the test stage has not run"
-            if cause is None
-            else f"no test run: {cause.script} {outcome_text(cause)}"
-        )
+        test_node = lane.get(NodeRole.TEST)
+        if (
+            test_node is not None
+            and test_node.state is NodeState.BLOCKED
+            and test_node.blocked_by
+        ):
+            cause_text = _cause_text(test_node.blocked_by, all_nodes, lane)
+            detail = f"no test run: blocked by {test_node.blocked_by} ({cause_text})"
+        else:
+            cause = next(
+                (
+                    node
+                    for role in _TEST_LANE
+                    if (node := lane.get(role)) is not None
+                    and node.state is not NodeState.PASSED
+                ),
+                None,
+            )
+            detail = (
+                f"no test run recorded ({root} has no "
+                f"{CONVENTIONS.test_ledger}): the test stage has not run"
+                if cause is None
+                else f"no test run: {cause.script} {outcome_text(cause)}"
+            )
         return TestsSummary(
             application=application,
             toolchain=toolchain,
@@ -1206,9 +1285,10 @@ def summarize_tests(
                 paths=existing,
             )
         )
-    stale = _stale(_created_at(ledger.run_id), lane)
-    if stale is not None:
-        issues.append(stale)
+    if not dry_run:
+        stale = _stale(_created_at(ledger.run_id), lane)
+        if stale is not None:
+            issues.append(stale)
     return TestsSummary(
         application=application,
         toolchain=toolchain,
@@ -1413,8 +1493,19 @@ def _session_line(summary: SessionSummary, label: str) -> str:
 
 
 def _stage_line(summary: StageSummary, label: str) -> str:
-    o = summary.outcome
-    return "  ".join([label, outcome_text(o), o.finished_at.strftime(_STAMP), o.script])
+    node = summary.node
+    stamp = (
+        node.started_at
+        if node.state is NodeState.RUNNING
+        else node.finished_at
+        if node.state is not NodeState.PENDING
+        else None
+    )
+    parts = [label, outcome_text(node)]
+    if stamp is not None:
+        parts.append(stamp.strftime(_STAMP))
+    parts.append(node.script)
+    return "  ".join(parts)
 
 
 def _issue_lines(issue: Issue, tail: int | None) -> list[str]:

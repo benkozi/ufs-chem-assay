@@ -16,17 +16,13 @@ from applications.catchem.cli import CatchemRunSection
 from applications.cece.cli import CeceRunSection
 from applications.registry import get_application
 from cli.run_config import RunConfig
-from cli.stages import fetch_deps_lines, render_stage
+from cli.stages import fetch_deps_lines, render_build_finish, render_stage
 from platforms import Platform
 from tests.ufs_chem_assay.run_configs import load_run_config, run_config_file
 
 _CECE = get_application("cece")
 _CATCHEM = get_application("catchem")
 _ROOT = Path("/scratch/ursa-run")
-_BUILD_SRUN = (
-    "srun -A epic -q debug -p u1-compute --nodes=1 --ntasks=1 "
-    "--cpus-per-task=8 --time=10"
-)
 _ON = "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"
 _OFF = "-DFETCHCONTENT_FULLY_DISCONNECTED=OFF"
 _CECE_ARGS = "-DCMAKE_BUILD_TYPE=Debug -DENABLE_ESMF=ON"
@@ -199,27 +195,33 @@ def test_cece_compute_build_is_disconnected_and_the_finish_is_not(
     )
     clone = config.checkout_dir(_CECE)
     log = f"{clone}/build/configure.log"
-    lines = _lines(config, Stage.BUILD, _CECE)
-    probe_configure, probe_build = _starting(lines, "srun ")
-    finish_configure, finish_build = _starting(lines, "cmake ")
+    finish_log = f"{clone}/build/configure-finish.log"
+    job = render_stage(Stage.BUILD, config, _CECE).attachments[".sbatch"].splitlines()
+    finish_script = render_build_finish(config, _CECE)
+    assert finish_script is not None
+    finish = finish_script.text.splitlines()
+    (probe_configure,) = _starting(job, "cmake -S ")
+    (probe_build,) = _starting(job, "cmake --build ")
+    (finish_configure,) = _starting(finish, "cmake -S ")
+    (finish_build,) = _starting(finish, "cmake --build ")
     # Anything the script did not fetch stops the compute-node configure at
     # once; the login-node finish fetches GTest and RapidCheck, as before.
-    assert lines[probe_configure] == (
-        f"{_BUILD_SRUN} cmake -S {clone} -B {clone}/build {_CECE_ARGS} "
+    assert job[probe_configure] == (
+        f"cmake -S {clone} -B {clone}/build {_CECE_ARGS} "
         f"-DCECE_BUILD_TESTING=OFF {_ON} 2>&1 | tee {log}"
     )
-    assert lines[finish_configure] == (
+    assert finish[finish_configure] == (
         f"cmake -S {clone} -B {clone}/build {_CECE_ARGS} "
-        f"-DCECE_BUILD_TESTING=ON {_OFF} 2>&1 | tee {log}"
+        f"-DCECE_BUILD_TESTING=ON {_OFF} 2>&1 | tee {finish_log}"
     )
-    # The gate after each configure, with the adapter's own.
-    fetched = _gate("CECE dependency fetched sources:", log)
-    gates = [index for index, line in enumerate(lines) if line == fetched]
-    assert len(gates) == 2
-    assert probe_configure < gates[0] < probe_build
-    assert finish_configure < gates[1] < finish_build
-    esmf = lines.index(_gate("CECE dependency ESMF: system", log))
-    assert esmf < gates[0]
+    # The gate after each configure, against its own log.
+    fetched_probe = _gate("CECE dependency fetched sources:", log)
+    assert probe_configure < job.index(fetched_probe) < probe_build
+    assert job.index(_gate("CECE dependency ESMF: system", log)) < job.index(
+        fetched_probe
+    )
+    fetched_finish = _gate("CECE dependency fetched sources:", finish_log)
+    assert finish_configure < finish.index(fetched_finish) < finish_build
 
 
 def test_cece_without_the_key_renders_as_before(tmp_path: Path) -> None:
@@ -231,10 +233,13 @@ def test_cece_without_the_key_renders_as_before(tmp_path: Path) -> None:
             **_CECE_TESTED,
         },
     )
-    text = "\n".join(_lines(config, Stage.BUILD, _CECE))
-    assert "FETCHCONTENT" not in text
-    assert "fetched sources" not in text
-    assert "KokkosKernels" not in text
+    job = render_stage(Stage.BUILD, config, _CECE).attachments[".sbatch"]
+    finish = render_build_finish(config, _CECE)
+    assert finish is not None
+    for text in (job, finish.text):
+        assert "FETCHCONTENT" not in text
+        assert "fetched sources" not in text
+        assert "KokkosKernels" not in text
 
 
 def test_cece_configures_get_no_option_of_a_dependency(tmp_path: Path) -> None:
@@ -244,8 +249,12 @@ def test_cece_configures_get_no_option_of_a_dependency(tmp_path: Path) -> None:
     config = _cece(
         tmp_path, **{"applications.cece.build_node": "compute", **_CECE_TESTED}
     )
-    lines = _lines(config, Stage.BUILD, _CECE)
-    configures = [line for line in lines if "cmake -S " in line]
+    job = render_stage(Stage.BUILD, config, _CECE).attachments[".sbatch"].splitlines()
+    finish = render_build_finish(config, _CECE)
+    assert finish is not None
+    configures = [
+        line for line in [*job, *finish.text.splitlines()] if "cmake -S " in line
+    ]
     assert len(configures) == 2
     assert not any("KokkosKernels" in line for line in configures)
 
@@ -309,25 +318,26 @@ def test_catchem_musica_builds_on_a_compute_node_with_fetched_sources(
     config = _catchem(tmp_path, build_node="compute", tests={"enabled": True})
     clone = config.checkout_dir(_CATCHEM)
     log = f"{clone}/build/configure.log"
-    lines = _lines(config, Stage.BUILD, _CATCHEM)
+    job = (
+        render_stage(Stage.BUILD, config, _CATCHEM).attachments[".sbatch"].splitlines()
+    )
     # The whole build, MUSICA and the test stack included: no login-node finish.
     configure = (
-        f"{_BUILD_SRUN} cmake -S {clone} -B {clone}/build {_CATCHEM_ARGS} {_ON} "
-        f"2>&1 | tee {log}"
+        f"cmake -S {clone} -B {clone}/build {_CATCHEM_ARGS} {_ON} 2>&1 | tee {log}"
     )
-    assert [line for line in lines if line.startswith("srun ")] == [
+    assert [line for line in job if line.startswith("cmake ")] == [
         configure,
-        f"{_BUILD_SRUN} cmake --build {clone}/build --target all --parallel 8",
+        f"cmake --build {clone}/build --target all --parallel 8",
     ]
-    assert not _starting(lines, "cmake ")
-    assert not any("login-node finish" in line for line in lines)
+    assert not any(line.startswith("srun ") for line in job)
+    assert render_build_finish(config, _CATCHEM) is None
 
 
 def test_catchem_a_variant_on_a_compute_node_is_allowed_too(tmp_path: Path) -> None:
     builds = {"compute": {"build_node": "compute"}}
     config = _catchem(tmp_path, builds=builds).for_build("catchem", "compute")
-    text = "\n".join(_lines(config, Stage.BUILD, _CATCHEM))
-    assert _ON in text
+    job = render_stage(Stage.BUILD, config, _CATCHEM).attachments[".sbatch"]
+    assert _ON in job
 
 
 def test_catchem_still_needs_kokkos_on(tmp_path: Path) -> None:

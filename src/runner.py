@@ -49,6 +49,9 @@ TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "driver-job.sbat
 # The test stage's job: the same script without the srun — the test runner
 # (ctest) is the launcher there, one step or fork per MPI test.
 TESTS_TEMPLATE_PATH = TEMPLATE_PATH.with_name("tests-job.sbatch.j2")
+# The compute-node build stage's job: multi-line body under `set -euo pipefail`
+# with an EXIT trap for toc/report-mem and BUILD_OK_MARKER lifecycle.
+BUILD_TEMPLATE_PATH = TEMPLATE_PATH.with_name("build-job.sbatch.j2")
 _JOB_NAME_PREFIX = f"{HARNESS_NAME}-"
 
 
