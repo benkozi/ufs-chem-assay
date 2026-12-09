@@ -327,3 +327,167 @@ def test_a_failed_archive_leaves_no_payload(
     assert messages[-1] == (
         f"transfer: cannot write {tmp_path / 'transfer' / 'assay-x.zip'}: No space left"
     )
+
+
+@pytest.mark.usefixtures("root")
+def test_transfer_rejects_archive_exceeding_transfer_max_mb(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    import os
+
+    git = _git(mocker)
+    big_log = (
+        tmp_path
+        / "root"
+        / "oneapi"
+        / "tests"
+        / "catchem"
+        / "compute"
+        / "runaway-pet.log"
+    )
+    big_log.write_bytes(os.urandom(30_000))
+
+    cfg_path = _config(tmp_path)
+    raw = yaml.safe_load(cfg_path.read_text())
+    raw["transfer_max_mb"] = 0.01  # ~10 KiB
+    cfg_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        code = main(["transfer", f"--config-file={cfg_path}", "--name=assay-big"])
+    messages = [r.getMessage() for r in caplog.records if r.name == _CLI_LOGGER]
+
+    assert code == 1
+    assert [c.args[0][1] for c in git.call_args_list] == ["pull"]
+    assert not any((tmp_path / "transfer").iterdir())
+    combined = "\n".join(messages)
+    assert "transfer_max_mb" in combined
+    assert "runaway-pet.log" in combined
+
+
+@pytest.mark.usefixtures("root")
+def test_transfer_max_mb_null_disables_size_guard(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    import os
+
+    git = _git(mocker)
+    big_log = (
+        tmp_path
+        / "root"
+        / "oneapi"
+        / "tests"
+        / "catchem"
+        / "compute"
+        / "runaway-pet.log"
+    )
+    big_log.write_bytes(os.urandom(30_000))
+
+    cfg_path = _config(tmp_path)
+    raw = yaml.safe_load(cfg_path.read_text())
+    raw["transfer_max_mb"] = None
+    cfg_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        code = main(["transfer", f"--config-file={cfg_path}", "--name=assay-unlim"])
+
+    assert code == 0
+    assert [c.args[0][1] for c in git.call_args_list] == [
+        "pull",
+        "add",
+        "commit",
+        "push",
+    ]
+    assert (tmp_path / "transfer" / "assay-unlim.zip").is_file()
+
+
+@pytest.mark.usefixtures("root")
+def test_transfer_dry_run_logs_size_limit(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    code, messages = _transfer(tmp_path, caplog, "--name=assay-dry", "--dry-run")
+    assert code == 0
+    assert any("25.0 MB" in msg or "25.0 MiB" in msg for msg in messages)
+
+
+def test_transfer_packages_wm_artifacts_and_report_reads_them_off_cluster(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    from applications.ufs_weather_model.evaluate import evaluate_wm_run
+    from tests.ufs_chem_assay.applications.test_ufs_weather_model_evaluate import (
+        _acct,
+        _populate_wm_tree,
+    )
+
+    root_dir = tmp_path / "root"
+    _populate_wm_tree(root_dir)
+    (tmp_path / "transfer").mkdir()
+
+    cfg_data: dict[str, object] = {
+        "platform": "ursa",
+        "root_dir": str(root_dir),
+        "transfer_dir": str(tmp_path / "transfer"),
+        "toolchains": {"oneapi": {"modulefile": "ufs_ursa.oneapi"}},
+        "applications": {
+            "ufs-weather-model": {
+                "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+                "ref": "feature/cece-nuopc",
+                "targets": ["catchem_control"],
+                "tests": {"enabled": True},
+            }
+        },
+        "slurm": {"account": "epic", "qos": "batch", "partition": "u1-compute"},
+    }
+    cfg_path = tmp_path / "wm.local.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg_data, sort_keys=False))
+
+    mocker.patch("cli.commands.run.tick_graph")
+    assert main(["run", f"--config-file={cfg_path}", "--dry-run"]) == 0
+
+    def fake_acct(jid: str, *, clusters: str | None = None) -> object:
+        _ = clusters
+        return _acct(jid)
+
+    mocker.patch(
+        "applications.ufs_weather_model.evaluate.slurm_accounting",
+        side_effect=fake_acct,
+    )
+    assert (
+        main(
+            [
+                "evaluate-tests",
+                "--root-dir",
+                str(root_dir),
+                "--application",
+                "ufs-weather-model",
+                "--toolchain",
+                "oneapi",
+                "--exit-status",
+                "0",
+            ]
+        )
+        == 0
+    )
+    _ = evaluate_wm_run  # ensure module imported
+
+    _git(mocker)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        code = main(["transfer", f"--config-file={cfg_path}", "--name=wm-run-1"])
+    assert code == 0
+
+    archive = tmp_path / "transfer" / "wm-run-1.zip"
+    members = _members(archive)
+    assert (
+        "oneapi/tests/ufs-weather-model/wm-artifacts/RegressionTests_ursa.log"
+        in members
+    )
+    assert (
+        "oneapi/tests/ufs-weather-model/wm-artifacts/catchem_control_oneapi/PET0.ESMF_LogFile"
+        in members
+    )
+    assert not any(m.endswith(".nc") for m in members)
+
+    # Off-cluster report --transfer reads the packaged WM root cleanly
+    assert main(["report", "--transfer", str(archive)]) == 0
