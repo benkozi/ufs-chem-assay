@@ -7,8 +7,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from pathlib import Path
+from typing import Self
 
-from pydantic import Field, ValidationInfo, field_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from applications.base import (
     ApplicationRunSection,
@@ -88,6 +89,28 @@ class UfsWeatherModelRunSection(ApplicationRunSection):
             "rt.sh's default RTPWD baseline"
         ),
     )
+    keep_rundir: bool = Field(
+        default=True,
+        description=(
+            "true: pass -k to rt.sh to keep RUNDIR_ROOT after rt.sh completes "
+            "(needed for wm-artifacts/ staging and post-run inspection)"
+        ),
+    )
+    create_baseline: bool = Field(
+        default=False,
+        description=(
+            "true: pass -c to rt.sh to create new baseline results in NEW_BASELINE; "
+            "mutually exclusive with compare_new_baseline and skip_baseline"
+        ),
+    )
+    compare_new_baseline: bool = Field(
+        default=False,
+        description=(
+            "true: pass -m to rt.sh to compare against newly created baseline "
+            "results in NEW_BASELINE; mutually exclusive with create_baseline "
+            "and skip_baseline"
+        ),
+    )
     compile_only: bool = Field(
         default=False,
         description="true: pass -o to rt.sh to compile targets without running them",
@@ -129,6 +152,23 @@ class UfsWeatherModelRunSection(ApplicationRunSection):
     @classmethod
     def _maps_are_exports(cls, value: object, info: ValidationInfo) -> object:
         return _as_exports(value, str(info.field_name))
+
+    @model_validator(mode="after")
+    def _baseline_modes_exclusive(self) -> Self:
+        chosen = [
+            name
+            for name, enabled in (
+                ("create_baseline (-c)", self.create_baseline),
+                ("compare_new_baseline (-m)", self.compare_new_baseline),
+                ("skip_baseline (-w)", self.skip_baseline),
+            )
+            if enabled
+        ]
+        if len(chosen) > 1:
+            raise ValueError(
+                f"{', '.join(chosen)} are mutually exclusive in tests/rt.sh"
+            )
+        return self
 
     def runtime_problems(self, runtime: Runtime) -> list[str]:
         problems: list[str] = []
@@ -219,7 +259,13 @@ def self_scheduled_test_lines(
     rt_cmd: list[str] = ["./rt.sh"]
     if account:
         rt_cmd.extend(["-a", q(account)])
-    rt_cmd.extend(["-k", "-l", q(rt_conf)])
+    if wm.keep_rundir:
+        rt_cmd.append("-k")
+    rt_cmd.extend(["-l", q(rt_conf)])
+    if wm.create_baseline:
+        rt_cmd.append("-c")
+    if wm.compare_new_baseline:
+        rt_cmd.append("-m")
     if wm.skip_baseline:
         rt_cmd.append("-w")
     if wm.compile_only:

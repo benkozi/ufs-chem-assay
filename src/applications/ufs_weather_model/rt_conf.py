@@ -75,6 +75,15 @@ class WmRunManifest(StrictModel):
     skip_baseline: bool = Field(
         default=False, description="Whether -w was passed to rt.sh"
     )
+    keep_rundir: bool = Field(
+        default=True, description="Whether -k was passed to rt.sh"
+    )
+    create_baseline: bool = Field(
+        default=False, description="Whether -c was passed to rt.sh"
+    )
+    compare_new_baseline: bool = Field(
+        default=False, description="Whether -m was passed to rt.sh"
+    )
     compile_only: bool = Field(
         default=False, description="Whether -o was passed to rt.sh"
     )

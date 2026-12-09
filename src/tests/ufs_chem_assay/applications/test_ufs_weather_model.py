@@ -347,3 +347,61 @@ def test_graph_marks_self_scheduled_test_local_and_chains_variants(
     assert t2.kind is NodeKind.LOCAL
     assert t2.sbatch_script is None
     assert "04-test-ufs-weather-model-oneapi-threaded" in t2.needs
+
+
+def test_baseline_and_keep_rundir_flags_validate_and_render(tmp_path: Path) -> None:
+    from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+    from cli.run_config import RunConfig
+    from cli.selectors import toolchain_configs
+    from cli.stages import render_stage
+
+    default_section = UfsWeatherModelRunSection.model_validate(
+        {"git_url": "u", "ref": "r"}
+    )
+    assert default_section.keep_rundir is True
+    assert default_section.create_baseline is False
+    assert default_section.compare_new_baseline is False
+
+    # Mutual exclusion matching rt.sh
+    with pytest.raises(ValidationError, match="mutually exclusive"):
+        UfsWeatherModelRunSection.model_validate(
+            {
+                "git_url": "u",
+                "ref": "r",
+                "create_baseline": True,
+                "compare_new_baseline": True,
+            }
+        )
+    with pytest.raises(ValidationError, match="mutually exclusive"):
+        UfsWeatherModelRunSection.model_validate(
+            {
+                "git_url": "u",
+                "ref": "r",
+                "compare_new_baseline": True,
+                "skip_baseline": True,
+            }
+        )
+
+    app = get_application("ufs-weather-model")
+
+    # -c (create_baseline) with -k (keep_rundir)
+    cfg_c = RunConfig.from_yaml(
+        _wm_run_config(tmp_path, create_baseline=True, keep_rundir=True),
+        resolve_application=get_application,
+    )
+    (tc_c,) = toolchain_configs(cfg_c, ["oneapi"])
+    text_c = render_stage(Stage.TEST, tc_c, app).text
+    assert " -k " in text_c
+    assert " -c" in text_c
+    assert " -m" not in text_c
+
+    # -m (compare_new_baseline) with keep_rundir=False
+    cfg_m = RunConfig.from_yaml(
+        _wm_run_config(tmp_path, compare_new_baseline=True, keep_rundir=False),
+        resolve_application=get_application,
+    )
+    (tc_m,) = toolchain_configs(cfg_m, ["oneapi"])
+    text_m = render_stage(Stage.TEST, tc_m, app).text
+    assert " -k " not in text_m
+    assert " -m" in text_m
+    assert " -c" not in text_m

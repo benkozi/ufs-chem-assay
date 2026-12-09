@@ -110,6 +110,9 @@ def handler(args: argparse.Namespace) -> int:
         test_vars=dict(section.test_vars),
         test_env=dict(section.test_env),
         skip_baseline=section.skip_baseline,
+        keep_rundir=section.keep_rundir,
+        create_baseline=section.create_baseline,
+        compare_new_baseline=section.compare_new_baseline,
         compile_only=section.compile_only,
         rt_args=list(section.rt_args),
     )

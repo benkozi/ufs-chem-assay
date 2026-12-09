@@ -639,6 +639,18 @@ class BuildOverlay(StrictModel):
         default=None,
         description="Override whether tests/rt.sh skips baseline comparison (-w)",
     )
+    keep_rundir: bool | None = Field(
+        default=None,
+        description="Override whether tests/rt.sh keeps RUNDIR_ROOT after completion (-k)",
+    )
+    create_baseline: bool | None = Field(
+        default=None,
+        description="Override whether tests/rt.sh creates new baselines (-c)",
+    )
+    compare_new_baseline: bool | None = Field(
+        default=None,
+        description="Override whether tests/rt.sh compares against newly created baselines (-m)",
+    )
     compile_only: bool | None = Field(
         default=None,
         description="Override whether tests/rt.sh runs compile-only (-o)",

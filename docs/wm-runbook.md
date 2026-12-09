@@ -364,7 +364,12 @@ uv run ufs-chem-assay report --only tests
 ```
 
 To skip baseline comparison during bring-up, pass
-`--override applications:ufs-weather-model:skip_baseline=true`. To sweep
+`--override applications:ufs-weather-model:skip_baseline=true` (`-w`). To
+create new baselines (`-c`) or compare against newly created baselines
+(`-m`), pass `--override applications:ufs-weather-model:create_baseline=true`
+or `--override applications:ufs-weather-model:compare_new_baseline=true`
+(`keep_rundir: true` passes `-k` by default so `RUNDIR_ROOT` is preserved
+for artifact staging). To sweep
 variants (such as threading on/off via `test_vars: {THRD: '2'}` or
 `compile_args: [-DOPENMP=OFF]`), uncomment the `builds:` block in the run
 config (or a personal `.local.yaml` extending it) and select `--build all`;

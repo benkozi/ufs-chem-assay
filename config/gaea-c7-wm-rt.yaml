@@ -28,6 +28,9 @@ applications:
     fetch_deps: true  # runs CECE/scripts/fetch_deps.sh and CATChem/util/fetch_deps.sh on login node
     targets:
       - catchem_control
+    keep_rundir: true  # true passes -k to rt.sh (keeps RUNDIR_ROOT for wm-artifacts/ staging)
+    create_baseline: false  # true passes -c to rt.sh (creates new baseline results in NEW_BASELINE)
+    compare_new_baseline: false  # true passes -m to rt.sh (compares against newly created baselines)
     skip_baseline: false  # true passes -w to rt.sh (skips RTPWD baseline comparison)
     compile_only: false  # true passes -o to rt.sh
     rt_args: []

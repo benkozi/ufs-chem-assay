@@ -859,7 +859,9 @@ builds under the docker runtime.
   standard `tests.xml`, `tests.yaml`, and `benchmarks.csv`, and stages curated
   text artifacts under `<tests_root>/wm-artifacts/` for `ufs-chem-assay
   transfer`. Supports sweepable variants via `builds:` (`compile_args`,
-  `test_vars`, `test_env`, `skip_baseline`, `compile_only`, `rt_args`),
+  `test_vars`, `test_env`, `keep_rundir` / `-k`, `create_baseline` / `-c`,
+  `compare_new_baseline` / `-m`, `skip_baseline` / `-w`, `compile_only` / `-o`,
+  `rt_args`),
   chained sequentially in `graph.json`. Shipped configs:
   `config/ursa-wm-rt.yaml` and `config/gaea-c7-wm-rt.yaml` (see
   `docs/wm-runbook.md`). `RunConfig.transfer_max_mb` (default `25.0` MiB,
