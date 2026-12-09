@@ -219,7 +219,9 @@ def stage_lines(
         ),
         f"git -C {q(checkout)} submodule status",
     ]
-    lines = source_lines(checkout, wm, extra_checks=extra_checks)
+    lines = source_lines(
+        checkout, wm, recurse_submodules=True, extra_checks=extra_checks
+    )
     if wm.fetch_deps:
         lines.extend(fetch_deps_lines(checkout / _CECE_SUBMODULE, _CECE_FETCH_SCRIPT))
         lines.extend(

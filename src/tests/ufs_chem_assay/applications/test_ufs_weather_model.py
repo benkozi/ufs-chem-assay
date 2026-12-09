@@ -158,6 +158,7 @@ def test_source_stage_renders_submodule_checks_and_fetch_deps(tmp_path: Path) ->
     )
     lines = stage_lines(Stage.SOURCE, config, section, checkout)
     text = "\n".join(lines)
+    assert "--recurse-submodules" in text
     assert "tests/rt.sh" in text
     assert "tests/rt.conf" in text
     assert "CECE/CMakeLists.txt" in text
