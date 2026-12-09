@@ -290,6 +290,7 @@ def _canonical_parents_for_toolchain(
         if source_id is not None:
             canonical[source_id] = []
 
+        prev_self_scheduled_test: str | None = None
         for variant in build_configs(tc_config, app, requested_builds):
             section = variant.applications[app.name]
             build_name = section.build_name
@@ -311,7 +312,13 @@ def _canonical_parents_for_toolchain(
                 post_build_id = build_id
 
             test_id = _stage_node_id(Stage.TEST, app.name, tc, build=build_name)
-            canonical[test_id] = [post_build_id]
+            test_parents = [post_build_id]
+            plan = app.test_plan(section, "junit") if Stage.TEST in app.stages else None
+            if plan is not None and plan.self_scheduled:
+                if prev_self_scheduled_test is not None:
+                    test_parents.append(prev_self_scheduled_test)
+                prev_self_scheduled_test = test_id
+            canonical[test_id] = test_parents
 
         data_id = _stage_node_id(Stage.DATA, app.name, tc)
         canonical[data_id] = [source_id] if source_id is not None else []
@@ -559,14 +566,15 @@ class _TaskGraphBuilder:
                 if not tests_enabled(variant, app):
                     continue
                 section = variant.applications[app.name]
+                script = render_stage(Stage.TEST, variant, app)
                 path = write_script(
-                    render_stage(Stage.TEST, variant, app),
+                    script,
                     self._scripts_dir,
                     SCRIPT_INDEX[Stage.TEST],
                 )
                 logger.info("wrote %s", path)
                 node_id = path.stem
-                is_slurm = tc_config.runtime is Runtime.SLURM
+                is_slurm = ".sbatch" in script.attachments
                 if is_slurm:
                     assert tc_config.slurm is not None
                 tc_nodes[node_id] = GraphNode(

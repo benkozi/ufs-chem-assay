@@ -45,6 +45,44 @@ class GeneratedRtConf(StrictModel):
     )
 
 
+class WmRunManifest(StrictModel):
+    """Provenance record written by `prepare-wm-rt` to `<tests_root>/wm-run-env.yaml`."""
+
+    compiler: str = Field(description="Compiler name matched in rt.conf")
+    targets: list[str] = Field(description="Configured WM regression test targets")
+    compile_ids: list[str] = Field(
+        description="Compile IDs (<name>_<compiler>) scheduled in rt.conf"
+    )
+    run_names: dict[str, str] = Field(
+        description="Mapping from configured target name to effective RUN name in rt.conf"
+    )
+    wrapper_files: list[str] = Field(
+        default_factory=list,
+        description="Temporary untracked wrapper filenames created under tests/tests/",
+    )
+    compile_args: list[str] = Field(
+        default_factory=list,
+        description="Extra CMake flags appended to matched COMPILE lines",
+    )
+    test_vars: dict[str, str] = Field(
+        default_factory=dict,
+        description="Runtime test variable overrides injected via temporary wrappers",
+    )
+    test_env: dict[str, str] = Field(
+        default_factory=dict,
+        description="Environment variables exported before invoking rt.sh",
+    )
+    skip_baseline: bool = Field(
+        default=False, description="Whether -w was passed to rt.sh"
+    )
+    compile_only: bool = Field(
+        default=False, description="Whether -o was passed to rt.sh"
+    )
+    rt_args: list[str] = Field(
+        default_factory=list, description="Additional verbatim flags passed to rt.sh"
+    )
+
+
 def _split_pipe_fields(line: str) -> list[str]:
     return [part.strip() for part in line.split("|")]
 

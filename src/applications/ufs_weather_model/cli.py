@@ -5,6 +5,7 @@ section, source stage (recursive clone + optional CECE/CATChem offline
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import Field, ValidationInfo, field_validator
@@ -196,3 +197,56 @@ def test_plan(section: ApplicationRunSection, junit: str) -> TestPlan:
         command="tests/rt.sh",
         self_scheduled=True,
     )
+
+
+def self_scheduled_test_lines(
+    section: ApplicationRunSection,
+    checkout: Path,
+    *,
+    tests_root: Path,
+    out: Path,
+    selection: str,
+    account: str | None,
+    harness_command: Callable[[str], list[str]],
+) -> list[str]:
+    """Login-node shell lines for running `tests/rt.sh` and evaluating its results."""
+    wm = _as_wm(section)
+    clock = "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    rt_conf = tests_root / "rt.conf"
+    rundir_record = tests_root / "wm-rundir.txt"
+    variant_tag = wm.build_name if wm.build_name is not None else "default"
+
+    rt_cmd: list[str] = ["./rt.sh"]
+    if account:
+        rt_cmd.extend(["-a", q(account)])
+    rt_cmd.extend(["-k", "-l", q(rt_conf)])
+    if wm.skip_baseline:
+        rt_cmd.append("-w")
+    if wm.compile_only:
+        rt_cmd.append("-o")
+    rt_cmd.extend(q(arg) for arg in wm.rt_args)
+
+    exports = {**wm.tests.env, **wm.test_env}
+    export_lines = [f"export {name}={q(value)}" for name, value in exports.items()]
+    if wm.rundir_root is not None:
+        export_lines.append(f"export RUNDIR_ROOT={q(wm.rundir_root / variant_tag)}")
+
+    wrapper_cleanup_glob = f"{q(checkout / 'tests' / 'tests')}/__assay_{variant_tag}_*"
+    return [
+        f"mkdir -p {q(tests_root)}",
+        f"trap 'rm -f {wrapper_cleanup_glob}' EXIT",
+        *harness_command(f"prepare-wm-rt {selection}"),
+        *export_lines,
+        f"cd {q(checkout / 'tests')}",
+        "status=0",
+        f'echo "tic: {clock}" | tee {q(out)}',
+        f"{' '.join(rt_cmd)} 2>&1 | tee -a {q(out)} || status=$?",
+        f'echo "toc: {clock}" | tee -a {q(out)}',
+        f"readlink -f {q(checkout / 'tests' / 'run_dir')} > {q(rundir_record)} 2>/dev/null || true",
+        "eval_status=0",
+        *harness_command(
+            f'evaluate-tests {selection} --exit-status "$status" || eval_status=$?'
+        ),
+        'if [ "$status" -ne 0 ]; then exit "$status"; fi',
+        'exit "$eval_status"',
+    ]

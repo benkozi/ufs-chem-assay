@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from enum import StrEnum, unique
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Annotated, ClassVar, Protocol, Self
@@ -1103,3 +1104,20 @@ class Application(ABC):
         of its own, and tests.enabled is an error for it."""
         _ = section, junit
         return None
+
+    def self_scheduled_test_lines(
+        self,
+        config: RunConfigView,
+        section: ApplicationRunSection,
+        *,
+        tests_root: Path,
+        out: Path,
+        selection: str,
+        account: str | None,
+        harness_command: Callable[[str], list[str]],
+    ) -> list[str]:
+        """Full login-node test-stage body for a `TestPlan(self_scheduled=True)`
+        adapter (e.g. `ufs-weather-model` driving `tests/rt.sh`). Empty by
+        default."""
+        _ = config, section, tests_root, out, selection, account, harness_command
+        return []

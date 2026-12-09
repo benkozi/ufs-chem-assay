@@ -185,3 +185,165 @@ def test_test_plan_is_self_scheduled() -> None:
     assert plan is not None
     assert plan.self_scheduled is True
     assert plan.requires == "tests/rt.sh"
+
+
+def _wm_run_config(tmp_path: Path, **wm_overrides: object) -> Path:
+    import yaml
+
+    data: dict[str, object] = {
+        "platform": "ursa",
+        "root_dir": str(tmp_path),
+        "toolchains": {
+            "oneapi": {
+                "modulefile": "ufs_ursa.oneapi",
+            }
+        },
+        "applications": {
+            "ufs-weather-model": {
+                "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+                "ref": "feature/cece-nuopc",
+                "fetch_deps": True,
+                "targets": ["catchem_control"],
+                "tests": {"enabled": True},
+                **wm_overrides,
+            }
+        },
+        "slurm": {
+            "account": "epic",
+            "qos": "batch",
+            "partition": "u1-compute",
+        },
+    }
+    path = tmp_path / "wm-rt.yaml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    return path
+
+
+def test_self_scheduled_test_stage_renders_local_rt_sh_under_slurm(
+    tmp_path: Path,
+) -> None:
+    from cli.run_config import RunConfig
+    from cli.selectors import toolchain_configs
+    from cli.stages import render_stage
+
+    cfg_path = _wm_run_config(
+        tmp_path,
+        skip_baseline=True,
+        compile_only=False,
+        rt_args=["-v"],
+        test_env={"RT_SUFFIX": "_assay"},
+        test_vars={"THRD": "2"},
+        rundir_root=str(tmp_path / "rundirs"),
+    )
+    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    (oneapi,) = toolchain_configs(config, ["oneapi"])
+    app = get_application("ufs-weather-model")
+
+    script = render_stage(Stage.TEST, oneapi, app)
+    assert script.attachments == {}
+    assert "prepare-wm-rt" in script.text
+    assert "./rt.sh" in script.text
+    assert "-a epic" in script.text
+    assert "-k" in script.text
+    assert "-w" in script.text
+    assert "-v" in script.text
+    assert "export RT_SUFFIX=_assay" in script.text
+    assert "export RUNDIR_ROOT=" in script.text
+    assert "wm-rundir.txt" in script.text
+    assert "evaluate-tests" in script.text
+    assert "submit-tests" not in script.text
+    assert "trap " in script.text
+
+
+def test_prepare_wm_rt_subcommand_writes_rt_conf_and_wrappers(tmp_path: Path) -> None:
+    from cli.main import main
+    from cli.run_config import RunConfig
+
+    cfg_path = _wm_run_config(
+        tmp_path,
+        builds={
+            "threaded": {
+                "compile_args": ["-DOPENMP=ON"],
+                "test_vars": {"THRD": "2"},
+            }
+        },
+    )
+    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    scripts_dir = tmp_path / "scripts"
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    config.to_yaml(scripts_dir / "run-config.yaml")
+
+    checkout = tmp_path / "oneapi" / "ufs-weather-model"
+    (checkout / "tests" / "tests").mkdir(parents=True)
+    (checkout / "tests" / "rt.conf").write_text(SAMPLE_RT_CONF)
+
+    rc = main(
+        [
+            "prepare-wm-rt",
+            "--root-dir",
+            str(tmp_path),
+            "--application",
+            "ufs-weather-model",
+            "--toolchain",
+            "oneapi",
+            "--build",
+            "threaded",
+        ]
+    )
+    assert rc == 0
+    tests_root = tmp_path / "oneapi" / "tests" / "ufs-weather-model" / "threaded"
+    rt_conf = (tests_root / "rt.conf").read_text()
+    assert "COMPILE | catchem | oneapi |" in rt_conf
+    assert "-DOPENMP=ON" in rt_conf
+    assert "RUN | __assay_threaded_catchem_control |" in rt_conf
+    wrapper = checkout / "tests" / "tests" / "__assay_threaded_catchem_control"
+    assert wrapper.is_file()
+    assert "THRD=2" in wrapper.read_text()
+    assert (tests_root / "wm-run-env.yaml").is_file()
+
+
+def test_graph_marks_self_scheduled_test_local_and_chains_variants(
+    tmp_path: Path,
+) -> None:
+    from cli.graph import NodeKind, build_task_graph
+    from cli.run_config import RunConfig
+    from cli.selectors import toolchain_configs
+
+    cfg_path = _wm_run_config(
+        tmp_path,
+        builds={
+            "threaded": {"test_vars": {"THRD": "2"}},
+            "unthreaded": {
+                "compile_args": ["-DOPENMP=OFF"],
+                "test_vars": {"THRD": "1"},
+            },
+        },
+    )
+    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    builds = toolchain_configs(config, ["oneapi"])
+    app = get_application("ufs-weather-model")
+
+    graph = build_task_graph(
+        config,
+        builds,
+        [app],
+        [],
+        [Stage.SOURCE, Stage.TEST],
+        None,
+        tmp_path / "scripts",
+        run_id="01TEST",
+        dry_run=True,
+    )
+    src = graph.nodes["01-source-ufs-weather-model-oneapi"]
+    t1 = graph.nodes["04-test-ufs-weather-model-oneapi-threaded"]
+    t2 = graph.nodes["04-test-ufs-weather-model-oneapi-unthreaded"]
+
+    assert src.kind is NodeKind.LOCAL
+    assert t1.kind is NodeKind.LOCAL
+    assert t1.sbatch_script is None
+    assert t1.qos is None
+    assert t1.needs == ["01-source-ufs-weather-model-oneapi"]
+
+    assert t2.kind is NodeKind.LOCAL
+    assert t2.sbatch_script is None
+    assert "04-test-ufs-weather-model-oneapi-threaded" in t2.needs
