@@ -378,4 +378,3 @@ uv run ufs-chem-assay transfer --config-file=config/ursa-wm-rt.local.yaml --name
 # Off-cluster:
 uv run ufs-chem-assay report --transfer path/to/wm-run-1.zip
 ```
-

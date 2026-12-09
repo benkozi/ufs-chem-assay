@@ -373,7 +373,7 @@ def test_unknown_application_is_a_usage_error(tmp_path: Path) -> None:
     assert "unknown application 'geoschem'" in result.stderr
     assert (
         "['catchem', 'cece', 'kokkos-smoke', 'monetio', 'ufs-chem-coupling-protos', "
-        "'wm-tree']" in result.stderr
+        "'ufs-weather-model', 'wm-tree']" in result.stderr
     )
 
 

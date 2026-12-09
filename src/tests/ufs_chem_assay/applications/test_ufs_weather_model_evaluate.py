@@ -172,6 +172,9 @@ def test_evaluate_wm_run_passing_writes_junit_accounting_and_curated_artifacts(
         accounting_fn=fake_sacct,
     )
     assert result.exit_status == 0
+    assert result.summary.rt_exit_status == 0
+    assert result.summary.evaluated_exit_status == 0
+    assert result.summary.regression_log == "RegressionTests_ursa.log"
     assert queried == [("10001", None), ("10002", None)]
     assert result.accounting is not None
     assert result.accounting.max_rss_kb == 4_250_000

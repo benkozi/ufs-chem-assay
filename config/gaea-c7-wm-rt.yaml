@@ -31,13 +31,6 @@ applications:
     skip_baseline: false  # true passes -w to rt.sh (skips RTPWD baseline comparison)
     compile_only: false  # true passes -o to rt.sh
     rt_args: []
-    tests:
-      enabled: true
-      capture:
-        - 'The total amount of wall time'
-        - 'The maximum resident set size'
-        - 'PASS --'
-        - 'FAILED'
     # Sweepable variants (uncomment to run both sequentially via --build all):
     # builds:
     #   threaded:
@@ -48,6 +41,13 @@ applications:
     #       - -DOPENMP=OFF
     #     test_vars:
     #       THRD: '1'
+    tests:
+      enabled: true
+      capture:
+        - The total amount of wall time
+        - The maximum resident set size
+        - PASS --
+        - FAILED
 slurm:
   account: epic
   qos: normal
