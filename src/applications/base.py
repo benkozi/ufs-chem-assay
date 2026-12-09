@@ -551,6 +551,15 @@ class TestPlan(StrictModel):
             "counts"
         ),
     )
+    self_scheduled: bool = Field(
+        default=False,
+        description=(
+            "true: the test command runs on the login node and submits/waits on "
+            "its own Slurm jobs (e.g. ufs-weather-model's tests/rt.sh), so the "
+            "test stage renders a local script rather than an sbatch job even "
+            "under the slurm runtime"
+        ),
+    )
 
     @field_validator("junit_parts")
     @classmethod
@@ -604,6 +613,46 @@ class BuildOverlay(StrictModel):
         default=None,
         description="This variant's own tests section, replacing the section's whole",
     )
+    compile_args: list[str] | None = Field(
+        default=None,
+        description=(
+            "Extra CMake flags appended to matched COMPILE lines in a generated "
+            "ufs-weather-model rt.conf, replacing the section's list"
+        ),
+    )
+    test_vars: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "Variables assigned after sourcing tests/<target> in a temporary "
+            "untracked ufs-weather-model wrapper, merged over the section's test_vars"
+        ),
+    )
+    test_env: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "Environment variables exported before invoking tests/rt.sh, merged "
+            "over the section's test_env"
+        ),
+    )
+    skip_baseline: bool | None = Field(
+        default=None,
+        description="Override whether tests/rt.sh skips baseline comparison (-w)",
+    )
+    compile_only: bool | None = Field(
+        default=None,
+        description="Override whether tests/rt.sh runs compile-only (-o)",
+    )
+    rt_args: list[str] | None = Field(
+        default=None,
+        description="Additional verbatim flags forwarded to tests/rt.sh, replacing the section's",
+    )
+
+    @field_validator("test_vars", "test_env", mode="before")
+    @classmethod
+    def _maps_are_exports(cls, value: object, info: ValidationInfo) -> object:
+        if value is None:
+            return None
+        return _as_exports(value, str(info.field_name))
 
 
 # A commit id written in full (SHA-1); see ApplicationRunSection.commit.
@@ -777,6 +826,12 @@ class ApplicationRunSection(StrictModel):
                 *self.configure_gates,
                 *(g for g in overlay.configure_gates if g not in self.configure_gates),
             ]
+        for merge_key in ("test_vars", "test_env"):
+            overlay_map = getattr(overlay, merge_key)
+            if overlay_map is not None and merge_key in type(self).model_fields:
+                base_map = getattr(self, merge_key)
+                if isinstance(base_map, dict):
+                    updates[merge_key] = {**base_map, **overlay_map}
         try:
             built = type(self).model_validate(
                 {**self.model_dump(), **updates, "builds": {}}
