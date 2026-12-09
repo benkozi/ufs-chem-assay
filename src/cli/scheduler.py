@@ -91,6 +91,12 @@ def _try_read_ledger(sroot: Path) -> JobLedger | None:
 
 def _pid_alive(pid: int) -> bool:
     try:
+        reaped, _ = os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
+    else:
+        return reaped == 0
+    try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
@@ -103,6 +109,9 @@ def _finish_from_exit_file(config: RunConfig, node: GraphNode, clock: Clock) -> 
     assert node.exit_file is not None
     rc = int(node.exit_file.read_text().strip())
     node.exit_file.unlink(missing_ok=True)
+    if node.pid is not None:
+        with contextlib.suppress(ChildProcessError):
+            os.waitpid(node.pid, os.WNOHANG)
     node.pid = None
     node.host = None
     node.exit_file = None
@@ -455,7 +464,10 @@ def _start_slurm_build(
     scripts_dir = root_dir / "scripts"
     logs_dir = root_dir / "logs"
     variant, app = _variant_and_app(config, node)
-    variant.checkout_dir(app).mkdir(parents=True, exist_ok=True)
+    section = variant.applications[app.name]
+    checkout = variant.checkout_dir(app)
+    checkout.mkdir(parents=True, exist_ok=True)
+    (checkout / section.build_dirname / BUILD_OK_MARKER).unlink(missing_ok=True)
     logs_dir.mkdir(parents=True, exist_ok=True)
     assert node.sbatch_script is not None
     try:

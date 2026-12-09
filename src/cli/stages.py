@@ -196,6 +196,52 @@ class OfflineBuild(StrictModel):
     finish_note: str = Field(description="One line for the log: what the finish adds")
 
 
+def _cmake_body(
+    config: RunConfigView,
+    section: ApplicationRunSection,
+    *,
+    module_dir: Path,
+    source: Path,
+    build: Path,
+    cmake_args: list[str],
+    targets: list[str],
+    build_jobs: int,
+    gates: list[str],
+    default_probe: str,
+    log_name: str,
+    prepare: list[str] | None = None,
+    pre_configure: list[str] | None = None,
+) -> list[str]:
+    """Shared shell lines for CMake setup, configure, gates, and parallel build."""
+    log = build / log_name
+    # The toolchain's MPI launcher last, as the shell words they are
+    # (one resolves a path where this line runs): never quoted here.
+    command = " ".join(
+        [
+            f"cmake -S {q(source)} -B {q(build)}",
+            *(q(arg) for arg in cmake_args),
+            *config.mpi_configure_args(),
+        ]
+    )
+    compile_targets = " ".join(
+        [
+            f"cmake --build {q(build)}",
+            *(f"--target {q(target)}" for target in targets),
+            f"--parallel {build_jobs}",
+        ]
+    )
+    return [
+        *module_block(config, module_dir, section),
+        toolchain_probe(section, default_probe),
+        f"mkdir -p {q(build)}",
+        *(prepare or []),
+        *(pre_configure or []),
+        f"{command} 2>&1 | tee {q(log)}",
+        *gates,
+        compile_targets,
+    ]
+
+
 def cmake_stage(
     config: RunConfigView,
     section: ApplicationRunSection,
@@ -218,49 +264,31 @@ def cmake_stage(
     `offline.args` when the application must turn something off to configure
     without a network (a two-phase login-node finish, if any, is rendered
     separately via `cmake_finish_lines` / `render_build_finish`)."""
-    log = build / "configure.log"
     compute = (
         config.runtime is Runtime.SLURM and section.build_node is BuildNode.COMPUTE
     )
-
-    def configure(args: list[str]) -> list[str]:
-        # The toolchain's MPI launcher last, as the shell words they are
-        # (one resolves a path where this line runs): never quoted here.
-        command = " ".join(
-            [
-                f"cmake -S {q(source)} -B {q(build)}",
-                *(q(arg) for arg in args),
-                *config.mpi_configure_args(),
-            ]
-        )
-        return [f"{command} 2>&1 | tee {q(log)}", *gates]
-
-    compile_targets = " ".join(
-        [
-            f"cmake --build {q(build)}",
-            *(f"--target {q(target)}" for target in targets),
-            f"--parallel {build_jobs}",
-        ]
+    banner = "build node: compute" if compute else "build node: login"
+    active_args = cmake_args if not compute or offline is None else offline.args
+    pre_configure = (
+        [f"echo {q(offline.note)}"] if compute and offline is not None else None
     )
-    setup = [
-        *module_block(config, module_dir, section),
-        toolchain_probe(section, default_probe),
-        f"mkdir -p {q(build)}",
-        *(prepare or []),
-    ]
-    if not compute:
-        return [
-            f"echo {q('build node: login')}",
-            *setup,
-            *configure(cmake_args),
-            compile_targets,
-        ]
     return [
-        f"echo {q('build node: compute')}",
-        *setup,
-        *([] if offline is None else [f"echo {q(offline.note)}"]),
-        *configure(cmake_args if offline is None else offline.args),
-        compile_targets,
+        f"echo {q(banner)}",
+        *_cmake_body(
+            config,
+            section,
+            module_dir=module_dir,
+            source=source,
+            build=build,
+            cmake_args=active_args,
+            targets=targets,
+            build_jobs=build_jobs,
+            gates=gates,
+            default_probe=default_probe,
+            log_name="configure.log",
+            prepare=prepare,
+            pre_configure=pre_configure,
+        ),
     ]
 
 
@@ -281,30 +309,22 @@ def cmake_finish_lines(
     """Login-node finish after an offline compute-node build: re-configure
     into the same build directory with `offline.finish_args` teed to
     `<build>/configure-finish.log`, check `gates`, and compile `targets`."""
-    log = build / "configure-finish.log"
-    command = " ".join(
-        [
-            f"cmake -S {q(source)} -B {q(build)}",
-            *(q(arg) for arg in offline.finish_args),
-            *config.mpi_configure_args(),
-        ]
-    )
-    compile_targets = " ".join(
-        [
-            f"cmake --build {q(build)}",
-            *(f"--target {q(target)}" for target in targets),
-            f"--parallel {build_jobs}",
-        ]
-    )
     return [
         f"echo {q(offline.finish_note)}",
-        *module_block(config, module_dir, section),
-        toolchain_probe(section, default_probe),
-        f"mkdir -p {q(build)}",
-        *(prepare or []),
-        f"{command} 2>&1 | tee {q(log)}",
-        *gates,
-        compile_targets,
+        *_cmake_body(
+            config,
+            section,
+            module_dir=module_dir,
+            source=source,
+            build=build,
+            cmake_args=offline.finish_args,
+            targets=targets,
+            build_jobs=build_jobs,
+            gates=gates,
+            default_probe=default_probe,
+            log_name="configure-finish.log",
+            prepare=prepare,
+        ),
     ]
 
 

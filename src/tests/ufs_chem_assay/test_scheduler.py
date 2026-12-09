@@ -3,6 +3,7 @@ caps, failure/blocked propagation, and cancellation."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import socket
@@ -386,6 +387,48 @@ class TestLocalWorkers:
         assert node.host is None
         assert node.exit_file is None
         assert node.finished_at == T0
+
+    def test_sigkilled_child_local_worker_reaped_and_marked_failed(
+        self, tmp_path: Path
+    ) -> None:
+        """A child local worker killed by SIGKILL becomes a zombie until reaped;
+        reconcile_graph must reap it and mark FAILED instead of hanging."""
+        config = _make_config(tmp_path)
+        _write_exec_script(tmp_path, "01-source-cece.sh", "exec sleep 60")
+        node = _node("01-source-cece")
+        graph = _graph([node])
+
+        started = start_ready_nodes(tmp_path, config, graph, now=lambda: T0)
+        assert started == ["01-source-cece"]
+        assert node.pid is not None
+        pid = node.pid
+
+        try:
+            # While still alive, reconcile_graph sees it as RUNNING.
+            assert reconcile_graph(tmp_path, config, graph, now=lambda: T0) is False
+            assert node.state is NodeState.RUNNING
+
+            # Kill with SIGKILL so the bash wrapper cannot write .exit and the
+            # child sits as a zombie until waitpid reaps it.
+            os.kill(pid, signal.SIGKILL)
+
+            deadline = time.monotonic() + 2.0
+            changed = False
+            while time.monotonic() < deadline:
+                if reconcile_graph(tmp_path, config, graph, now=lambda: T0):
+                    changed = True
+                    break
+                time.sleep(0.02)
+            assert changed is True
+            assert graph.nodes[node.id].state is NodeState.FAILED
+            assert node.exit_status == 1
+            assert node.pid is None
+            assert node.exit_file is None
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)
 
     def test_other_host_local_worker_never_calls_os_kill(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -950,6 +993,49 @@ class TestStartReadyNodesAndConcurrency:
         assert loaded is not None
         assert loaded.nodes["n3"].state is NodeState.PASSED
         assert loaded.nodes["n1"].state is NodeState.PENDING
+
+    def test_slurm_build_clears_stale_ok_marker_before_submit(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = _make_config(tmp_path)
+        from applications.registry import get_application
+
+        app = get_application("cece")
+        marker = (
+            config.checkout_dir(app)
+            / config.applications["cece"].build_dirname
+            / BUILD_OK_MARKER
+        )
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("stale\n")
+
+        b = _node(
+            "02-build-cece",
+            role=NodeRole.BUILD,
+            stage=Stage.BUILD,
+            kind=NodeKind.SLURM,
+            qos="debug",
+            sbatch_script="02-build-cece.sbatch",
+            timeout_s=600,
+            queue_wait_s=600,
+        )
+        graph = _graph([b])
+
+        def _fake_submit(_script: Path) -> JobRef:
+            assert not marker.exists()
+            return JobRef(job_id="515", cluster="c6")
+
+        monkeypatch.setattr("cli.scheduler.submit_job", _fake_submit)
+        assert start_ready_nodes(tmp_path, config, graph, now=lambda: T0) == [
+            "02-build-cece"
+        ]
+        assert not marker.exists()
+
+        # If job disappears before script runs and sacct returns None, build must FAIL.
+        monkeypatch.setattr("cli.scheduler.queue_states", lambda *_a, **_kw: {})
+        monkeypatch.setattr("cli.scheduler.slurm_accounting", lambda *_a, **_kw: None)
+        assert reconcile_graph(tmp_path, config, graph, now=lambda: T0) is True
+        assert b.state is NodeState.FAILED
 
     def test_slurm_build_start_qos_cap_and_submission_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

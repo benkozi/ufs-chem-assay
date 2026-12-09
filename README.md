@@ -547,7 +547,7 @@ against a Debug build with ESMF; any other build keeps the tests off.
 And whenever `-DENABLE_ESMF=ON` is among the `cmake_args`, the configure
 log must show `CECE dependency ESMF: system`: the environment's ESMF,
 never a fetched one. The build script's first line names the node
-(`build node: login`, or `compute (sbatch ...)`).
+(`build node: login` or `build node: compute`).
 
 **Command-line arguments are overrides on the file.** `--override`
 (`-o`) takes `key:path=value` entries, repeatable and several per flag;

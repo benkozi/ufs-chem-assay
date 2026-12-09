@@ -90,7 +90,7 @@ class TestPersistence:
         written = write_graph(tmp_path, graph)
         assert written == graph_path(tmp_path)
         assert written.name == "graph.json"
-        assert not (tmp_path / ".graph.json.tmp").exists()
+        assert list(tmp_path.glob("*.tmp")) == []
 
         loaded = read_graph(tmp_path)
         assert loaded == graph
@@ -669,9 +669,35 @@ class TestPreviousNodesAndTargetClosure:
         assert graph.previous_nodes["02-build-cece"].state is NodeState.FAILED
         assert graph.previous_nodes["02-build-cece"].run_id == "OLD"
 
-        # A dry-run previous graph is ignored completely.
-        dry_prev = previous.model_copy(update={"dry_run": True})
-        graph_from_dry = build_task_graph(
+        # Dry-run over an existing real graph preserves all terminal nodes in
+        # previous_nodes, including overlapping node IDs (since dry-run nodes
+        # were never executed).
+        dry_over_real = build_task_graph(
+            config,
+            builds,
+            apps,
+            sessions,
+            [Stage.SOURCE],
+            None,
+            tmp_path / "scripts",
+            run_id="DRY1",
+            dry_run=True,
+            previous=previous,
+        )
+        assert dry_over_real.dry_run is True
+        assert list(dry_over_real.nodes) == ["01-source-cece"]
+        assert set(dry_over_real.previous_nodes) == {
+            "00-modulefiles-oneapi",
+            "01-source-cece",
+            "02-build-cece",
+            "04-test-cece",
+        }
+        assert dry_over_real.previous_nodes["02-build-cece"].state is NodeState.FAILED
+
+        # A subsequent real partial run after that dry-run still inherits the
+        # real previous_nodes (excluding the re-executed Stage.SOURCE node) and
+        # never carries over unexecuted dry-run nodes.
+        real_after_dry = build_task_graph(
             config,
             builds,
             apps,
@@ -681,9 +707,35 @@ class TestPreviousNodesAndTargetClosure:
             tmp_path / "scripts",
             run_id="NEW2",
             dry_run=False,
+            previous=dry_over_real,
+        )
+        assert set(real_after_dry.previous_nodes) == {
+            "00-modulefiles-oneapi",
+            "02-build-cece",
+            "04-test-cece",
+        }
+        assert real_after_dry.previous_nodes["02-build-cece"].state is NodeState.FAILED
+
+        # A dry-run previous graph with its own unexecuted nodes only carries
+        # forward its previous_nodes, ignoring its unexecuted nodes.
+        dry_prev = previous.model_copy(update={"dry_run": True})
+        graph_from_dry = build_task_graph(
+            config,
+            builds,
+            apps,
+            sessions,
+            [Stage.SOURCE],
+            None,
+            tmp_path / "scripts",
+            run_id="NEW3",
+            dry_run=False,
             previous=dry_prev,
         )
-        assert graph_from_dry.previous_nodes == {}
+        assert set(graph_from_dry.previous_nodes) == {
+            "00-modulefiles-oneapi",
+            "02-build-cece",
+        }
+        assert graph_from_dry.previous_nodes["02-build-cece"].run_id == "OLDER"
 
     def test_target_closure(self) -> None:
         n0 = _sample_node("a", needs=[])
