@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.1.0-rc.15 (2026-12-09)
+
+### Features
+
+- Add non-blocking DAG task graph driven by watch
+  ([#57](https://github.com/benkozi/ufs-chem-assay/pull/57),
+  [`fe10335`](https://github.com/benkozi/ufs-chem-assay/commit/fe10335d016e5be1996e0157d5552f5832a127d3))
+
+
 ## v0.1.0-rc.14 (2026-12-07)
 
 ### Features

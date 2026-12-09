@@ -2418,7 +2418,7 @@ wheels = [
 
 [[package]]
 name = "ufs-chem-assay"
-version = "0.1.0rc14"
+version = "0.1.0rc15"
 source = { editable = "." }
 dependencies = [
     { name = "cartopy" },
