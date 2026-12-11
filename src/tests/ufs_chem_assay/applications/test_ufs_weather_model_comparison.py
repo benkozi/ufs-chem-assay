@@ -21,6 +21,7 @@ from applications.ufs_weather_model.summary import (
 )
 from apptests import evaluate, record_local
 from cli.run_report import IssueKind, RunReport, TestsSummary, render, summarize_tests
+from models.suite_config import BiasColorScale
 from platforms import Platform
 from tests.ufs_chem_assay.applications.wm_fixtures import (
     FAILING_LOG,
@@ -323,6 +324,34 @@ def test_differing_variables_over_the_threshold_are_plotted(tmp_path: Path) -> N
     assert plotted.values.tolist() == [["atmf000.nc", "so2"]]
     _summary, text = _reported(tests_root)
     assert f"    plots: 1 in wm-plots/{TEST}/" in text
+
+
+@pytest.mark.usefixtures("no_natural_earth")
+@pytest.mark.parametrize(
+    ("options", "scale", "floor"),
+    [
+        ({}, BiasColorScale.symlog, 11e-4),
+        ({"plot_decades": 2}, BiasColorScale.symlog, 11e-2),
+        ({"plot_scale": "linear"}, BiasColorScale.linear, None),
+    ],
+)
+def test_the_maps_use_the_configured_bias_scale(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    options: dict[str, object],
+    scale: BiasColorScale,
+    floor: float | None,
+) -> None:
+    # symlog by default: a few hotspot cells would wash a linear map out.
+    checkout, tests_root, _r, _b = wm_tree(tmp_path)
+    render = mocker.patch(
+        "applications.ufs_weather_model.evaluate.render_wm_bias_plot", return_value=True
+    )
+    evaluate_one(checkout, tests_root, wm_section(plot="differing", **options))
+    used = render.call_args.args[3]
+    assert used.scale is scale
+    assert (used.vmin, used.vmax) == (-11.0, 11.0)  # so2 + 11
+    assert used.floor == (None if floor is None else pytest.approx(floor))
 
 
 @pytest.mark.usefixtures("no_natural_earth")

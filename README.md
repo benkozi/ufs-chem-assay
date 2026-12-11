@@ -937,7 +937,7 @@ builds under the docker runtime.
   `docs/wm-runbook.md`). The `comparison:` block (`enabled`, `atol` /
   `rtol`, `baseline_dir`, `against_staged_when_creating`,
   `report_top_variables`, `plot`, `plot_atol` / `plot_rtol`,
-  `plot_max_variables`, `upload_evaluation`) configures the harness's own
+  `plot_scale` / `plot_decades`, `plot_max_variables`, `upload_evaluation`) configures the harness's own
   comparison of kept run directories against the baseline directory
   `rt.sh` used, beside `rt.sh`'s verdict and never changing it. That directory
   comes from `rt.sh`'s `baseline dir = ` log line
@@ -967,7 +967,10 @@ builds under the docker runtime.
   `<tests_root>/wm-plots/<test>/<member, / as __>__<variable>.png`: the
   first time and lowest model level, on `lon`/`lat` for write-component
   files and on the index axes for restart tiles; anything else is logged
-  and skipped. The CSV's `plotted` column marks them. `wm-plots/` is never
+  and skipped. The color scale is symmetric at the exact max |difference|,
+  never clipped: `plot_scale: symlog` (the default) with a linear core
+  `plot_decades` (4) below it, so a few hotspot cells do not wash out the
+  rest of the map, or `linear`. The CSV's `plotted` column marks them. `wm-plots/` is never
   part of a `transfer` payload. With `comparison.upload_evaluation: true`,
   each compared test's CSVs, `nccmp` logs and plots (staged apart, so no
   model output can go up) are copied to

@@ -455,7 +455,11 @@ Useful overrides:
 and lowest model level, on `lon`/`lat` with coastlines for write-component
 files (`atmf*`, `sfcf*`), on the index axes for restart tiles. On a node
 without network and without the Natural Earth cache, a map is drawn
-without coastlines rather than skipped. `wm-plots/` is never part of a
+without coastlines rather than skipped. The color scale is symlog by
+default: symmetric at the exact largest difference, with a linear core
+`plot_decades` (4) decades below it, so a difference of a few units still
+shows beside a hotspot of thousands; `plot_scale=linear` draws the plain
+scale. `wm-plots/` is never part of a
 `transfer` payload. Follow-up: restart tiles are not drawn geographically;
 that needs each tile's grid file from the run's `INPUT/`.
 

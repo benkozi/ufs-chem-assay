@@ -625,11 +625,16 @@ def wm_field(run: xr.Dataset, baseline: xr.Dataset, variable: str) -> WmField | 
     return f"dimensions {dims} are neither lon/lat nor a restart tile's"
 
 
-def wm_bias_scale(variable: str, max_abs_diff: float) -> VariableScale:
+def wm_bias_scale(
+    variable: str, max_abs_diff: float, scale: BiasColorScale, decades: int = 5
+) -> VariableScale:
     """A member's own bias scale for one variable: symmetric about zero at
-    its max |difference| (derive_bias_scales on that one value)."""
+    its exact max |difference|, never clipped (derive_bias_scales on that
+    one value). Under symlog the linear core is decades below the maximum,
+    so a few hotspot cells do not wash out the rest of the map."""
     stats = pd.DataFrame({"variable": [variable], "max_abs_diff": [max_abs_diff]})
-    return derive_bias_scales(stats)[variable]
+    plotting = Plotting(bias_scale=scale, bias_decades=decades)
+    return derive_bias_scales(stats, plotting)[variable]
 
 
 def render_wm_bias_plot(

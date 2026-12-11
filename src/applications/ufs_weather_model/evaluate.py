@@ -925,7 +925,12 @@ class WmRunEvaluator:
                         run_dir / member.member,
                         baseline / member.member,
                         variable.name,
-                        wm_bias_scale(variable.name, variable.max_abs_diff),
+                        wm_bias_scale(
+                            variable.name,
+                            variable.max_abs_diff,
+                            options.plot_scale,
+                            options.plot_decades,
+                        ),
                         self._tests_root / relative,
                     )
                 except Exception as exc:  # noqa: BLE001 - a plot never stops the evaluation

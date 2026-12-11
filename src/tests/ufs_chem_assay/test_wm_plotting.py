@@ -126,17 +126,25 @@ def test_render_writes_a_png_for_both_kinds_and_skips_the_rest(
     _history(run, 2.0)
     _history(base)
     out = tmp_path / "plots" / "atmf000.nc__so2.png"
-    assert render_wm_bias_plot(run, base, "so2", wm_bias_scale("so2", 2.0), out)
+    assert render_wm_bias_plot(
+        run, base, "so2", wm_bias_scale("so2", 2.0, BiasColorScale.symlog), out
+    )
     assert Image.open(out).format == "PNG"
     run_r, base_r = tmp_path / "run_r.nc", tmp_path / "base_r.nc"
     _restart(run_r, 1.0)
     _restart(base_r)
     out_r = tmp_path / "plots" / "RESTART__t.nc__T.png"
-    assert render_wm_bias_plot(run_r, base_r, "T", wm_bias_scale("T", 1.0), out_r)
+    assert render_wm_bias_plot(
+        run_r, base_r, "T", wm_bias_scale("T", 1.0, BiasColorScale.symlog), out_r
+    )
     assert out_r.is_file()
     with caplog.at_level(logging.INFO):
         assert not render_wm_bias_plot(
-            run, base, "phalf", wm_bias_scale("phalf", 1.0), tmp_path / "x.png"
+            run,
+            base,
+            "phalf",
+            wm_bias_scale("phalf", 1.0, BiasColorScale.symlog),
+            tmp_path / "x.png",
         )
     assert "not plotting phalf in run.nc: not a 2-D field" in caplog.text
     assert not (tmp_path / "x.png").exists()
@@ -154,9 +162,21 @@ def test_a_symlog_scale_draws_a_tile_with_a_norm(tmp_path: Path) -> None:
 
 
 def test_the_bias_scale_is_symmetric_at_the_difference() -> None:
-    scale = wm_bias_scale("so2", 3.0)
+    scale = wm_bias_scale("so2", 3.0, BiasColorScale.linear)
     assert (scale.vmin, scale.vmax) == (-3.0, 3.0)
-    assert wm_bias_scale("so2", 0.0).vmax == 0.5
+    assert scale.floor is None
+    assert wm_bias_scale("so2", 0.0, BiasColorScale.linear).vmax == 0.5
+
+
+def test_a_symlog_bias_scale_keeps_the_maximum_and_puts_the_core_decades_below() -> (
+    None
+):
+    # A few hotspot cells set the maximum: symlog keeps it exact (never
+    # clipped) and shows differences down to max / 10**decades.
+    scale = wm_bias_scale("dust4", 1000.0, BiasColorScale.symlog, decades=3)
+    assert (scale.vmin, scale.vmax) == (-1000.0, 1000.0)
+    assert scale.scale is BiasColorScale.symlog
+    assert scale.floor == pytest.approx(1.0)
 
 
 def test_wm_plots_never_ride_in_the_payload(tmp_path: Path) -> None:

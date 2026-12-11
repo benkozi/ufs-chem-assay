@@ -21,6 +21,7 @@ from applications.base import (
 )
 from cli.stages import fetch_deps_lines, q, source_lines
 from models.base import StrictModel
+from models.suite_config import BiasColorScale
 from platforms import Runtime
 
 
@@ -111,6 +112,19 @@ class WmComparisonSection(StrictModel):
     )
     plot_rtol: float = Field(
         default=0.0, ge=0, description="The relative part of the plot threshold"
+    )
+    plot_scale: BiasColorScale = Field(
+        default=BiasColorScale.symlog,
+        description=(
+            "Bias-map color scale: symlog (the default; differences down to "
+            "max |diff| / 10**plot_decades stay visible beside a few hotspot "
+            "cells) or linear (symmetric at the exact max |diff|)"
+        ),
+    )
+    plot_decades: int = Field(
+        default=4,
+        ge=1,
+        description="symlog: the linear core is max |diff| / 10**plot_decades",
     )
     plot_max_variables: int = Field(
         default=10,

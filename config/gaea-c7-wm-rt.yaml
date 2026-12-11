@@ -54,6 +54,8 @@ applications:
       # plot: differing  # bias maps in wm-plots/<test>/, never in a transfer payload (default: off)
       plot_atol: 0.0  # plot when max_abs_diff > plot_atol + plot_rtol * baseline_abs_max
       plot_rtol: 0.0
+      plot_scale: symlog  # or linear; symmetric at the exact max |diff| either way
+      plot_decades: 4  # symlog: the linear core is max |diff| / 10**plot_decades
       plot_max_variables: 10  # per member, largest difference first
       upload_evaluation: false  # true: CSVs, nccmp logs, plots to <ASSAY_OUTPUT_STORE>/<run id>/<test>/
     # Sweepable variants (uncomment to run both sequentially via --build all):
