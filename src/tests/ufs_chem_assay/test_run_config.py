@@ -1136,3 +1136,88 @@ def test_concurrency_rejects_invalid_values(
     path = run_config_file(tmp_path, overrides=overrides)
     with pytest.raises(ValidationError, match=needle):
         load_run_config(path)
+
+
+def test_test_plan_self_scheduled_defaults_false() -> None:
+    from applications.base import TestPlan
+
+    default_plan = TestPlan(requires="build/CTestTestfile.cmake", command="ctest")
+    assert default_plan.self_scheduled is False
+    wm_plan = TestPlan(requires="tests/rt.sh", command="./rt.sh", self_scheduled=True)
+    assert wm_plan.self_scheduled is True
+
+
+def test_build_overlay_wm_fields_merge_and_validate() -> None:
+    from pydantic import Field
+
+    from applications.base import ApplicationRunSection, BuildOverlay
+
+    class _WmLikeSection(ApplicationRunSection):
+        compile_args: list[str] = Field(default_factory=list, description="compile")
+        test_vars: dict[str, str] = Field(default_factory=dict, description="vars")
+        test_env: dict[str, str] = Field(default_factory=dict, description="env")
+        skip_baseline: bool = Field(default=False, description="skip")
+        compile_only: bool = Field(default=False, description="compile only")
+        rt_args: list[str] = Field(default_factory=list, description="rt args")
+
+    section = _WmLikeSection.model_validate(
+        {
+            "git_url": "https://example.invalid/wm.git",
+            "ref": "main",
+            "test_vars": {"THRD": "1", "WLCLK": "30"},
+            "test_env": {"BASE_ENV": "keep"},
+            "builds": {
+                "threaded": {
+                    "compile_args": ["-DOPENMP=ON"],
+                    "test_vars": {"THRD": 2},
+                    "test_env": {"EXTRA_ENV": 42},
+                    "skip_baseline": True,
+                    "compile_only": False,
+                    "rt_args": ["-v"],
+                }
+            },
+        }
+    )
+    variant = section.with_build("threaded")
+    assert variant.build_name == "threaded"
+    assert variant.compile_args == ["-DOPENMP=ON"]
+    assert variant.test_vars == {"THRD": "2", "WLCLK": "30"}
+    assert variant.test_env == {"BASE_ENV": "keep", "EXTRA_ENV": "42"}
+    assert variant.skip_baseline is True
+    assert variant.compile_only is False
+    assert variant.rt_args == ["-v"]
+
+    with pytest.raises(ValidationError, match="not a shell variable name"):
+        BuildOverlay.model_validate({"test_vars": {"1BAD": "x"}})
+    with pytest.raises(ValidationError, match="not a shell variable name"):
+        BuildOverlay.model_validate({"test_env": {"BAD-NAME": "x"}})
+
+    # Non-WM sections reject WM-only overlay keys at with_build().
+    cece = CeceRunSection.model_validate(
+        {
+            "git_url": "u",
+            "ref": "r",
+            "builds": {"bad": {"skip_baseline": True}},
+        }
+    )
+    with pytest.raises(ValueError, match=r"builds\.bad: skip_baseline"):
+        cece.with_build("bad")
+
+
+def test_transfer_max_mb_defaults_overrides_and_validates(tmp_path: Path) -> None:
+    path = run_config_file(tmp_path)
+    config = load_run_config(path)
+    assert config.transfer_max_mb == 25.0
+
+    overridden = load_run_config(path, overrides=["transfer_max_mb=50"])
+    assert overridden.transfer_max_mb == 50.0
+
+    unlimited = load_run_config(
+        run_config_file(tmp_path, overrides={"transfer_max_mb": None})
+    )
+    assert unlimited.transfer_max_mb is None
+
+    for bad in (0, -5):
+        bad_path = run_config_file(tmp_path, overrides={"transfer_max_mb": bad})
+        with pytest.raises(ValidationError, match="greater than 0"):
+            load_run_config(bad_path)

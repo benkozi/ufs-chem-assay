@@ -59,6 +59,7 @@ from cli.commands import (
     download_output,
     evaluate_tests,
     fetch,
+    prepare_wm_rt,
     publish_baselines,
     record_benchmarks,
     report,
@@ -87,6 +88,7 @@ class Command(StrEnum):
     REPORT = "report"
     SUBMIT_TESTS = "submit-tests"
     EVALUATE_TESTS = "evaluate-tests"
+    PREPARE_WM_RT = "prepare-wm-rt"
     TRANSFER = "transfer"
 
 
@@ -114,6 +116,7 @@ COMMANDS: dict[Command, CommandModule] = {
     Command.REPORT: report,
     Command.SUBMIT_TESTS: submit_tests,
     Command.EVALUATE_TESTS: evaluate_tests,
+    Command.PREPARE_WM_RT: prepare_wm_rt,
     Command.TRANSFER: transfer,
 }
 

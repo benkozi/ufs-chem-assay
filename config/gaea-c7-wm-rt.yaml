@@ -1,0 +1,60 @@
+# Run config for Gaea C7 (RDHPCS): build and run UFS Weather Model regression test target(s)
+# (starting with catchem_control) via the checkout's own tests/rt.sh against spack-stack 2.1.1
+# (ufs_gaeac7.oneapi). Respects Gaea C7's multi-cluster Slurm layout as driven by rt.sh
+# (eslogin_c7 compile on cluster `es`, compute run on cluster `c7`) and routes sacct queries
+# accordingly (-M es / -M c7).
+#
+# Standard run (see docs/wm-runbook.md):
+#   ufs-chem-assay run --config-file=config/gaea-c7-wm-rt.yaml --stage source --stage test [--dry-run]
+#   ufs-chem-assay watch --only tests
+#   ufs-chem-assay report --only tests
+#
+# Command-line overrides adjust any key without editing this file:
+#   --override applications:ufs-weather-model:skip_baseline=true transfer_max_mb=50
+platform: gaea-c7
+# root_dir is derived: the parent of this harness checkout. Per-person keys (root_dir,
+# transfer_dir, selected_stages) belong in a gitignored config/*.local.yaml extending this file.
+transfer_max_mb: 25.0  # compressed zip guard in MiB (null disables); protects the transfer git repo
+toolchains:
+  oneapi:
+    modulefile: ufs_gaeac7.oneapi  # loaded by tests/rt.sh from the ufs-weather-model checkout
+    modulepath: []
+    module_env: {}
+applications:
+  ufs-weather-model:
+    git_url: https://github.com/benkozi/ufs-weather-model.git
+    ref: feature/cece-nuopc
+    update_source: false  # true: fetch, checkout ref, pull --ff-only, submodule update --init --recursive
+    fetch_deps: true  # runs CECE/scripts/fetch_deps.sh and CATChem/util/fetch_deps.sh on login node
+    targets:
+      - catchem_control
+    keep_rundir: true  # true passes -k to rt.sh (keeps RUNDIR_ROOT for wm-artifacts/ staging)
+    create_baseline: false  # true passes -c to rt.sh (creates new baseline results in NEW_BASELINE)
+    compare_new_baseline: false  # true passes -m to rt.sh (compares against newly created baselines)
+    skip_baseline: false  # true passes -w to rt.sh (skips RTPWD baseline comparison)
+    compile_only: false  # true passes -o to rt.sh
+    rt_args: []
+    # Sweepable variants (uncomment to run both sequentially via --build all):
+    # builds:
+    #   threaded:
+    #     test_vars:
+    #       THRD: '2'
+    #   unthreaded:
+    #     compile_args:
+    #       - -DOPENMP=OFF
+    #     test_vars:
+    #       THRD: '1'
+    tests:
+      enabled: true
+      capture:
+        - The total amount of wall time
+        - The maximum resident set size
+        - PASS --
+        - FAILED
+slurm:
+  account: epic
+  qos: normal
+  partition: batch
+  queue_wait_s: 3600
+  poll_s: 30
+  extra_args: --clusters=c7

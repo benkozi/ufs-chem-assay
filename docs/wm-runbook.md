@@ -322,3 +322,64 @@ is being compared.
 - The pass counts per model and toolchain, and any test that fails
   under one compiler only.
 - For `wm-tree`: how far it got, and the first error if it stopped.
+
+---
+
+## 8. Full UFS Weather Model regression test (`ufs-weather-model` via `rt.sh`)
+
+`config/ursa-wm-rt.yaml` (Ursa) and `config/gaea-c7-wm-rt.yaml` (Gaea C7)
+build and run UFS Weather Model regression test targets (starting with
+`catchem_control`) using the checkout's own `tests/rt.sh` and
+`modulefiles/ufs_<platform>.<compiler>.lua`.
+
+- **Source stage (login node)**: clones/updates `ufs-weather-model`
+  recursively at `ref`, verifies required submodules (`CECE`, `CATChem`,
+  `tests/rt.sh`, `tests/rt.conf`), and — with `fetch_deps: true` — runs
+  `CECE/scripts/fetch_deps.sh` and `CATChem/util/fetch_deps.sh` so `rt.sh`'s
+  compute-node compile succeeds offline against spack-stack 2.1.1.
+- **Test stage (self-scheduled `local` node)**: generates a per-run
+  `<tests_root>/rt.conf` via `ufs-chem-assay prepare-wm-rt` (never editing
+  tracked checkout files), runs `tests/rt.sh -a <account> -k -l <rt.conf>`,
+  and evaluates `RegressionTests_<platform>.log` + `sacct` (routing Gaea C7
+  compile jobs to `-M es` and compute test jobs to `-M c7`) into standard
+  `tests.xml`, `tests.yaml`, and `benchmarks.csv`.
+- **Curated transfer artifacts**: post-run evaluation stages
+  `wm-summary.yaml`, `rt.conf`, `RegressionTests_<platform>.log`,
+  `compile_*/{out,err}`, and per-target `{out,err,job_card,ufs.configure,fd_ufs.yaml,PET*.ESMF_LogFile,ESMF_Profile.summary}`
+  into `<tests_root>/wm-artifacts/` (excluding multi-GB NetCDF/restart files).
+  `ufs-chem-assay transfer` enforces `transfer_max_mb` (default `25.0` MiB;
+  `null` disables) before committing or pushing.
+
+### Running on Ursa or Gaea C7
+
+```bash
+# Ursa (substitute config/gaea-c7-wm-rt.yaml on Gaea C7)
+uv run ufs-chem-assay run --config-file=config/ursa-wm-rt.yaml \
+  --stage source --stage test --dry-run
+
+uv run ufs-chem-assay run --config-file=config/ursa-wm-rt.yaml \
+  --stage source --stage test --watch
+
+uv run ufs-chem-assay report --only tests
+```
+
+To skip baseline comparison during bring-up, pass
+`--override applications:ufs-weather-model:skip_baseline=true` (`-w`). To
+create new baselines (`-c`) or compare against newly created baselines
+(`-m`), pass `--override applications:ufs-weather-model:create_baseline=true`
+or `--override applications:ufs-weather-model:compare_new_baseline=true`
+(`keep_rundir: true` passes `-k` by default so `RUNDIR_ROOT` is preserved
+for artifact staging). To sweep
+variants (such as threading on/off via `test_vars: {THRD: '2'}` or
+`compile_args: [-DOPENMP=OFF]`), uncomment the `builds:` block in the run
+config (or a personal `.local.yaml` extending it) and select `--build all`;
+variants are automatically chained sequentially in `graph.json` so `rt.sh`'s
+`tests/lock` never collides.
+
+### Transferring and inspecting off-cluster
+
+```bash
+uv run ufs-chem-assay transfer --config-file=config/ursa-wm-rt.local.yaml --name wm-run-1
+# Off-cluster:
+uv run ufs-chem-assay report --transfer path/to/wm-run-1.zip
+```

@@ -846,6 +846,27 @@ builds under the docker runtime.
   that way (`-DPROTOS_MEMORY_CEILING_HEADROOM_KB=800000`: 2.0 GB where
   the prototypes' image holds 1.2 GB), because rank 0 holds 0.8 GB more
   than the other ranks on some C7 runs.
+- `ufs-weather-model` (source, test): builds and runs configured UFS Weather
+  Model regression test targets (default `targets: [catchem_control]`) via the
+  checkout's own `tests/rt.sh`. The `source` stage clones recursively, verifies
+  `CECE` and `CATChem` submodules, and runs `CECE/scripts/fetch_deps.sh` and
+  `CATChem/util/fetch_deps.sh` when `fetch_deps: true`. The `test` stage runs
+  `tests/rt.sh -k` as a self-scheduled `local` node in `graph.json` (using
+  `ufs-chem-assay prepare-wm-rt` to generate a per-run `<tests_root>/rt.conf`
+  and temporary untracked `tests/tests/__assay_*` wrappers for `test_vars`
+  overrides such as `THRD`), evaluates `RegressionTests_<platform>.log` and
+  `sacct` (routing Gaea C7 compile/test jobs to `-M es` and `-M c7`) into
+  standard `tests.xml`, `tests.yaml`, and `benchmarks.csv`, and stages curated
+  text artifacts under `<tests_root>/wm-artifacts/` for `ufs-chem-assay
+  transfer`. Supports sweepable variants via `builds:` (`compile_args`,
+  `test_vars`, `test_env`, `keep_rundir` / `-k`, `create_baseline` / `-c`,
+  `compare_new_baseline` / `-m`, `skip_baseline` / `-w`, `compile_only` / `-o`,
+  `rt_args`),
+  chained sequentially in `graph.json`. Shipped configs:
+  `config/ursa-wm-rt.yaml` and `config/gaea-c7-wm-rt.yaml` (see
+  `docs/wm-runbook.md`). `RunConfig.transfer_max_mb` (default `25.0` MiB,
+  `null` disables) guards `ufs-chem-assay transfer` against oversized archives
+  before renaming or pushing to the transfer git repository.
 - `wm-tree` (build): CECE and CATChem as subdirectories of one CMake
   project, the way the weather model adds its components: one Kokkos,
   one set of target names, one FetchContent cache. The project ships

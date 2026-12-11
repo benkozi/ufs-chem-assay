@@ -490,6 +490,7 @@ def evaluate(
     *,
     exit_status: int | None = None,
     left_queue: bool = False,
+    accounting: SlurmAccounting | None = None,
     now: Clock | None = None,
 ) -> TestLedger:
     """Evaluate the tests root's run: the verdict, the junit counts, one
@@ -508,7 +509,6 @@ def evaluate(
         ledger.out_path.read_text(errors="replace") if ledger.out_path.is_file() else ""
     )
     counts = _counts(ledger, out_text)
-    accounting: SlurmAccounting | None = None
     if ledger.job is not None:
         job_id = ledger.job.job_id
         cluster = ledger.job.cluster
@@ -533,6 +533,11 @@ def evaluate(
         status = exit_status or int(counts is not None and counts.failed > 0)
     recorded_at = _clock(now)()
     provenance = ledger.provenance
+    job_id_value = (
+        ledger.job.job_id
+        if ledger.job
+        else (accounting.job_id if accounting and accounting.job_id else None)
+    )
     row = TestBenchmarkRow(
         recorded_at=recorded_at,
         run_id=ledger.run_id,
@@ -547,7 +552,7 @@ def evaluate(
         application_commit=provenance.application_commit,
         harness_version=provenance.harness_version,
         harness_commit=provenance.harness_commit,
-        slurm_job_id=ledger.job.job_id if ledger.job else None,
+        slurm_job_id=job_id_value,
         slurm_state=accounting.state if accounting else None,
         exit_code=status,
         wall_s=parse_tic_toc(out_text),

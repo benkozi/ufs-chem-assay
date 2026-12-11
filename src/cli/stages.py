@@ -860,6 +860,21 @@ def _test(
         f"[ -f {q(checkout / required.requires)} ] || "
         f"{{ echo {q(missing)} >&2; exit 1; }}"
     )
+    if required.self_scheduled:
+        custom = app.self_scheduled_test_lines(
+            config,
+            section,
+            tests_root=tests_root,
+            out=tests_root / f"{stem}.out",
+            selection=selection,
+            account=config.slurm.account if config.slurm is not None else None,
+            harness_command=lambda cmd: _harness_command(config, section, cmd),
+        )
+        assert custom, (
+            f"{app.name}: TestPlan(self_scheduled=True) requires "
+            "self_scheduled_test_lines()"
+        )
+        return [guard, *custom], {}
     exports = {name: q(value) for name, value in tests.env.items()}
 
     if runtime is Runtime.SLURM:

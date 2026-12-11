@@ -21,6 +21,7 @@ from applications.monetio.application import MonetioApplication
 from applications.ufs_chem_coupling_protos.application import (
     UfsChemCouplingProtosApplication,
 )
+from applications.ufs_weather_model.application import UfsWeatherModelApplication
 from applications.wm_tree.application import WmTreeApplication
 from models.suite_config import SuiteConfig
 
@@ -36,6 +37,7 @@ REGISTRY: dict[str, Application] = {
         CatchemApplication(),
         KokkosSmokeApplication(),
         UfsChemCouplingProtosApplication(),
+        UfsWeatherModelApplication(),
         WmTreeApplication(),
     )
 }

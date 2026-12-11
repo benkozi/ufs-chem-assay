@@ -93,6 +93,16 @@ class RunConfig(StrictModel):
             "`transfer` refuses"
         ),
     )
+    transfer_max_mb: float | None = Field(
+        default=25.0,
+        gt=0,
+        description=(
+            "Maximum compressed size in MiB of the zip archive written by "
+            "`ufs-chem-assay transfer`; null disables the limit. If exceeded, "
+            "the partial archive is removed before `git add/commit/push` and "
+            "`transfer` exits nonzero after logging the largest archived entries"
+        ),
+    )
     # SerializeAsAny: each section dumps with its adapter's schema.
     applications: dict[str, SerializeAsAny[ApplicationRunSection]] = Field(
         description=(

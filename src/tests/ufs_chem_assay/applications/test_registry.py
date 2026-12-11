@@ -18,13 +18,14 @@ from applications.registry import (
 )
 
 
-def test_registry_holds_the_six_applications() -> None:
+def test_registry_holds_the_seven_applications() -> None:
     assert list(REGISTRY) == [
         "cece",
         "monetio",
         "catchem",
         "kokkos-smoke",
         "ufs-chem-coupling-protos",
+        "ufs-weather-model",
         "wm-tree",
     ]
     assert isinstance(get_application("cece"), Application)
@@ -38,7 +39,7 @@ def test_unknown_application_lists_the_registry() -> None:
         ValueError,
         match=(
             r"unknown application 'nope'.*\['catchem', 'cece', 'kokkos-smoke', "
-            r"'monetio', 'ufs-chem-coupling-protos', 'wm-tree'\]"
+            r"'monetio', 'ufs-chem-coupling-protos', 'ufs-weather-model', 'wm-tree'\]"
         ),
     ):
         get_application("nope")

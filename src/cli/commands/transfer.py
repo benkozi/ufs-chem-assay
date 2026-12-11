@@ -47,6 +47,11 @@ REPORT = "report.txt"
 # A payload's name: a plain file name. It is a path in the transfer
 # repository, the top directory in the zip and an argument to git.
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_TOP_LARGEST = 10
+
+
+class ArchiveTooLarge(ValueError):
+    """Raised when the compressed transfer zip exceeds `transfer_max_mb`."""
 
 
 def register(subparsers: Subparsers, name: str) -> None:
@@ -105,16 +110,38 @@ def _files(root: Path, build_roots: list[Path]) -> list[tuple[Path, Path]]:
 
 
 def _archive(
-    archive: Path, name: str, files: list[tuple[Path, Path]], report: Path
+    archive: Path,
+    name: str,
+    files: list[tuple[Path, Path]],
+    report: Path,
+    *,
+    max_mb: float | None = None,
 ) -> None:
     """The payload, written beside its name and renamed once complete, so a
-    failed write never leaves something that looks finished."""
+    failed write never leaves something that looks finished. Enforces `max_mb`
+    (compressed MiB) before renaming."""
     partial = archive.with_name(f".{archive.name}.partial")
     try:
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as zf:
             for path, under in files:
                 zf.write(path, f"{name}/{under.as_posix()}")
             zf.write(report, f"{name}/{REPORT}")
+            infos = sorted(
+                zf.infolist(), key=lambda info: info.compress_size, reverse=True
+            )
+        if max_mb is not None:
+            actual = partial.stat().st_size
+            limit = int(max_mb * 1024 * 1024)
+            if actual > limit:
+                largest = "\n".join(
+                    f"  - {info.filename} "
+                    f"({_size(info.compress_size)} compressed, {_size(info.file_size)} raw)"
+                    for info in infos[:_TOP_LARGEST]
+                )
+                raise ArchiveTooLarge(
+                    f"archive is {_size(actual)}, exceeding transfer_max_mb "
+                    f"({max_mb:.2g} MiB / {_size(limit)}); top entries:\n{largest}"
+                )
         os.replace(partial, archive)
     finally:
         partial.unlink(missing_ok=True)
@@ -199,6 +226,12 @@ def handler(args: argparse.Namespace) -> int:
             )
         logger.info("dry run: would archive the report as %s/%s", name, REPORT)
         logger.info("dry run: would write %s", archive)
+        if config.transfer_max_mb is None:
+            logger.info("dry run: transfer_max_mb limit: unlimited")
+        else:
+            logger.info(
+                "dry run: transfer_max_mb limit: %.1f MiB", config.transfer_max_mb
+            )
         for command in (pull, *git):
             logger.info("dry run: would run `git %s`", " ".join(command))
         logger.info("transfer: dry run; nothing archived or pushed")
@@ -211,7 +244,10 @@ def handler(args: argparse.Namespace) -> int:
         status = report_to(root, report)
         logger.info("transfer: report exit %s", status)
         try:
-            _archive(archive, name, files, report)
+            _archive(archive, name, files, report, max_mb=config.transfer_max_mb)
+        except ArchiveTooLarge as exc:
+            logger.error("transfer: %s; nothing archived or pushed", exc)
+            return 1
         except OSError as exc:
             logger.error("transfer: cannot write %s: %s", archive, exc.strerror or exc)
             return 1
