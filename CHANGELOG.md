@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## v0.1.0-rc.16 (2026-12-11)
+
+### Chores
+
+- **ci**: Bump astral-sh/setup-uv from 10.4.0 to 10.4.2 in the actions group
+  ([#58](https://github.com/benkozi/ufs-chem-assay/pull/58),
+  [`0b59541`](https://github.com/benkozi/ufs-chem-assay/commit/0b5954122d0f56f47d4557ba01de562db8896628))
+
+- **deps**: Bump the python group with 4 updates
+  ([#59](https://github.com/benkozi/ufs-chem-assay/pull/59),
+  [`9f7368c`](https://github.com/benkozi/ufs-chem-assay/commit/9f7368c739525b0b11781647107e89716dafba5a))
+
+### Features
+
+- Add ufs-weather-model application to run catchem_control via rt.sh on Ursa and Gaea C7
+  ([#60](https://github.com/benkozi/ufs-chem-assay/pull/60),
+  [`d025701`](https://github.com/benkozi/ufs-chem-assay/commit/d025701bbaa171d1c09af87eb47064805ea462f0))
+
+
 ## v0.1.0-rc.15 (2026-12-09)
 
 ### Features
