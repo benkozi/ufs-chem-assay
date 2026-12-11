@@ -931,7 +931,20 @@ builds under the docker runtime.
   `rt_args`),
   chained sequentially in `graph.json`. Shipped configs:
   `config/ursa-wm-rt.yaml` and `config/gaea-c7-wm-rt.yaml` (see
-  `docs/wm-runbook.md`). `transfer.git.max_mb` (default `25.0` MiB,
+  `docs/wm-runbook.md`). The `comparison:` block (`enabled`, `atol` /
+  `rtol`, `baseline_dir`, `against_staged_when_creating`,
+  `report_top_variables`, `plot`, `plot_atol` / `plot_rtol`,
+  `plot_max_variables`, `upload_evaluation`) configures the harness's own
+  comparison of kept run directories against the baseline directory
+  `rt.sh` used, beside `rt.sh`'s verdict (being wired in). That directory
+  comes from `rt.sh`'s `baseline dir = ` log line
+  (`applications/ufs_weather_model/baseline.py`: kinds `rtpwd`,
+  `new_baseline`, and `override` for `baseline_dir`, a root laid out like
+  `RTPWD`), and the members and nccmp rules from the test's own file read
+  statically (`LIST_FILES`, `CNTL_DIR`, `CMP_DATAONLY`, `nccmp_exclude`,
+  `nccmp_exclude_attr`; a `source tests/<name>` is followed, `test_vars`
+  apply last, and a value that needs the shell is refused).
+  `transfer.git.max_mb` (default `25.0` MiB,
   `null` disables) guards `ufs-chem-assay transfer` against oversized payloads
   before anything is committed or pushed to the transfer git repository.
 - `wm-tree` (build): CECE and CATChem as subdirectories of one CMake

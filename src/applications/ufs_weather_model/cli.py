@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable
 from enum import StrEnum, unique
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
@@ -61,6 +61,82 @@ class WmCliConventions(StrictModel):
 
 
 WM_CLI_CONVENTIONS = WmCliConventions()
+
+
+class WmComparisonSection(StrictModel):
+    """`applications.ufs-weather-model.comparison`: the harness's own
+    comparison of a kept rt.sh run directory against the baseline directory
+    rt.sh used, reported beside rt.sh's verdict and never changing it."""
+
+    enabled: bool = Field(
+        default=True,
+        description="Compare when rt.sh kept its run directories (keep_rundir) and compared (not skip_baseline)",
+    )
+    atol: float = Field(
+        default=0.0,
+        ge=0,
+        description="Absolute tolerance of the within_tolerance answer reported beside the exact verdict",
+    )
+    rtol: float = Field(
+        default=0.0,
+        ge=0,
+        description="Relative tolerance (x |baseline|) of the within_tolerance answer",
+    )
+    baseline_dir: Path | None = Field(
+        default=None,
+        description=(
+            "A baseline root to compare against instead of rt.sh's RTPWD, laid out "
+            "like it (<baseline_dir>/<CNTL_DIR>_<compiler>/); `~` is expanded. "
+            "Kind `override`; rt.sh's own directory is still recorded"
+        ),
+    )
+    against_staged_when_creating: bool = Field(
+        default=False,
+        description=(
+            "With create_baseline (-c), where rt.sh compares nothing, compare "
+            "against the staged baseline rt.sh's log names"
+        ),
+    )
+    report_top_variables: int = Field(
+        default=5, ge=1, description="Variables per differing file that `report` prints"
+    )
+    plot: Literal["off", "differing"] = Field(
+        default="off",
+        description="differing: a bias plot per differing variable over the plot threshold",
+    )
+    plot_atol: float = Field(
+        default=0.0,
+        ge=0,
+        description="Plot when max_abs_diff > plot_atol + plot_rtol * baseline_abs_max",
+    )
+    plot_rtol: float = Field(
+        default=0.0, ge=0, description="The relative part of the plot threshold"
+    )
+    plot_max_variables: int = Field(
+        default=10,
+        ge=1,
+        description="Plots per member at most, the largest max_abs_diff first",
+    )
+    upload_evaluation: bool = Field(
+        default=False,
+        description="Sync the comparison CSVs, plots and nccmp logs to the output store",
+    )
+
+    @field_validator("baseline_dir", mode="before")
+    @classmethod
+    def _expand_home(cls, value: object) -> object:
+        if isinstance(value, str | Path):
+            return Path(value).expanduser()
+        return value
+
+    @model_validator(mode="after")
+    def _override_or_staged(self) -> Self:
+        if self.baseline_dir is not None and self.against_staged_when_creating:
+            raise ValueError(
+                "comparison: baseline_dir and against_staged_when_creating together "
+                "are a mistake (the override wins); choose one"
+            )
+        return self
 
 
 class UfsWeatherModelRunSection(ApplicationRunSection):
@@ -151,6 +227,10 @@ class UfsWeatherModelRunSection(ApplicationRunSection):
     rt_args: list[str] = Field(
         default_factory=list,
         description="Additional verbatim CLI flags forwarded to tests/rt.sh (e.g. ['-v'])",
+    )
+    comparison: WmComparisonSection = Field(
+        default_factory=WmComparisonSection,
+        description="The harness's comparison of kept run directories against rt.sh's baseline directory",
     )
     rundir_root: Path | None = Field(
         default=None,
