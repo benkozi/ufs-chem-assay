@@ -28,7 +28,7 @@ def test_wm_rt_templates_load_and_pass_dry_run(
     assert config.platform.value == platform
     assert config.application_names == ["ufs-weather-model"]
     assert list(config.toolchains) == ["oneapi"]
-    assert config.transfer_max_mb == 25.0
+    assert config.transfer.git.max_mb == 25.0
 
     section = config.applications["ufs-weather-model"]
     assert isinstance(section, UfsWeatherModelRunSection)

@@ -10,7 +10,7 @@ file `extends:` the shared template, so it holds only what is yours, and
 | `ops/assay <arguments>` | The harness (`ufs-chem-assay <arguments>`), with uv's cache and managed Pythons in this checkout's `.uv/` (gitignored) and nowhere else: set for that process only, never in your shell, so other uv projects keep their own. Use it for every harness command on a machine, from the checkout (relative paths and `.env` are read from the current directory). |
 | `ops/assay-run.sh <run config>` | The bootstrap: `module reset` and `git pull --ff-only`, which only a shell can do before the harness starts, then `ops/assay run --watch --config-file <run config>`. One argument, nothing else. |
 | `ops/assay-transfer.sh <run config>` | The daily loop's second step, read like the first: `ops/assay transfer --config-file <run config>` (no module reset or git pull). One argument; for `--name` or `--dry-run` call `ops/assay transfer` itself. |
-| `ops/assay transfer --config-file <run config>` | Zips the root's logs, rendered scripts and records, tests roots, CMake caches and report into one payload, `<transfer_dir>/<name>.zip` (unzipping to `<name>/`): `git pull --ff-only` in the transfer repo first (a pull that fails leaves nothing behind), then the zip, then `add`, `commit` and `push`. Only the zip is committed. `--name` is a plain file name. |
+| `ops/assay transfer --config-file <run config>` | Zips the root's logs, rendered scripts and records, tests roots, CMake caches and report into one payload, `<name>.zip` (unzipping to `<name>/`, default `assay-<platform>-<YYYYmmdd-HHMM>`), and delivers it to each destination in the run config's `transfer:` section. Git (`transfer.git.dir`): `git pull --ff-only` in the transfer repo first (a pull that fails leaves nothing behind), then the zip, then `add`, `commit` and `push`; only the zip is committed, and a payload over `transfer.git.max_mb` is not. Exit nonzero unless every destination got it. `--to KIND` picks destinations; `--name` is a plain file name. |
 | `ops/assay record-benchmarks --transfer <payload>` | On the laptop: appends every test run a transfer holds (its `.zip`, read in place, or the directory it unzips to) to this checkout's committed `src/tests/config/<application>/tests-benchmarks.csv`. |
 | `ops/assay report --transfer <payload> [--against <earlier payload>]` | On the laptop: the report of a transfer (its `.zip`, read in place, or the directory it unzips to), made now from the payload's own records: its stages, its test runs with what each ran against, why each failed test failed, the skipped tests, the lines `tests.capture` kept; with `--against`, what changed since the earlier payload. `--capture <regex>` pulls more lines out of the junit reports, the earlier payload's too. |
 | `.agents/skills/read-assay-transfer/SKILL.md` | The procedure around that command, for a person or a coding agent: [SKILL.md](../.agents/skills/read-assay-transfer/SKILL.md) (which payload to compare with, where each kind of failure keeps its evidence, what to ask the machine for, how to report it). |
@@ -25,7 +25,9 @@ file `extends:` the shared template, so it holds only what is yours, and
    # config/c7.local.yaml (gitignored): the daily C7 run
    extends: config/gaea-c7.yaml   # relative to the checkout; chains are allowed
    root_dir: /gpfs/f7/epic/proj-shared/<you>/sandbox/work-ufs-chem-assay
-   transfer_dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
+   transfer:
+   git:
+     dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
    selected_stages: [source, build, test]  # selected_applications omitted: every application
    ```
 
@@ -55,8 +57,8 @@ Then, on the laptop, once the transfer is synced:
 
 ```bash
 cd <your laptop's harness checkout>
-ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<YYYYmmdd-HHMM>.zip --dry-run
-ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<YYYYmmdd-HHMM>.zip
+ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<platform>-<YYYYmmdd-HHMM>.zip --dry-run
+ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<platform>-<YYYYmmdd-HHMM>.zip
 ```
 
 Runs already recorded are skipped; review `git diff -- 'src/tests/config/*/tests-benchmarks.csv'` and commit.
@@ -65,7 +67,7 @@ To read what a transfer holds before recording anything (did it pass, what
 failed and why, what changed since the last one):
 
 ```bash
-ops/assay report --transfer <the synced transfer directory>/assay-<YYYYmmdd-HHMM>.zip --against <the synced transfer directory>/<the payload before it>.zip
+ops/assay report --transfer <the synced transfer directory>/assay-<platform>-<YYYYmmdd-HHMM>.zip --against <the synced transfer directory>/<the payload before it>.zip
 ```
 
 The procedure around that command is

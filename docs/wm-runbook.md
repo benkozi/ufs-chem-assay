@@ -288,14 +288,16 @@ executable or run anything. The flags can be tried through
 
 `ops/assay-transfer.sh <run config>` zips the root's logs, rendered
 scripts, records, CMake caches and report into one payload, for a run
-config that names a `transfer_dir`. A personal file does that without a
+config that names a `transfer.git.dir`. A personal file does that without a
 copy of the template:
 
 ```yaml
 # config/ursa-wm.local.yaml (gitignored)
 extends: config/ursa-wm.yaml
 root_dir: <your root>
-transfer_dir: <a directory that is synced off the machine>
+transfer:
+  git:
+    dir: <a directory in a git checkout that is pushed off the machine>
 ```
 
 The transfer holds each `configure.log`, which is where the findings of
@@ -347,7 +349,7 @@ build and run UFS Weather Model regression test targets (starting with
   `wm-summary.yaml`, `rt.conf`, `RegressionTests_<platform>.log`,
   `compile_*/{out,err}`, and per-target `{out,err,job_card,ufs.configure,fd_ufs.yaml,PET*.ESMF_LogFile,ESMF_Profile.summary}`
   into `<tests_root>/wm-artifacts/` (excluding multi-GB NetCDF/restart files).
-  `ufs-chem-assay transfer` enforces `transfer_max_mb` (default `25.0` MiB;
+  `ufs-chem-assay transfer` enforces `transfer.git.max_mb` (default `25.0` MiB;
   `null` disables) before committing or pushing.
 
 ### Running on Ursa or Gaea C7

@@ -1,19 +1,16 @@
 """`ufs-chem-assay transfer`: a root's evidence — its logs, rendered scripts
-and records, tests roots, CMake caches, and the report — zipped into one
-payload, <transfer_dir>/<name>.zip (unzipping it gives <name>/) — the
-transfer repository pulled first (fast-forward only), the payload then
-added, committed and pushed — for reading on another machine. Logs compress well, and one file is one object to push.
-The root and the destination come from the run config (`root_dir`,
-`transfer_dir`)."""
+and records, tests roots, CMake caches, and the report — zipped once into
+<name>.zip (unzipping it gives <name>/) and delivered to each destination
+the run config's `transfer:` section configures (git: the transfer
+repository pulled first, fast-forward only, the payload then added,
+committed and pushed). Each destination has its own size limit; the exit
+status is nonzero unless every selected destination got the payload. The
+pieces are in the `transfer` package."""
 
 from __future__ import annotations
 
 import argparse
-import os
-import re
-import subprocess
 import tempfile
-import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -23,35 +20,20 @@ from cli.commands.report import report_to
 from cli.run_config import RunConfig
 from logs import get_logger
 from models.conventions import CONVENTIONS
+from transfer.destinations import DeliveryError, DeliveryOutcome, Destination
+from transfer.payload import (
+    REPORT,
+    build_roots,
+    default_payload_name,
+    human_size,
+    is_plain_name,
+    largest_entries,
+    payload_files,
+    write_payload,
+)
+from transfer.registry import DESTINATION_KINDS, configured_destinations, location_key
 
 logger = get_logger("cli")
-
-# What is archived, as <name>/<prefix>/<the match's path under the root>: the
-# evidence a run leaves, and nothing it checked out or built. COPIES are
-# globs under the root; BUILD_COPIES are globs under each build root — the
-# root itself, or each toolchain's directory under it (_build_roots) — named
-# from the run config, never by a wildcard: without toolchains a checkout
-# sits directly under the root, and `*/tests` would be its source tree's.
-COPIES: tuple[tuple[str, str], ...] = (
-    ("logs", "."),  # stage logs and run transcripts
-    ("scripts/run-config.yaml", "."),  # the effective run config
-    ("graph.json", "."),  # the DAG task graph and node outcomes
-    ("scripts/*.sh", "."),  # the rendered scripts
-    ("scripts/*.sbatch", "."),
-)
-BUILD_COPIES: tuple[tuple[str, str], ...] = (
-    (CONVENTIONS.tests_dirname, "."),  # the tests roots
-    ("*/build*/CMakeCache.txt", "cmake"),  # each build's configured options
-)
-REPORT = "report.txt"
-# A payload's name: a plain file name. It is a path in the transfer
-# repository, the top directory in the zip and an argument to git.
-_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-_TOP_LARGEST = 10
-
-
-class ArchiveTooLarge(ValueError):
-    """Raised when the compressed transfer zip exceeds `transfer_max_mb`."""
 
 
 def register(subparsers: Subparsers, name: str) -> None:
@@ -59,102 +41,91 @@ def register(subparsers: Subparsers, name: str) -> None:
         name,
         help=(
             "zip a root's logs, rendered scripts and records, tests roots, CMake "
-            "caches and report into <transfer_dir>/<name>.zip (unzipping to "
-            "<name>/), then git pull, add, commit and push the transfer repository"
+            "caches and report into <name>.zip (unzipping to <name>/) and deliver "
+            "it to each destination in the run config's transfer: section (git: "
+            "pull, add, commit and push the transfer repository)"
         ),
     )
     transfer.add_argument(
         "--config-file",
         required=True,
         type=Path,
-        help="the run config whose root_dir is archived and whose transfer_dir receives it",
+        help="the run config whose root_dir is archived and whose transfer: section names the destinations",
+    )
+    transfer.add_argument(
+        "--to",
+        action="append",
+        choices=DESTINATION_KINDS,
+        default=None,
+        metavar="KIND",
+        help=(
+            f"deliver only to this destination ({', '.join(DESTINATION_KINDS)}; "
+            "repeatable); default: every configured one"
+        ),
     )
     transfer.add_argument(
         "--name",
         default=None,
         help=(
             "the payload's name, <name>.zip holding <name>/ (default: "
-            "assay-<YYYYmmdd-HHMM>): a plain file name (letters, digits, `.`, "
-            "`_`, `-`); neither may exist in transfer_dir"
+            "assay-<platform>-<YYYYmmdd-HHMM>): a plain file name (letters, "
+            "digits, `.`, `_`, `-`) not already at any selected destination"
         ),
     )
     transfer.add_argument(
         "--dry-run",
         action="store_true",
-        help="log what would be archived and the git commands; archive and push nothing",
+        help="log what would be archived and each destination's plan; archive and deliver nothing",
     )
 
 
-def _build_roots(config: RunConfig) -> list[Path]:
-    """Where the config's builds keep their checkouts and tests roots: each
-    toolchain's directory under the root, or the root itself without any."""
-    return [config.root_dir / name for name in config.toolchains] or [config.root_dir]
+def _selected(config: RunConfig, kinds: list[str] | None) -> list[Destination] | None:
+    """The destinations to deliver to; None (logged) when there are none or
+    --to names one that is not configured."""
+    configured = configured_destinations(config.transfer)
+    by_kind = {destination.kind: destination for destination in configured}
+    if kinds is None:
+        if not configured:
+            keys = " or ".join(location_key(kind) for kind in DESTINATION_KINDS)
+            logger.error("transfer: no destination configured: set %s", keys)
+            return None
+        return configured
+    for kind in kinds:
+        if kind not in by_kind:
+            logger.error("transfer: --to %s: %s is not set", kind, location_key(kind))
+            return None
+    return [by_kind[kind] for kind in dict.fromkeys(kinds)]
 
 
-def _files(root: Path, build_roots: list[Path]) -> list[tuple[Path, Path]]:
-    """(file, path under the payload's top directory) for every file COPIES
-    names under the root and BUILD_COPIES names under each build root, a
-    matched directory contributing every file under it."""
-    found: list[tuple[Path, Path]] = []
-    globs = [
-        (root, COPIES),
-        *((build_root, BUILD_COPIES) for build_root in build_roots),
-    ]
-    for base, copies in globs:
-        for pattern, prefix in copies:
-            for source in sorted(base.glob(pattern)):
-                sources = sorted(p for p in source.rglob("*") if p.is_file())
-                for path in sources if source.is_dir() else [source]:
-                    found.append((path, Path(prefix) / path.relative_to(root)))
-    return found
-
-
-def _archive(
-    archive: Path,
-    name: str,
-    files: list[tuple[Path, Path]],
-    report: Path,
-    *,
-    max_mb: float | None = None,
-) -> None:
-    """The payload, written beside its name and renamed once complete, so a
-    failed write never leaves something that looks finished. Enforces `max_mb`
-    (compressed MiB) before renaming."""
-    partial = archive.with_name(f".{archive.name}.partial")
-    try:
-        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as zf:
-            for path, under in files:
-                zf.write(path, f"{name}/{under.as_posix()}")
-            zf.write(report, f"{name}/{REPORT}")
-            infos = sorted(
-                zf.infolist(), key=lambda info: info.compress_size, reverse=True
+def _deliver(destination: Destination, payload: Path, unzipped: int) -> DeliveryOutcome:
+    size = payload.stat().st_size
+    if destination.max_mb is not None:
+        limit = int(destination.max_mb * 1024 * 1024)
+        if size > limit:
+            logger.error(
+                "transfer: %s: not delivered: the payload is %s, over %s "
+                "(%.2g MiB / %s); top entries:\n%s",
+                destination.kind,
+                human_size(size),
+                destination.limit_key,
+                destination.max_mb,
+                human_size(limit),
+                "\n".join(largest_entries(payload)),
             )
-        if max_mb is not None:
-            actual = partial.stat().st_size
-            limit = int(max_mb * 1024 * 1024)
-            if actual > limit:
-                largest = "\n".join(
-                    f"  - {info.filename} "
-                    f"({_size(info.compress_size)} compressed, {_size(info.file_size)} raw)"
-                    for info in infos[:_TOP_LARGEST]
-                )
-                raise ArchiveTooLarge(
-                    f"archive is {_size(actual)}, exceeding transfer_max_mb "
-                    f"({max_mb:.2g} MiB / {_size(limit)}); top entries:\n{largest}"
-                )
-        os.replace(partial, archive)
-    finally:
-        partial.unlink(missing_ok=True)
-
-
-def _size(total_bytes: int) -> str:
-    """A size in the largest unit (to GB) that keeps it at or above 1."""
-    total = float(total_bytes)
-    units = ["B", "KB", "MB", "GB"]
-    while total >= 1024 and len(units) > 1:
-        total /= 1024
-        units.pop(0)
-    return f"{total:.1f} {units[0]}"
+            return DeliveryOutcome(kind=destination.kind, status="over_limit")
+    try:
+        location = destination.deliver(payload)
+    except DeliveryError as exc:
+        logger.error("transfer: %s: %s", destination.kind, exc)
+        return DeliveryOutcome(kind=destination.kind, status="failed")
+    logger.info(
+        "transfer: %s: delivered %s (%s, %s unzipped)",
+        destination.kind,
+        location,
+        human_size(size),
+        human_size(unzipped),
+    )
+    return DeliveryOutcome(kind=destination.kind, status="delivered", location=location)
 
 
 def handler(args: argparse.Namespace) -> int:
@@ -165,12 +136,8 @@ def handler(args: argparse.Namespace) -> int:
     except ValueError as exc:
         logger.error("%s", exc)
         return 1
-    if config.transfer_dir is None:
-        logger.error(
-            "transfer: %s sets no transfer_dir: name the directory (inside the "
-            "transfer git repository) this root's evidence goes to",
-            args.config_file,
-        )
+    destinations = _selected(config, args.to)
+    if destinations is None:
         return 1
     root = config.root_dir
     if not (root / "scripts" / CONVENTIONS.effective_config).is_file():
@@ -182,94 +149,71 @@ def handler(args: argparse.Namespace) -> int:
         return 1
     name = args.name
     if name is None:
-        name = f"assay-{datetime.now().astimezone().strftime('%Y%m%d-%H%M')}"
-    if not _NAME.fullmatch(name):
+        name = default_payload_name(config.platform, datetime.now().astimezone())
+    if not is_plain_name(name):
         logger.error(
             "transfer: --name %r is not a plain file name (letters, digits, "
             "`.`, `_` and `-`, starting with a letter or digit)",
             name,
         )
         return 1
-    repo = config.transfer_dir
-    archive = repo / f"{name}.zip"
-    pull = ["pull", "--ff-only"]
-    git = [
-        ["add", "-f", "--", archive.name],
-        ["commit", "-m", name],
-        ["push"],
-    ]
+
+    outcomes: list[DeliveryOutcome] = []
     if not args.dry_run:
-        # First, before anything is written: what the pull brings in may
-        # hold the name, and a repository that cannot be brought up to date
-        # gets no untracked payload left in it.
-        shown = " ".join(["git", *pull])
-        logger.info("transfer: %s", shown)
-        result = subprocess.run(["git", *pull], cwd=repo, check=False)
-        if result.returncode != 0:
+        # First, before anything is written: what preparing brings in (a
+        # pull) may hold the name, and a destination that cannot be made
+        # ready gets nothing.
+        ready: list[Destination] = []
+        for destination in destinations:
+            try:
+                destination.prepare()
+            except DeliveryError as exc:
+                logger.error("transfer: %s: %s", destination.kind, exc)
+                outcomes.append(DeliveryOutcome(kind=destination.kind, status="failed"))
+            else:
+                ready.append(destination)
+        if not ready:
+            logger.error("transfer: nothing archived: no destination is ready")
+            return 1
+        destinations = ready
+    for destination in destinations:
+        reason = destination.taken(name)
+        if reason is not None:
             logger.error(
-                "transfer: `%s` failed (exit %s) in %s; nothing archived",
-                shown,
-                result.returncode,
-                repo,
+                "transfer: %s: %s: pass another --name", destination.kind, reason
             )
             return 1
-    # The directory too: unzipping the payload would land on it.
-    for taken in (archive, repo / name):
-        if taken.exists():
-            logger.error("transfer: %s already exists: pass another --name", taken)
-            return 1
-    files = _files(root, _build_roots(config))
+
+    files = payload_files(root, build_roots(root, list(config.toolchains)))
     if args.dry_run:
         for path, under in files:
             logger.info(
                 "dry run: would archive %s as %s/%s", path, name, under.as_posix()
             )
         logger.info("dry run: would archive the report as %s/%s", name, REPORT)
-        logger.info("dry run: would write %s", archive)
-        if config.transfer_max_mb is None:
-            logger.info("dry run: transfer_max_mb limit: unlimited")
-        else:
-            logger.info(
-                "dry run: transfer_max_mb limit: %.1f MiB", config.transfer_max_mb
-            )
-        for command in (pull, *git):
-            logger.info("dry run: would run `git %s`", " ".join(command))
-        logger.info("transfer: dry run; nothing archived or pushed")
+        for destination in destinations:
+            for line in destination.plan(name):
+                logger.info("dry run: %s: %s", destination.kind, line)
+        logger.info("transfer: dry run; nothing archived or delivered")
         return 0
 
-    logger.info("transfer: %s to %s", root, archive)
+    logger.info("transfer: %s as %s.zip", root, name)
     with tempfile.TemporaryDirectory() as scratch:
         # The report on the live root; its issues are still the report.
         report = Path(scratch) / REPORT
         status = report_to(root, report)
         logger.info("transfer: report exit %s", status)
+        payload = Path(scratch) / f"{name}.zip"
         try:
-            _archive(archive, name, files, report, max_mb=config.transfer_max_mb)
-        except ArchiveTooLarge as exc:
-            logger.error("transfer: %s; nothing archived or pushed", exc)
-            return 1
+            write_payload(payload, files, report)
         except OSError as exc:
-            logger.error("transfer: cannot write %s: %s", archive, exc.strerror or exc)
+            logger.error("transfer: cannot write the payload: %s", exc.strerror or exc)
             return 1
         unzipped = sum(path.stat().st_size for path, _ in files) + report.stat().st_size
+        outcomes += [_deliver(d, payload, unzipped) for d in destinations]
 
-    for command in git:
-        shown = " ".join(["git", *command])
-        logger.info("transfer: %s", shown)
-        result = subprocess.run(["git", *command], cwd=repo, check=False)
-        if result.returncode != 0:
-            logger.error(
-                "transfer: `%s` failed (exit %s) in %s; the archive stays in %s",
-                shown,
-                result.returncode,
-                repo,
-                archive,
-            )
-            return 1
-    logger.info(
-        "transfer: pushed %s (%s, %s unzipped)",
-        archive,
-        _size(archive.stat().st_size),
-        _size(unzipped),
-    )
+    missed = [outcome.kind for outcome in outcomes if not outcome.delivered]
+    if missed:
+        logger.error("transfer: not delivered to: %s", ", ".join(missed))
+        return 1
     return 0

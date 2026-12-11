@@ -12,11 +12,13 @@
 #   ufs-chem-assay report --only tests
 #
 # Command-line overrides adjust any key without editing this file:
-#   --override applications:ufs-weather-model:skip_baseline=true transfer_max_mb=50
+#   --override applications:ufs-weather-model:skip_baseline=true transfer:git:max_mb=50
 platform: ursa
 # root_dir is derived: the parent of this harness checkout. Per-person keys (root_dir,
-# transfer_dir, selected_stages) belong in a gitignored config/*.local.yaml extending this file.
-transfer_max_mb: 25.0  # compressed zip guard in MiB (null disables); protects the transfer git repo
+# transfer.git.dir, selected_stages) belong in a gitignored config/*.local.yaml extending this file.
+transfer:  # where `ufs-chem-assay transfer` delivers the payload; transfer.git.dir goes in your *.local.yaml
+  git:
+    max_mb: 25.0  # compressed payload guard in MiB (null disables); protects the transfer git repo
 toolchains:
   oneapi:
     modulefile: ufs_ursa.oneapi  # loaded by tests/rt.sh from the ufs-weather-model checkout

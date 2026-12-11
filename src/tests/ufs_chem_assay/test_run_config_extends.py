@@ -153,7 +153,7 @@ def test_the_effective_config_has_no_extends_and_loads_alone(tmp_path: Path) -> 
         {
             "extends": "config/gaea-c7.yaml",
             "root_dir": str(tmp_path / "root"),
-            "transfer_dir": str(tmp_path / "transfer"),
+            "transfer": {"git": {"dir": str(tmp_path / "transfer")}},
             "selected_stages": ["build"],
         },
     )
@@ -163,18 +163,33 @@ def test_the_effective_config_has_no_extends_and_loads_alone(tmp_path: Path) -> 
     assert "extends" not in yaml.safe_load(effective.read_text())
     again = load_run_config(effective)
     assert again.root_dir == config.root_dir
-    assert again.transfer_dir == config.transfer_dir
+    assert again.transfer == config.transfer
     assert again.selected_stages == [Stage.BUILD]
     assert again.toolchains == config.toolchains
 
 
-def test_transfer_dir_defaults_to_none_and_expands_the_home(tmp_path: Path) -> None:
-    assert load_run_config(TEMPLATES_DIR / "gaea-c7.yaml").transfer_dir is None
+def test_transfer_git_dir_defaults_to_none_and_expands_the_home(tmp_path: Path) -> None:
+    assert load_run_config(TEMPLATES_DIR / "gaea-c7.yaml").transfer.git.dir is None
     daily = _write(
         tmp_path / "daily.yaml",
-        {"extends": "config/gaea-c7.yaml", "transfer_dir": "~/transfer"},
+        {"extends": "config/gaea-c7.yaml", "transfer": {"git": {"dir": "~/transfer"}}},
     )
-    assert load_run_config(daily).transfer_dir == Path.home() / "transfer"
+    assert load_run_config(daily).transfer.git.dir == Path.home() / "transfer"
+
+
+def test_a_personal_git_dir_merges_with_the_templates_limit(tmp_path: Path) -> None:
+    # The shared template carries the limit, the personal file the directory:
+    # extends: merges the transfer: mappings key by key.
+    template = _write(
+        tmp_path / "template.yaml",
+        {"extends": "config/gaea-c7.yaml", "transfer": {"git": {"max_mb": 40}}},
+    )
+    daily = _write(
+        tmp_path / "daily.yaml",
+        {"extends": str(template), "transfer": {"git": {"dir": "~/transfer"}}},
+    )
+    git = load_run_config(daily).transfer.git
+    assert (git.dir, git.max_mb) == (Path.home() / "transfer", 40.0)
 
 
 def test_a_missing_file_is_an_error_naming_it(tmp_path: Path) -> None:

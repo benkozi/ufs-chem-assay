@@ -592,14 +592,17 @@ missing, is not YAML or is not a mapping is an error naming it. The `selected_*`
 keys (`selected_applications`, `selected_stages`, `selected_toolchains`,
 `selected_builds`) are the run's selection, each flag replacing only its
 own key, so `--application` is optional when the file selects (none
-anywhere: every application). `transfer_dir` is where `ufs-chem-assay
-transfer` sends the root. A personal file holds just those over the
+anywhere: every application). `transfer:` names where `ufs-chem-assay
+transfer` delivers the root's payload (`transfer.git.dir`: a directory in a
+git checkout). A personal file holds just those over the
 shared template, gitignored as `config/*.local.yaml`:
 
 ```yaml
 extends: config/gaea-c7.yaml
 root_dir: /gpfs/f7/epic/proj-shared/<you>/sandbox/work-ufs-chem-assay
-transfer_dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
+transfer:
+  git:
+    dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
 selected_stages: [source, build, test]
 ```
 
@@ -608,14 +611,32 @@ it back as `--config-file` reruns that root's run. `run --watch` drives
 and watches the task graph to completion after starting the first wave,
 and exits with watch's status; every `run` writes its transcript to
 `<root_dir>/logs/assay-run-<YYYYmmdd-HHMMSS>.log`.
-`ufs-chem-assay transfer --config-file=<file> [--name NAME] [--dry-run]`
+`ufs-chem-assay transfer --config-file=<file> [--to KIND ...] [--name NAME] [--dry-run]`
 zips the root's logs, rendered scripts, `<root_dir>/graph.json`, tests
-roots, CMake caches and report into one payload, `<transfer_dir>/<name>.zip`, which
-unzips to `<name>/` (default `assay-<YYYYmmdd-HHMM>`; a plain file name
-of letters, digits, `.`, `_` and `-`; an existing zip or directory of
-that name is refused). It runs `git pull --ff-only` in the transfer repo
-first, so a repository that cannot be brought up to date gets no payload
-left in it, then writes the zip and runs `add -f`, `commit` and `push`.
+roots, CMake caches and report into one payload, `<name>.zip`, which
+unzips to `<name>/` (default `assay-<platform>-<YYYYmmdd-HHMM>`, e.g.
+`assay-gaea-c7-20261211-1049`; a plain file name of letters, digits, `.`,
+`_` and `-`; a name already at a destination is refused), and delivers
+that one file to each destination the run config's `transfer:` section
+configures (`--to` picks some of them). Each destination has its own
+location and its own `max_mb` limit, and a destination whose location is
+unset is not one:
+
+```yaml
+transfer:
+  git:
+    dir: ~/transfers   # inside a git checkout; null (the default): not a destination
+    max_mb: 25         # compressed MiB; null: no limit
+```
+
+Git runs `git pull --ff-only` in the transfer repo first, so a repository
+that cannot be brought up to date gets no payload left in it, then writes
+the zip and runs `add -f`, `commit` and `push`. A payload over a
+destination's limit is not delivered there, with its largest entries
+logged. The command says what happened at each destination and exits
+nonzero unless every selected one got the payload. The code is the
+`src/transfer/` package (`config`, `payload`, `destinations`, `git`,
+`registry`, and `read` for `report --transfer`).
 The tests roots and caches are found from the config: under each
 toolchain's directory, or directly under the root without toolchains.
 The daily loop on a
@@ -864,9 +885,9 @@ builds under the docker runtime.
   `rt_args`),
   chained sequentially in `graph.json`. Shipped configs:
   `config/ursa-wm-rt.yaml` and `config/gaea-c7-wm-rt.yaml` (see
-  `docs/wm-runbook.md`). `RunConfig.transfer_max_mb` (default `25.0` MiB,
-  `null` disables) guards `ufs-chem-assay transfer` against oversized archives
-  before renaming or pushing to the transfer git repository.
+  `docs/wm-runbook.md`). `transfer.git.max_mb` (default `25.0` MiB,
+  `null` disables) guards `ufs-chem-assay transfer` against oversized payloads
+  before anything is committed or pushed to the transfer git repository.
 - `wm-tree` (build): CECE and CATChem as subdirectories of one CMake
   project, the way the weather model adds its components: one Kokkos,
   one set of target names, one FetchContent cache. The project ships
@@ -1382,7 +1403,7 @@ The run config above assembles all of that; the same steps by hand are
 in [docs/ursa-runbook.md](docs/ursa-runbook.md). For the everyday loop on
 an RDHPC machine, one personal run config says everything about a run:
 it `extends:` the shared template and adds your `root_dir`,
-`transfer_dir` and `selected_*` keys (gitignored as `config/*.local.yaml`).
+`transfer.git.dir` and `selected_*` keys (gitignored as `config/*.local.yaml`).
 `ops/assay-run.sh <run config>` is the bootstrap (`module reset`, `git
 pull`, then `run --watch`), and `ops/assay-transfer.sh <run config>`
 (`transfer --config-file` on the same file) sends the root's logs, records

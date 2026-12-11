@@ -1,6 +1,6 @@
 ---
 name: read-assay-transfer
-description: Read a ufs-chem-assay transfer payload (the `assay-<stamp>.zip` that `ops/assay-transfer.sh` pushes from Gaea C7 or Ursa) and say what the run did, what changed since the previous payload, why anything failed, and what to do next. Use this whenever the user gives a path to a transfer zip or says anything like "new logs", "log files: <path>", "looks like some failures", "i'm seeing one failure", "did it pass?", "so the tests ran successfully??", "what changed since the last run", or pastes Slurm, sacct or PET-log output from a harness run, even if they never say "transfer". Read-only: it never appends benchmark rows, commits, pushes or posts.
+description: Read a ufs-chem-assay transfer payload (the `assay-<platform>-<stamp>.zip` that `ops/assay-transfer.sh` pushes from Gaea C7 or Ursa) and say what the run did, what changed since the previous payload, why anything failed, and what to do next. Use this whenever the user gives a path to a transfer zip or says anything like "new logs", "log files: <path>", "looks like some failures", "i'm seeing one failure", "did it pass?", "so the tests ran successfully??", "what changed since the last run", or pastes Slurm, sacct or PET-log output from a harness run, even if they never say "transfer". Read-only: it never appends benchmark rows, commits, pushes or posts.
 ---
 
 # Read an assay transfer

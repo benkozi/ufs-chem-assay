@@ -106,7 +106,7 @@ def test_the_effective_config_reruns_the_same_run(
 ) -> None:
     config = _daily(
         tmp_path,
-        transfer_dir=str(tmp_path / "transfer"),
+        transfer={"git": {"dir": str(tmp_path / "transfer")}},
         selected_applications=["catchem"],
         selected_builds=["musica"],
         selected_stages=["build", "test"],
@@ -119,7 +119,9 @@ def test_the_effective_config_reruns_the_same_run(
     assert _run(mocker, effective, "--dry-run") == 0
     assert _effective(tmp_path) == first
     assert _scripts(tmp_path) == scripts
-    assert first["transfer_dir"] == str(tmp_path / "transfer")
+    assert first["transfer"] == {
+        "git": {"dir": str(tmp_path / "transfer"), "max_mb": 25.0}
+    }
 
 
 def test_every_run_writes_its_transcript(

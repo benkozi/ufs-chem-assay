@@ -42,9 +42,11 @@ pytest session would use; the run config's data stage calls it.
 new baselines in the store and repoint the suites at them (baselines.py;
 the pytest session's --publish-baselines does the same at session end).
 
-`ufs-chem-assay transfer --config-file=X [--name NAME] [--dry-run]`: zip
-the root's evidence and report into <transfer_dir>/<name>.zip, then git
-pull, add, commit and push there (cli/commands/transfer.py)."""
+`ufs-chem-assay transfer --config-file=X [--to KIND ...] [--name NAME]
+[--dry-run]`: zip the root's evidence and report into <name>.zip and deliver
+it to each destination of the run config's transfer: section (git: pull,
+add, commit and push in transfer.git.dir; cli/commands/transfer.py, the
+transfer package)."""
 
 from __future__ import annotations
 

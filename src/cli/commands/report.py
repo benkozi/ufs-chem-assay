@@ -9,7 +9,6 @@ from pathlib import Path
 
 import yaml
 
-from cli import transfers
 from cli.commands import Subparsers
 from cli.graph import read_graph
 from cli.run_config import HARNESS_ROOT
@@ -43,6 +42,7 @@ from cli.sessions import (
 )
 from logs import as_command, get_logger, log_to_file
 from models.conventions import CONVENTIONS
+from transfer import read as transfers
 
 logger = get_logger("cli")
 

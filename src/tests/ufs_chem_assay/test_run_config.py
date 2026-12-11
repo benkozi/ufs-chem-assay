@@ -1204,20 +1204,31 @@ def test_build_overlay_wm_fields_merge_and_validate() -> None:
         cece.with_build("bad")
 
 
-def test_transfer_max_mb_defaults_overrides_and_validates(tmp_path: Path) -> None:
+def test_transfer_git_max_mb_defaults_overrides_and_validates(tmp_path: Path) -> None:
     path = run_config_file(tmp_path)
     config = load_run_config(path)
-    assert config.transfer_max_mb == 25.0
+    assert config.transfer.git.max_mb == 25.0
 
-    overridden = load_run_config(path, overrides=["transfer_max_mb=50"])
-    assert overridden.transfer_max_mb == 50.0
+    overridden = load_run_config(path, overrides=["transfer:git:max_mb=50"])
+    assert overridden.transfer.git.max_mb == 50.0
 
     unlimited = load_run_config(
-        run_config_file(tmp_path, overrides={"transfer_max_mb": None})
+        run_config_file(tmp_path, overrides={"transfer.git.max_mb": None})
     )
-    assert unlimited.transfer_max_mb is None
+    assert unlimited.transfer.git.max_mb is None
 
     for bad in (0, -5):
-        bad_path = run_config_file(tmp_path, overrides={"transfer_max_mb": bad})
+        bad_path = run_config_file(tmp_path, overrides={"transfer.git.max_mb": bad})
         with pytest.raises(ValidationError, match="greater than 0"):
             load_run_config(bad_path)
+
+
+@pytest.mark.parametrize("key", ["transfer_dir", "transfer_max_mb"])
+def test_the_former_top_level_transfer_keys_are_refused(
+    tmp_path: Path, key: str
+) -> None:
+    # Moved under transfer: (transfer.git.dir, transfer.git.max_mb), with no
+    # alias: a personal config still carrying the old key fails, naming it.
+    path = run_config_file(tmp_path, overrides={key: 10})
+    with pytest.raises(ValidationError, match=key):
+        load_run_config(path)

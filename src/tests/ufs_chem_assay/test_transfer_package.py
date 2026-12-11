@@ -1,0 +1,132 @@
+"""The `transfer` package's parts on their own: the `transfer:` section, the
+payload's name, and the git destination. The command over them is
+test_transfer.py."""
+
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+from pytest_mock import MockerFixture
+
+from platforms import Platform
+from transfer.config import GitDestinationConfig, TransferSection
+from transfer.destinations import DeliveryError, DeliveryOutcome
+from transfer.git import GitDestination
+from transfer.payload import default_payload_name, human_size, is_plain_name
+from transfer.registry import DESTINATION_KINDS, configured_destinations
+
+
+def test_the_section_defaults_to_no_destination_and_a_25_mib_git_limit() -> None:
+    section = TransferSection()
+    assert section.git.dir is None
+    assert section.git.max_mb == 25.0
+    assert configured_destinations(section) == []
+
+
+def test_unknown_keys_are_refused() -> None:
+    with pytest.raises(ValidationError, match="extra"):
+        TransferSection.model_validate({"git": {"directory": "/x"}})
+
+
+def test_the_git_dir_expands_the_home() -> None:
+    git = GitDestinationConfig.model_validate({"dir": "~/transfer"})
+    assert git.dir == Path.home() / "transfer"
+
+
+def test_a_configured_git_dir_is_a_destination(tmp_path: Path) -> None:
+    section = TransferSection.model_validate({"git": {"dir": str(tmp_path)}})
+    (destination,) = configured_destinations(section)
+    assert isinstance(destination, GitDestination)
+    assert destination.kind == "git"
+    assert destination.max_mb == 25.0
+    assert destination.limit_key == "transfer.git.max_mb"
+    assert DESTINATION_KINDS == ("git",)
+
+
+@pytest.mark.parametrize(
+    ("platform", "name"),
+    [
+        (Platform.URSA, "assay-ursa-20261211-1049"),
+        (Platform.GAEA_C7, "assay-gaea-c7-20261211-1049"),
+    ],
+)
+def test_the_default_payload_name_is_the_platform_and_the_minute(
+    platform: Platform, name: str
+) -> None:
+    assert (
+        default_payload_name(platform, datetime(2026, 12, 11, 10, 49, 59, tzinfo=UTC))
+        == name
+    )
+    assert is_plain_name(name)
+
+
+@pytest.mark.parametrize("name", ["../escape", "a/b", "-flag", ".hidden", "a b", ""])
+def test_a_name_that_is_not_a_plain_file_name_is_not_plain(name: str) -> None:
+    assert not is_plain_name(name)
+
+
+@pytest.mark.parametrize(
+    ("size", "text"),
+    [
+        (0, "0.0 B"),
+        (1536, "1.5 KB"),
+        (3 * 1024**2, "3.0 MB"),
+        (5 * 1024**4, "5120.0 GB"),
+    ],
+)
+def test_human_size_uses_the_largest_unit_up_to_gb(size: int, text: str) -> None:
+    assert human_size(size) == text
+
+
+def _ok(argv: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.CompletedProcess(argv, 0)
+
+
+def test_git_plans_the_write_and_the_four_commands(tmp_path: Path) -> None:
+    git = GitDestination(GitDestinationConfig(dir=tmp_path, max_mb=None))
+    assert git.plan("assay-x") == [
+        f"would write {tmp_path / 'assay-x.zip'}",
+        "would run `git pull --ff-only`",
+        "would run `git add -f -- assay-x.zip`",
+        "would run `git commit -m assay-x`",
+        "would run `git push`",
+        "transfer.git.max_mb limit: unlimited",
+    ]
+
+
+def test_git_delivers_a_copy_and_leaves_the_source(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    run = mocker.patch("transfer.git.subprocess.run", side_effect=_ok)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    payload = tmp_path / "assay-x.zip"
+    payload.write_bytes(b"zip")
+    git = GitDestination(GitDestinationConfig(dir=repo))
+    assert git.taken("assay-x") is None
+    assert git.deliver(payload) == str(repo / "assay-x.zip")
+    assert (repo / "assay-x.zip").read_bytes() == b"zip"
+    assert payload.is_file()
+    assert [c.args[0][1] for c in run.call_args_list] == ["add", "commit", "push"]
+    assert not list(repo.glob(".*partial"))
+
+
+def test_git_cannot_write_into_a_missing_directory(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    run = mocker.patch("transfer.git.subprocess.run", side_effect=_ok)
+    payload = tmp_path / "assay-x.zip"
+    payload.write_bytes(b"zip")
+    git = GitDestination(GitDestinationConfig(dir=tmp_path / "missing"))
+    with pytest.raises(DeliveryError, match=r"cannot write .*missing/assay-x\.zip"):
+        git.deliver(payload)
+    run.assert_not_called()
+
+
+def test_an_outcome_says_whether_it_was_delivered() -> None:
+    assert DeliveryOutcome(
+        kind="git", status="delivered", location="/r/a.zip"
+    ).delivered
+    assert not DeliveryOutcome(kind="git", status="over_limit").delivered

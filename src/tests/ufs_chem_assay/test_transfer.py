@@ -1,8 +1,9 @@
 """`ufs-chem-assay transfer --config-file FILE`: a root's evidence — logs,
 rendered scripts and records, tests roots, CMake caches, and the report —
-zipped into one payload, <transfer_dir>/<name>.zip (unzipping it gives
-<name>/), then pulled, added, committed and pushed in the transfer
-repository. The root and the destination come from the run config; an
+zipped into one payload, <name>.zip (unzipping it gives <name>/), and
+delivered to each configured destination. The git destination
+(`transfer.git.dir`) pulls, adds, commits and pushes the transfer
+repository. The root and the destinations come from the run config; an
 existing name is refused."""
 
 import logging
@@ -31,7 +32,7 @@ def _config(tmp_path: Path, transfer: bool = True) -> Path:
         "selected_stages": ["source", "build", "test"],
     }
     if transfer:
-        data["transfer_dir"] = str(tmp_path / "transfer")
+        data["transfer"] = {"git": {"dir": str(tmp_path / "transfer")}}
     path = tmp_path / "c7.local.yaml"
     path.write_text(yaml.safe_dump(data, sort_keys=False))
     return path
@@ -60,7 +61,7 @@ def _git(mocker: MockerFixture, failing: str | None = None) -> MagicMock:
         code = 1 if failing is not None and argv[1] == failing else 0
         return subprocess.CompletedProcess(argv, code)
 
-    return mocker.patch("cli.commands.transfer.subprocess.run", side_effect=run)
+    return mocker.patch("transfer.git.subprocess.run", side_effect=run)
 
 
 def _transfer(
@@ -107,7 +108,7 @@ def test_the_evidence_is_copied_with_the_report(
         tests_out = zf.read("assay-x/oneapi/tests/catchem/compute/tests.out")
     assert tests_out == b"ok\n"
     assert re.fullmatch(
-        rf"transfer: pushed {archive} \(\d+\.\d [KMG]?B, \d+\.\d [KMG]?B unzipped\)",
+        rf"transfer: git: delivered {archive} \(\d+\.\d [KMG]?B, \d+\.\d [KMG]?B unzipped\)",
         messages[-1],
     )
 
@@ -138,10 +139,11 @@ def test_a_failing_git_command_stops_the_transfer_and_keeps_the_archive(
     assert [c.args[0][1] for c in git.call_args_list] == ["pull", "add", "commit"]
     archive = tmp_path / "transfer" / "assay-x.zip"
     assert archive.is_file()
-    assert messages[-1] == (
-        f"transfer: `git commit -m assay-x` failed (exit 1) in {tmp_path / 'transfer'}; "
-        f"the archive stays in {archive}"
-    )
+    assert (
+        f"transfer: git: `git commit -m assay-x` failed (exit 1) in {tmp_path / 'transfer'}; "
+        f"the payload stays in {archive}"
+    ) in messages
+    assert messages[-1] == "transfer: not delivered to: git"
 
 
 @pytest.mark.usefixtures("root")
@@ -161,7 +163,9 @@ def test_an_existing_name_is_refused(
     assert code == 1
     # Checked after the pull, which may be what brought the name in.
     assert [c.args[0][1] for c in git.call_args_list] == ["pull"]
-    assert messages[-1] == (f"transfer: {existing} already exists: pass another --name")
+    assert messages[-1] == (
+        f"transfer: git: {existing} already exists: pass another --name"
+    )
     assert sorted(p.name for p in (tmp_path / "transfer").iterdir()) == [taken]
 
 
@@ -176,10 +180,10 @@ def test_a_failing_pull_leaves_no_archive(
     assert code == 1
     assert [c.args[0][1] for c in git.call_args_list] == ["pull"]
     assert not any((tmp_path / "transfer").iterdir())
-    assert messages[-1] == (
-        f"transfer: `git pull --ff-only` failed (exit 1) in {tmp_path / 'transfer'}; "
-        "nothing archived"
-    )
+    assert messages[-2:] == [
+        f"transfer: git: `git pull --ff-only` failed (exit 1) in {tmp_path / 'transfer'}",
+        "transfer: nothing archived: no destination is ready",
+    ]
 
 
 @pytest.mark.usefixtures("root")
@@ -208,7 +212,7 @@ def test_a_root_without_toolchains_is_archived_from_its_own_layout(
     root = tmp_path / "root"
     config = run_config_file(tmp_path, root_dir=root)
     data = yaml.safe_load(config.read_text())
-    data["transfer_dir"] = str(tmp_path / "transfer")
+    data["transfer"] = {"git": {"dir": str(tmp_path / "transfer")}}
     config.write_text(yaml.safe_dump(data, sort_keys=False))
     mocker.patch("cli.commands.run.tick_graph")
     assert main(["run", f"--config-file={config}", "--dry-run"]) == 0
@@ -229,13 +233,14 @@ def test_a_root_without_toolchains_is_archived_from_its_own_layout(
 
 
 @pytest.mark.usefixtures("root")
-def test_the_default_name_is_the_minute(
+def test_the_default_name_is_the_platform_and_the_minute(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     _git(mocker)
     assert _transfer(tmp_path, caplog)[0] == 0
     (archive,) = (tmp_path / "transfer").iterdir()
-    assert re.fullmatch(r"assay-\d{8}-\d{4}\.zip", archive.name)
+    # Layout B: the machine in the name, the same name at every destination.
+    assert re.fullmatch(r"assay-gaea-c7-\d{8}-\d{4}\.zip", archive.name)
     assert _members(archive)  # its top directory is the name, as checked there
 
 
@@ -253,10 +258,12 @@ def test_a_dry_run_archives_and_pushes_nothing(
         and m.endswith("as assay-x/cmake/oneapi/CATChem/build-compute/CMakeCache.txt")
         for m in messages
     )
-    assert f"dry run: would write {tmp_path / 'transfer' / 'assay-x.zip'}" in messages
-    assert "dry run: would run `git pull --ff-only`" in messages
-    assert "dry run: would run `git add -f -- assay-x.zip`" in messages
-    assert messages[-1] == "transfer: dry run; nothing archived or pushed"
+    assert (
+        f"dry run: git: would write {tmp_path / 'transfer' / 'assay-x.zip'}" in messages
+    )
+    assert "dry run: git: would run `git pull --ff-only`" in messages
+    assert "dry run: git: would run `git add -f -- assay-x.zip`" in messages
+    assert messages[-1] == "transfer: dry run; nothing archived or delivered"
 
 
 @pytest.mark.usefixtures("root")
@@ -275,7 +282,7 @@ def test_the_reports_issues_do_not_fail_the_transfer(
         assert zf.read("assay-x/report.txt") == b"report: 1 issue; exit 1\n"
 
 
-def test_without_transfer_dir_nothing_happens(
+def test_without_a_destination_nothing_happens(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     git = _git(mocker)
@@ -284,7 +291,7 @@ def test_without_transfer_dir_nothing_happens(
         code = main(["transfer", f"--config-file={_config(tmp_path, transfer=False)}"])
     assert code == 1
     git.assert_not_called()
-    assert any("transfer_dir" in r.getMessage() for r in caplog.records)
+    assert any("transfer.git.dir" in r.getMessage() for r in caplog.records)
 
 
 def test_a_root_without_a_run_is_refused(
@@ -317,20 +324,18 @@ def test_a_failed_archive_leaves_no_payload(
     # midway never looks like a finished payload, and nothing is pushed.
     git = _git(mocker)
     mocker.patch(
-        "cli.commands.transfer.zipfile.ZipFile.write",
+        "transfer.payload.zipfile.ZipFile.write",
         side_effect=OSError(28, "No space left"),
     )
     code, messages = _transfer(tmp_path, caplog, "--name=assay-x")
     assert code == 1
     assert [c.args[0][1] for c in git.call_args_list] == ["pull"]
     assert not any((tmp_path / "transfer").iterdir())
-    assert messages[-1] == (
-        f"transfer: cannot write {tmp_path / 'transfer' / 'assay-x.zip'}: No space left"
-    )
+    assert messages[-1] == "transfer: cannot write the payload: No space left"
 
 
 @pytest.mark.usefixtures("root")
-def test_transfer_rejects_archive_exceeding_transfer_max_mb(
+def test_a_payload_over_the_git_limit_is_not_delivered(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     import os
@@ -349,7 +354,7 @@ def test_transfer_rejects_archive_exceeding_transfer_max_mb(
 
     cfg_path = _config(tmp_path)
     raw = yaml.safe_load(cfg_path.read_text())
-    raw["transfer_max_mb"] = 0.01  # ~10 KiB
+    raw["transfer"]["git"]["max_mb"] = 0.01  # ~10 KiB
     cfg_path.write_text(yaml.safe_dump(raw, sort_keys=False))
 
     caplog.clear()
@@ -361,12 +366,13 @@ def test_transfer_rejects_archive_exceeding_transfer_max_mb(
     assert [c.args[0][1] for c in git.call_args_list] == ["pull"]
     assert not any((tmp_path / "transfer").iterdir())
     combined = "\n".join(messages)
-    assert "transfer_max_mb" in combined
+    assert "transfer.git.max_mb" in combined
     assert "runaway-pet.log" in combined
+    assert messages[-1] == "transfer: not delivered to: git"
 
 
 @pytest.mark.usefixtures("root")
-def test_transfer_max_mb_null_disables_size_guard(
+def test_a_null_git_limit_disables_the_size_guard(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     import os
@@ -385,7 +391,7 @@ def test_transfer_max_mb_null_disables_size_guard(
 
     cfg_path = _config(tmp_path)
     raw = yaml.safe_load(cfg_path.read_text())
-    raw["transfer_max_mb"] = None
+    raw["transfer"]["git"]["max_mb"] = None
     cfg_path.write_text(yaml.safe_dump(raw, sort_keys=False))
 
     caplog.clear()
@@ -408,7 +414,7 @@ def test_transfer_dry_run_logs_size_limit(
 ) -> None:
     code, messages = _transfer(tmp_path, caplog, "--name=assay-dry", "--dry-run")
     assert code == 0
-    assert any("25.0 MB" in msg or "25.0 MiB" in msg for msg in messages)
+    assert "dry run: git: transfer.git.max_mb limit: 25.0 MiB" in messages
 
 
 def test_transfer_packages_wm_artifacts_and_report_reads_them_off_cluster(
@@ -427,7 +433,7 @@ def test_transfer_packages_wm_artifacts_and_report_reads_them_off_cluster(
     cfg_data: dict[str, object] = {
         "platform": "ursa",
         "root_dir": str(root_dir),
-        "transfer_dir": str(tmp_path / "transfer"),
+        "transfer": {"git": {"dir": str(tmp_path / "transfer")}},
         "toolchains": {"oneapi": {"modulefile": "ufs_ursa.oneapi"}},
         "applications": {
             "ufs-weather-model": {
@@ -491,3 +497,38 @@ def test_transfer_packages_wm_artifacts_and_report_reads_them_off_cluster(
 
     # Off-cluster report --transfer reads the packaged WM root cleanly
     assert main(["report", "--transfer", str(archive)]) == 0
+
+
+@pytest.mark.usefixtures("root")
+def test_to_names_the_destinations(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    git = _git(mocker)
+    code, _ = _transfer(tmp_path, caplog, "--name=assay-x", "--to=git")
+    assert code == 0
+    assert [c.args[0][1] for c in git.call_args_list] == [
+        "pull",
+        "add",
+        "commit",
+        "push",
+    ]
+
+
+@pytest.mark.usefixtures("root")
+def test_to_an_unconfigured_destination_is_an_error(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    git = _git(mocker)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        code = main(
+            [
+                "transfer",
+                f"--config-file={_config(tmp_path, transfer=False)}",
+                "--to=git",
+            ]
+        )
+    assert code == 1
+    git.assert_not_called()
+    messages = [r.getMessage() for r in caplog.records if r.name == _CLI_LOGGER]
+    assert messages[-1] == "transfer: --to git: transfer.git.dir is not set"

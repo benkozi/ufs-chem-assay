@@ -15,13 +15,13 @@ from benchmarks import (
     read_benchmarks_csv,
     read_test_benchmarks_csv,
 )
-from cli import transfers
 from cli.commands import Subparsers
 from logs import get_logger
 from models.conventions import CONVENTIONS
 from models.suite_config import RunManifest
 from selection import BUILTIN_CONFIG_DIR, resolve_suites
 from settings import Settings
+from transfer import read as transfers
 
 logger = get_logger("cli")
 

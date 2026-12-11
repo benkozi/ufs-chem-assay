@@ -57,6 +57,7 @@ from platforms import (
     detect_platform,
     module_init,
 )
+from transfer.config import TransferSection
 
 # name -> adapter, or ValueError naming the registered ones: the registry's
 # get_application. Injected by the caller (cli/main.py, the tests) because
@@ -83,24 +84,12 @@ class RunConfig(StrictModel):
             "--root-dir > the file > the harness checkout's parent directory"
         )
     )
-    transfer_dir: Path | None = Field(
-        default=None,
+    transfer: TransferSection = Field(
+        default_factory=TransferSection,
         description=(
-            "Where `ufs-chem-assay transfer` writes this root's evidence, zipped "
-            "as <transfer_dir>/<name>.zip, then commits and pushes it: a directory "
-            "inside a git repository; `~` is expanded. Per person, so it belongs "
-            "in a personal file that extends the shared template; unset, "
-            "`transfer` refuses"
-        ),
-    )
-    transfer_max_mb: float | None = Field(
-        default=25.0,
-        gt=0,
-        description=(
-            "Maximum compressed size in MiB of the zip archive written by "
-            "`ufs-chem-assay transfer`; null disables the limit. If exceeded, "
-            "the partial archive is removed before `git add/commit/push` and "
-            "`transfer` exits nonzero after logging the largest archived entries"
+            "Where `ufs-chem-assay transfer` delivers this root's evidence, one "
+            "zip: a block per destination (git: dir and max_mb); a destination "
+            "whose location is unset is skipped, and none set makes `transfer` refuse"
         ),
     )
     # SerializeAsAny: each section dumps with its adapter's schema.
@@ -365,7 +354,7 @@ class RunConfig(StrictModel):
                 )
         return self
 
-    @field_validator("root_dir", "transfer_dir", mode="before")
+    @field_validator("root_dir", mode="before")
     @classmethod
     def _expand_root(cls, value: object) -> object:
         if isinstance(value, str | Path):

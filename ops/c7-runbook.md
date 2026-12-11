@@ -45,7 +45,9 @@ cat > /gpfs/f7/epic/proj-shared/<you>/git/ufs-chem-assay/config/c7.local.yaml <<
 # My daily C7 run: everything else is config/gaea-c7.yaml's.
 extends: config/gaea-c7.yaml
 root_dir: /gpfs/f7/epic/proj-shared/<you>/sandbox/work-ufs-chem-assay
-transfer_dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
+transfer:
+  git:
+    dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
 selected_stages: [source, build, test]  # selected_applications omitted: every application (cece, catchem, ufs-chem-coupling-protos)
 EOF
 ```
@@ -85,7 +87,7 @@ The last line is `run: stages exit N, watch exit M`. The transcript is
 its stage log beside it.
 
 Send it to the transfer repo (zips the logs, scripts, records, tests roots,
-CMake caches and `report.txt` into one payload, `transfer/assay-<YYYYmmdd-HHMM>.zip`,
+CMake caches and `report.txt` into one payload, `transfer/assay-<platform>-<YYYYmmdd-HHMM>.zip`,
 then pull, add, commit, push; only the zip is committed):
 
 ```bash
@@ -103,10 +105,10 @@ Once the transfer has synced:
 
 ```bash
 cd <your laptop's harness checkout>
-ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<YYYYmmdd-HHMM>.zip --dry-run
+ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<platform>-<YYYYmmdd-HHMM>.zip --dry-run
 ```
 
-It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` directory works too). To look at the run, `unzip assay-<YYYYmmdd-HHMM>.zip` gives `assay-<YYYYmmdd-HHMM>/`, with `report.txt` at its top. Drop `--dry-run` to append, then review `git diff -- 'src/tests/config/*/tests-benchmarks.csv'` and commit. (Plain `uv run ufs-chem-assay ...` works on the laptop too; `ops/assay` keeps its uv apart there as well.)
+It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` directory works too). To look at the run, `unzip assay-<platform>-<YYYYmmdd-HHMM>.zip` gives `assay-<platform>-<YYYYmmdd-HHMM>/`, with `report.txt` at its top. Drop `--dry-run` to append, then review `git diff -- 'src/tests/config/*/tests-benchmarks.csv'` and commit. (Plain `uv run ufs-chem-assay ...` works on the laptop too; `ops/assay` keeps its uv apart there as well.)
 
 ## Other runs
 
@@ -141,7 +143,8 @@ It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` dire
 | `usage: ops/assay-run.sh <run config yaml>` | The bootstrap takes exactly one argument, the file. |
 | `no such file ... ops/env.sh` | You ran the old bootstrap: `git pull` once by hand (above). |
 | `...: extends ..., which does not exist` | `extends:` is relative to the harness checkout: `config/gaea-c7.yaml`. |
-| `transfer: ... sets no transfer_dir` | Add `transfer_dir:` to your file. |
-| `transfer: ... already exists: pass another --name` | Two transfers in one minute, or a reused name. |
+| `transfer: no destination configured: set transfer.git.dir` | Add `transfer: {git: {dir: ...}}` to your file. |
+| `... transfer_dir ... Extra inputs are not permitted` | The key moved: `transfer_dir: X` is now `transfer:` / `git:` / `dir: X`. |
+| `transfer: git: ... already exists: pass another --name` | Two transfers in one minute, or a reused name. |
 | uv downloads into `$HOME` | It was called as plain `uv run`, not `ops/assay`: on C7, always `ops/assay`. |
 | the prototypes' `log_cece_met_catchem` fails on `value <KB> exceeds 2000000` | A PET held more than C7's known extra: on some runs rank 0 holds 0.8 GB over the other ranks, which the template's `-DPROTOS_MEMORY_CEILING_HEADROOM_KB=800000` allows for. Keep the run's PET logs; the prototypes' runbook, section 20, has what to sample. |
