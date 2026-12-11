@@ -3,6 +3,7 @@ load validation, `--dry-run` script/DAG rendering, and sweepable variants."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,8 @@ def test_wm_rt_templates_load_and_pass_dry_run(
     assert section.targets == ["catchem_control"]
     assert section.skip_baseline is False
     assert section.tests.enabled is True
+    # The comparison block spells out the defaults.
+    assert section.comparison == type(section.comparison)()
 
     rc = main(
         [
@@ -71,3 +74,25 @@ def test_wm_rt_templates_load_and_pass_dry_run(
     assert test_node.kind is NodeKind.LOCAL
     assert test_node.sbatch_script is None
     assert test_node.needs == ["01-source-ufs-weather-model-oneapi"]
+
+
+@pytest.mark.parametrize("filename", ["ursa-wm-rt.yaml", "gaea-c7-wm-rt.yaml"])
+def test_every_commented_block_is_valid_once_uncommented(
+    tmp_path: Path, filename: str
+) -> None:
+    # `# key:` lines followed by deeper `#   ...` lines are blocks meant to
+    # be uncommented in place: doing so keeps the config valid.
+    text = (TEMPLATES_DIR / filename).read_text()
+    block = re.compile(r"^( *)# ((?:s3|builds):.*\n(?:\1#   .*\n)+)", re.MULTILINE)
+    assert len(block.findall(text)) == 2
+    uncommented = block.sub(
+        lambda m: m[1] + re.sub(rf"(?m)^{m[1]}#   ", m[1] + "  ", m[2]), text
+    )
+    path = tmp_path / filename
+    path.write_text(uncommented)
+    config = load_run_config(path)
+    assert config.transfer.s3 is not None
+    assert config.transfer.s3.uri == "s3://ufs-chem/assay-logs"
+    section = config.applications["ufs-weather-model"]
+    assert isinstance(section, UfsWeatherModelRunSection)
+    assert sorted(section.builds) == ["threaded", "unthreaded"]

@@ -15,12 +15,12 @@ platform: gaea-c7
 # root_dir is derived: the parent of this harness checkout. Per-person keys (root_dir,
 # transfer.git.dir, selected_stages) belong in a gitignored config/*.local.yaml extending this file.
 transfer:  # where `ufs-chem-assay transfer` delivers the payload; transfer.git.dir goes in your *.local.yaml
+  # s3: the shared S3 home of payloads; uncomment (here or in your *.local.yaml) to deliver there too
+  # s3:
+  #   uri: s3://ufs-chem/assay-logs
+  #   max_mb: 1024.0  # compressed payload guard in MiB (null disables)
   git:
     max_mb: 25.0  # compressed payload guard in MiB (null disables); protects the transfer git repo
-    # s3: the shared S3 home of payloads; uncomment (here or in your *.local.yaml) to deliver there too
-    # s3:
-    #   uri: s3://ufs-chem/assay-logs
-    #   max_mb: 1024.0  # compressed payload guard in MiB (null disables)
 toolchains:
   oneapi:
     modulefile: ufs_gaeac7.oneapi  # loaded by tests/rt.sh from the ufs-weather-model checkout
@@ -40,6 +40,22 @@ applications:
     skip_baseline: false  # true passes -w to rt.sh (skips RTPWD baseline comparison)
     compile_only: false  # true passes -o to rt.sh
     rt_args: []
+    # The harness's own comparison of each kept run directory against the baseline directory
+    # rt.sh used, beside rt.sh's verdict and never changing it (docs/wm-runbook.md, section 8).
+    # Writes wm-artifacts/<test>/baseline-comparison.csv, metadata-changes.csv and nccmp/;
+    # `report` prints the differing members. The values below are the defaults.
+    comparison:
+      enabled: true  # needs keep_rundir and not skip_baseline
+      atol: 0.0  # with rtol: a within-tolerance answer beside the exact verdict
+      rtol: 0.0
+      baseline_dir:  # a baseline root laid out like RTPWD, instead of rt.sh's (kind `override`)
+      against_staged_when_creating: false  # with create_baseline: compare against the staged baseline
+      report_top_variables: 5  # variables per differing member in `report`
+      # plot: differing  # bias maps in wm-plots/<test>/, never in a transfer payload (default: off)
+      plot_atol: 0.0  # plot when max_abs_diff > plot_atol + plot_rtol * baseline_abs_max
+      plot_rtol: 0.0
+      plot_max_variables: 10  # per member, largest difference first
+      upload_evaluation: false  # true: CSVs, nccmp logs, plots to <ASSAY_OUTPUT_STORE>/<run id>/<test>/
     # Sweepable variants (uncomment to run both sequentially via --build all):
     # builds:
     #   threaded:

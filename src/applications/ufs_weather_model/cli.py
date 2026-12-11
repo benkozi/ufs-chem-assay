@@ -122,6 +122,12 @@ class WmComparisonSection(StrictModel):
         description="Sync the comparison CSVs, plots and nccmp logs to the output store",
     )
 
+    @field_validator("plot", mode="before")
+    @classmethod
+    def _bare_off(cls, value: object) -> object:
+        # YAML 1.1 reads a bare `off` as false: that is the `off` it meant.
+        return "off" if value is False else value
+
     @field_validator("baseline_dir", mode="before")
     @classmethod
     def _expand_home(cls, value: object) -> object:

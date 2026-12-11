@@ -499,3 +499,7 @@ def test_the_comparison_section_validates() -> None:
     assert (
         WmComparisonSection(baseline_dir=Path("~/b")).baseline_dir == Path.home() / "b"
     )
+    # `plot: off` unquoted is YAML's false.
+    assert WmComparisonSection.model_validate({"plot": False}).plot == "off"
+    with pytest.raises(ValidationError):
+        WmComparisonSection.model_validate({"plot": True})

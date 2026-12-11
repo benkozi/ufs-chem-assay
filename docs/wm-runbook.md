@@ -378,6 +378,102 @@ config (or a personal `.local.yaml` extending it) and select `--build all`;
 variants are automatically chained sequentially in `graph.json` so `rt.sh`'s
 `tests/lock` never collides.
 
+### When `rt.sh` says `BASELINE NOT IDENTICAL`: the harness's comparison
+
+`evaluate-tests` compares each test's kept run directory against the
+baseline directory `rt.sh` itself used, with the test's own `LIST_FILES`
+and nccmp settings, and says which variables differ and by how much. It
+reports beside `rt.sh`'s verdict and never changes it: `tests.xml`, the
+ledger and the exit status stay `rt.sh`'s. The harness never stores, copies
+or publishes weather-model baselines.
+
+- **Which baseline directory.** `rt.sh`'s own `baseline dir = ` line, from
+  `logs/log_<machine>/rt_<test>.log` (then `run_<test>.log`). The kinds
+  follow `rt.sh`: `rtpwd` (its staged default, with `BL_DATE`, or an
+  `RTPWD` from `test_env`), `new_baseline` (`-m`), and `override` when you
+  set `comparison.baseline_dir`, a root laid out like `RTPWD`
+  (`<baseline_dir>/<CNTL_DIR>_<compiler>/`).
+- **How it compares.** NetCDF members by `rt.sh`'s nccmp rules (data of
+  every variable, the variable names, global attributes unless
+  `CMP_DATAONLY`, minus `nccmp_exclude`/`nccmp_exclude_attr`, NaN never
+  equal to NaN), at zero tolerance; GRIB members and `coupler.res` byte for
+  byte, as `rt.sh`'s `cmp`. `atol`/`rtol` add a within-tolerance answer
+  beside the exact one. Format, dimensions, dtype and variable attributes
+  do not decide the verdict (`rt.sh` passes no `-m`); they are reported as
+  metadata changes.
+- **What it writes**, under `<tests_root>/wm-artifacts/<test>/`:
+  - `baseline-comparison.csv`: one row per member and variable, with
+    `rt.sh`'s own per-member verdict (`rt_verdict`, from its
+    ` Comparing ...` lines), the harness's (`passed`), and `parity`;
+  - `metadata-changes.csv`: every format, dimension, dtype or attribute
+    change, with both values (a `checksum` attribute only when the data is
+    identical);
+  - `nccmp/<member>_nccmp.log`: `rt.sh`'s own nccmp output, `RESTART/`
+    kept;
+  - and a `tests_comparison` entry in `wm-artifacts/wm-summary.yaml`.
+
+  All of it rides in a `transfer` payload, so `report --transfer` shows it
+  off-cluster too.
+- **When it is skipped**, with the reason in `report`: `compile_only`,
+  `skip_baseline`, `keep_rundir: false`, `comparison.enabled: false`,
+  `create_baseline` without `against_staged_when_creating` (`rt.sh`
+  compared nothing), a missing run directory or `wm-run-env.yaml`. A test
+  definition the harness cannot read statically (a value that needs the
+  shell) is an `error` with the file and key. Neither ever fails the stage.
+
+`report --only tests` then prints, per test:
+
+```text
+  comparison catchem_control_oneapi: baseline <DISKNM>/NEMSfv3gfs/develop-20261124/catchem_control_oneapi (rtpwd default, BL_DATE 20261124); 1 of 40 member(s) differ
+    atmf000.nc (rt.sh NOT IDENTICAL): so2 1.2e-05, o3 3.4e-08
+    metadata changed: 1 (atmf000.nc: so2 units 'kg/kg' -> 'ug/kg')
+```
+
+A `tests-parity` issue means the harness and `rt.sh` disagree on a member's
+verdict. That is a harness bug to report, not a model result; the run's
+verdict is still `rt.sh`'s.
+
+Useful overrides:
+
+```bash
+# Bias maps of the differing variables, in <tests_root>/wm-plots/<test>/
+--override applications:ufs-weather-model:comparison:plot=differing
+# Only variables differing by more than 1e-6 + 1e-3 * |baseline max| are plotted
+--override applications:ufs-weather-model:comparison:plot_atol=1e-6 \
+           applications:ufs-weather-model:comparison:plot_rtol=1e-3
+# A within-tolerance answer beside the exact one
+--override applications:ufs-weather-model:comparison:rtol=1e-12
+# With -c, compare the new run against the staged baseline anyway
+--override applications:ufs-weather-model:create_baseline=true \
+           applications:ufs-weather-model:comparison:against_staged_when_creating=true
+# Against another baseline root laid out like RTPWD
+--override applications:ufs-weather-model:comparison:baseline_dir=/path/to/baselines
+```
+
+**Plots.** One map per differing variable over the threshold, at most
+`plot_max_variables` per member, largest difference first: the first time
+and lowest model level, on `lon`/`lat` with coastlines for write-component
+files (`atmf*`, `sfcf*`), on the index axes for restart tiles. On a node
+without network and without the Natural Earth cache, a map is drawn
+without coastlines rather than skipped. `wm-plots/` is never part of a
+`transfer` payload. Follow-up: restart tiles are not drawn geographically;
+that needs each tile's grid file from the run's `INPUT/`.
+
+**Upload.** With `comparison.upload_evaluation: true`, each compared
+test's CSVs, nccmp logs and plots go to
+`<ASSAY_OUTPUT_STORE>/<test run id>/<test>/` (default store
+`s3://ufs-chem/assay-output`), the run id being the one `report` shows. A
+destination that already holds anything is refused; an unreachable store
+or a failed sync is `upload: failed (...)` in `report`. To see the plan
+without uploading, re-run the evaluation by hand with
+`uv run ufs-chem-assay evaluate-tests --application ufs-weather-model --toolchain oneapi --exit-status <rt.sh's status> --dry-run`.
+
+**Where it runs.** Inside `evaluate-tests` on the login node, where the
+self-scheduled test stage already runs, with dask's threaded scheduler
+over `chunks="auto"`. The time and peak memory for `catchem_control` at
+C96 on Ursa are still to be measured; if they are too much for login-node
+policy, the comparison moves to its own Slurm job.
+
 ### Transferring and inspecting off-cluster
 
 ```bash
