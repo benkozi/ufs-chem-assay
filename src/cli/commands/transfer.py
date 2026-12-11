@@ -158,31 +158,31 @@ def handler(args: argparse.Namespace) -> int:
         )
         return 1
 
+    # First, before anything is written: what preparing brings in (a pull)
+    # may hold the name, and a destination that cannot be made ready, or
+    # cannot say whether it holds the name, gets nothing. A dry run prepares
+    # nothing but still asks about the name.
     outcomes: list[DeliveryOutcome] = []
-    if not args.dry_run:
-        # First, before anything is written: what preparing brings in (a
-        # pull) may hold the name, and a destination that cannot be made
-        # ready gets nothing.
-        ready: list[Destination] = []
-        for destination in destinations:
-            try:
-                destination.prepare()
-            except DeliveryError as exc:
-                logger.error("transfer: %s: %s", destination.kind, exc)
-                outcomes.append(DeliveryOutcome(kind=destination.kind, status="failed"))
-            else:
-                ready.append(destination)
-        if not ready:
-            logger.error("transfer: nothing archived: no destination is ready")
-            return 1
-        destinations = ready
+    ready: list[Destination] = []
     for destination in destinations:
-        reason = destination.taken(name)
+        try:
+            if not args.dry_run:
+                destination.prepare()
+            reason = destination.taken(name)
+        except DeliveryError as exc:
+            logger.error("transfer: %s: %s", destination.kind, exc)
+            outcomes.append(DeliveryOutcome(kind=destination.kind, status="failed"))
+            continue
         if reason is not None:
             logger.error(
                 "transfer: %s: %s: pass another --name", destination.kind, reason
             )
             return 1
+        ready.append(destination)
+    if not ready:
+        logger.error("transfer: nothing archived: no destination is ready")
+        return 1
+    destinations = ready
 
     files = payload_files(root, build_roots(root, list(config.toolchains)))
     if args.dry_run:
@@ -195,7 +195,7 @@ def handler(args: argparse.Namespace) -> int:
             for line in destination.plan(name):
                 logger.info("dry run: %s: %s", destination.kind, line)
         logger.info("transfer: dry run; nothing archived or delivered")
-        return 0
+        return _missed(outcomes)
 
     logger.info("transfer: %s as %s.zip", root, name)
     with tempfile.TemporaryDirectory() as scratch:
@@ -211,7 +211,11 @@ def handler(args: argparse.Namespace) -> int:
             return 1
         unzipped = sum(path.stat().st_size for path, _ in files) + report.stat().st_size
         outcomes += [_deliver(d, payload, unzipped) for d in destinations]
+    return _missed(outcomes)
 
+
+def _missed(outcomes: list[DeliveryOutcome]) -> int:
+    """1, logged, when any selected destination failed or was skipped."""
     missed = [outcome.kind for outcome in outcomes if not outcome.delivered]
     if missed:
         logger.error("transfer: not delivered to: %s", ", ".join(missed))

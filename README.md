@@ -594,7 +594,7 @@ keys (`selected_applications`, `selected_stages`, `selected_toolchains`,
 own key, so `--application` is optional when the file selects (none
 anywhere: every application). `transfer:` names where `ufs-chem-assay
 transfer` delivers the root's payload (`transfer.git.dir`: a directory in a
-git checkout). A personal file holds just those over the
+git checkout; `transfer.s3.uri`: an S3 key prefix). A personal file holds just those over the
 shared template, gitignored as `config/*.local.yaml`:
 
 ```yaml
@@ -627,15 +627,27 @@ transfer:
   git:
     dir: ~/transfers   # inside a git checkout; null (the default): not a destination
     max_mb: 25         # compressed MiB; null: no limit
+  s3:
+    uri: s3://ufs-chem/assay-logs  # an s3://bucket/prefix, never a bucket root; null (the default): not a destination
+    max_mb: 1024                   # compressed MiB; null: no limit
+    profile: null                  # AWS CLI named profile; null: AWS_PROFILE, else default
 ```
 
 Git runs `git pull --ff-only` in the transfer repo first, so a repository
 that cannot be brought up to date gets no payload left in it, then writes
-the zip and runs `add -f`, `commit` and `push`. A payload over a
+the zip and runs `add -f`, `commit` and `push`. S3 first makes one TCP
+connection to the bucket (so a node without a route fails at once), checks
+that `<uri>/<name>.zip` is not already there with a dry-run `aws s3 sync`
+of that one key, and uploads the zip with `aws s3 sync` (AWS CLI v2 on
+`PATH`, credentials from the CLI's own chain or `profile`); a dry run
+still makes that check, so it needs credentials too. A destination that
+cannot be prepared or checked is skipped and the others still get the
+payload; a name already at any destination stops everything before the
+zip is written. A payload over a
 destination's limit is not delivered there, with its largest entries
 logged. The command says what happened at each destination and exits
 nonzero unless every selected one got the payload. The code is the
-`src/transfer/` package (`config`, `payload`, `destinations`, `git`,
+`src/transfer/` package (`config`, `payload`, `destinations`, `git`, `s3`,
 `registry`, and `read` for `report --transfer`).
 The tests roots and caches are found from the config: under each
 toolchain's directory, or directly under the root without toolchains.

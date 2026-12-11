@@ -19,20 +19,34 @@ from pytest_mock import MockerFixture
 
 from cli.main import main
 from logs import LOGGER_NAME
+from s3_sync import S3SyncConfig, S3SyncResult
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR, run_config_file
 
 _CLI_LOGGER = f"{LOGGER_NAME}.cli"
 
 
-def _config(tmp_path: Path, transfer: bool = True) -> Path:
+_URI = "s3://ufs-chem/assay-logs"
+
+
+def _config(
+    tmp_path: Path,
+    transfer: bool = True,
+    s3: dict[str, object] | None = None,
+    git_max_mb: float | None = 25.0,
+) -> Path:
     data: dict[str, object] = {
         "extends": str(TEMPLATES_DIR / "gaea-c7.yaml"),
         "root_dir": str(tmp_path / "root"),
         "selected_applications": ["catchem"],
         "selected_stages": ["source", "build", "test"],
     }
+    destinations: dict[str, object] = {}
     if transfer:
-        data["transfer"] = {"git": {"dir": str(tmp_path / "transfer")}}
+        destinations["git"] = {"dir": str(tmp_path / "transfer"), "max_mb": git_max_mb}
+    if s3 is not None:
+        destinations["s3"] = {"uri": _URI, **s3}
+    if destinations:
+        data["transfer"] = destinations
     path = tmp_path / "c7.local.yaml"
     path.write_text(yaml.safe_dump(data, sort_keys=False))
     return path
@@ -65,11 +79,15 @@ def _git(mocker: MockerFixture, failing: str | None = None) -> MagicMock:
 
 
 def _transfer(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, *args: str
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    *args: str,
+    config: Path | None = None,
 ) -> tuple[int, list[str]]:
     caplog.clear()
+    config = config or _config(tmp_path)
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        code = main(["transfer", f"--config-file={_config(tmp_path)}", *args])
+        code = main(["transfer", f"--config-file={config}", *args])
     return code, [r.getMessage() for r in caplog.records if r.name == _CLI_LOGGER]
 
 
@@ -291,7 +309,11 @@ def test_without_a_destination_nothing_happens(
         code = main(["transfer", f"--config-file={_config(tmp_path, transfer=False)}"])
     assert code == 1
     git.assert_not_called()
-    assert any("transfer.git.dir" in r.getMessage() for r in caplog.records)
+    assert any(
+        r.getMessage()
+        == "transfer: no destination configured: set transfer.git.dir or transfer.s3.uri"
+        for r in caplog.records
+    )
 
 
 def test_a_root_without_a_run_is_refused(
@@ -532,3 +554,224 @@ def test_to_an_unconfigured_destination_is_an_error(
     git.assert_not_called()
     messages = [r.getMessage() for r in caplog.records if r.name == _CLI_LOGGER]
     assert messages[-1] == "transfer: --to git: transfer.git.dir is not set"
+
+
+# ── the S3 destination beside git ────────────────────────────────────────────
+
+
+class _Bucket:
+    """A stand-in for `aws s3 sync` on one prefix: dry-run downloads list
+    the keys it holds, uploads add the payload's name and keep its bytes."""
+
+    def __init__(self, mocker: MockerFixture, *keys: str) -> None:
+        self.keys = set(keys)
+        self.uploads: list[bytes] = []
+        self.reach = mocker.patch("transfer.s3.check_reachable")
+        mocker.patch("transfer.s3.sync", side_effect=self._sync)
+
+    def _sync(self, config: S3SyncConfig) -> S3SyncResult:
+        if isinstance(config.source, Path):  # an upload of the one payload
+            (name,) = config.include
+            self.uploads.append((config.source / name).read_bytes())
+            self.keys.add(name)
+            output = ""
+        else:  # a dry-run listing
+            output = "".join(
+                f"(dryrun) download: {_URI}/{key} to {config.destination}/{key}\n"
+                for key in sorted(self.keys)
+                if key in config.include
+            )
+        return S3SyncResult(
+            argv=config.argv, returncode=0, output=output, dry_run=config.dry_run
+        )
+
+
+@pytest.mark.usefixtures("root")
+def test_the_same_payload_goes_to_git_and_s3(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    git, bucket = _git(mocker), _Bucket(mocker)
+    code, messages = _transfer(
+        tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={})
+    )
+    assert code == 0
+    assert [c.args[0][1] for c in git.call_args_list] == [
+        "pull",
+        "add",
+        "commit",
+        "push",
+    ]
+    archive = tmp_path / "transfer" / "assay-x.zip"
+    assert bucket.uploads == [archive.read_bytes()]
+    assert any(
+        m.startswith(f"transfer: s3: delivered {_URI}/assay-x.zip (") for m in messages
+    )
+    bucket.reach.assert_called_with(_URI)
+
+
+@pytest.mark.usefixtures("root")
+def test_to_s3_leaves_git_alone(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    git, bucket = _git(mocker), _Bucket(mocker)
+    code, _ = _transfer(
+        tmp_path, caplog, "--name=assay-x", "--to=s3", config=_config(tmp_path, s3={})
+    )
+    assert code == 0
+    git.assert_not_called()
+    assert len(bucket.uploads) == 1
+    assert not any((tmp_path / "transfer").iterdir())
+
+
+@pytest.mark.usefixtures("root")
+def test_s3_alone_needs_no_git_directory(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    git, bucket = _git(mocker), _Bucket(mocker)
+    config = _config(tmp_path, transfer=False, s3={})
+    code, _ = _transfer(tmp_path, caplog, "--name=assay-x", config=config)
+    assert code == 0
+    git.assert_not_called()
+    assert bucket.keys == {"assay-x.zip"}
+
+
+@pytest.mark.usefixtures("root")
+def test_each_destination_has_its_own_limit(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Over git's limit, within S3's: S3 gets it, git does not, and the exit
+    # status says a destination was missed.
+    git, bucket = _git(mocker), _Bucket(mocker)
+    config = _config(tmp_path, s3={}, git_max_mb=0.000001)
+    code, messages = _transfer(tmp_path, caplog, "--name=assay-x", config=config)
+    assert code == 1
+    assert [c.args[0][1] for c in git.call_args_list] == ["pull"]
+    assert not any((tmp_path / "transfer").iterdir())
+    assert len(bucket.uploads) == 1
+    assert any("over transfer.git.max_mb" in m for m in messages)
+    assert messages[-1] == "transfer: not delivered to: git"
+    # And the other way round.
+    _git(mocker)
+    bucket = _Bucket(mocker)
+    config = _config(tmp_path, s3={"max_mb": 0.000001})
+    code, messages = _transfer(tmp_path, caplog, "--name=assay-y", config=config)
+    assert code == 1
+    assert bucket.uploads == []
+    assert (tmp_path / "transfer" / "assay-y.zip").is_file()
+    assert any("over transfer.s3.max_mb" in m for m in messages)
+    assert messages[-1] == "transfer: not delivered to: s3"
+
+
+@pytest.mark.usefixtures("root")
+def test_an_unreachable_bucket_still_lets_git_deliver(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    _git(mocker)
+    _Bucket(mocker)
+    mocker.patch(
+        "transfer.s3.check_reachable",
+        side_effect=ConnectionError("cannot reach ufs-chem.s3.amazonaws.com:443"),
+    )
+    code, messages = _transfer(
+        tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={})
+    )
+    assert code == 1
+    assert (tmp_path / "transfer" / "assay-x.zip").is_file()
+    assert "transfer: s3: cannot reach ufs-chem.s3.amazonaws.com:443" in messages
+    assert messages[-1] == "transfer: not delivered to: s3"
+
+
+@pytest.mark.usefixtures("root")
+def test_a_name_taken_in_s3_stops_everything(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    git, bucket = _git(mocker), _Bucket(mocker, "assay-x.zip")
+    code, messages = _transfer(
+        tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={})
+    )
+    assert code == 1
+    assert [c.args[0][1] for c in git.call_args_list] == ["pull"]
+    assert bucket.uploads == []
+    assert messages[-1] == (
+        f"transfer: s3: {_URI}/assay-x.zip already exists: pass another --name"
+    )
+
+
+@pytest.mark.usefixtures("root")
+def test_a_listing_that_fails_skips_s3_only(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    _git(mocker)
+    mocker.patch("transfer.s3.check_reachable")
+    mocker.patch(
+        "transfer.s3.sync",
+        side_effect=subprocess.CalledProcessError(
+            255, ["aws"], output="Unable to locate credentials\n"
+        ),
+    )
+    code, messages = _transfer(
+        tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={})
+    )
+    assert code == 1
+    assert (tmp_path / "transfer" / "assay-x.zip").is_file()
+    assert any(
+        m.startswith(f"transfer: s3: cannot check {_URI}/assay-x.zip") for m in messages
+    )
+    assert messages[-1] == "transfer: not delivered to: s3"
+
+
+@pytest.mark.usefixtures("root")
+def test_a_failed_listing_with_no_other_destination_archives_nothing(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    mocker.patch("transfer.s3.check_reachable")
+    mocker.patch(
+        "transfer.s3.sync", side_effect=FileNotFoundError("'aws' not found on PATH")
+    )
+    config = _config(tmp_path, transfer=False, s3={})
+    code, messages = _transfer(tmp_path, caplog, "--name=assay-x", config=config)
+    assert code == 1
+    assert messages[-1] == "transfer: nothing archived: no destination is ready"
+
+
+@pytest.mark.usefixtures("root")
+def test_a_dry_run_plans_both_destinations(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    git, bucket = _git(mocker), _Bucket(mocker)
+    code, messages = _transfer(
+        tmp_path,
+        caplog,
+        "--name=assay-x",
+        "--dry-run",
+        config=_config(tmp_path, s3={"profile": "assay"}),
+    )
+    assert code == 0
+    git.assert_not_called()
+    assert bucket.uploads == []
+    assert (
+        f"dry run: s3: would upload assay-x.zip as {_URI}/assay-x.zip (aws profile assay)"
+        in messages
+    )
+    assert "dry run: s3: transfer.s3.max_mb limit: 1024.0 MiB" in messages
+    assert "dry run: git: would run `git push`" in messages
+
+
+@pytest.mark.usefixtures("root")
+def test_a_dry_run_reports_a_check_that_failed(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    git = _git(mocker)
+    reach = mocker.patch("transfer.s3.check_reachable")
+    mocker.patch(
+        "transfer.s3.sync", side_effect=FileNotFoundError("'aws' not found on PATH")
+    )
+    code, messages = _transfer(
+        tmp_path, caplog, "--name=assay-x", "--dry-run", config=_config(tmp_path, s3={})
+    )
+    assert code == 1
+    git.assert_not_called()
+    reach.assert_not_called()  # a dry run prepares nothing
+    assert "dry run: git: would run `git push`" in messages
+    assert not any(m.startswith("dry run: s3:") for m in messages)
+    assert messages[-1] == "transfer: not delivered to: s3"

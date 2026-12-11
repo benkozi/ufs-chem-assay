@@ -17,6 +17,10 @@ platform: gaea-c7
 transfer:  # where `ufs-chem-assay transfer` delivers the payload; transfer.git.dir goes in your *.local.yaml
   git:
     max_mb: 25.0  # compressed payload guard in MiB (null disables); protects the transfer git repo
+    # s3: the shared S3 home of payloads; uncomment (here or in your *.local.yaml) to deliver there too
+    # s3:
+    #   uri: s3://ufs-chem/assay-logs
+    #   max_mb: 1024.0  # compressed payload guard in MiB (null disables)
 toolchains:
   oneapi:
     modulefile: ufs_gaeac7.oneapi  # loaded by tests/rt.sh from the ufs-weather-model checkout

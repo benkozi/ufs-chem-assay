@@ -143,7 +143,9 @@ It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` dire
 | `usage: ops/assay-run.sh <run config yaml>` | The bootstrap takes exactly one argument, the file. |
 | `no such file ... ops/env.sh` | You ran the old bootstrap: `git pull` once by hand (above). |
 | `...: extends ..., which does not exist` | `extends:` is relative to the harness checkout: `config/gaea-c7.yaml`. |
-| `transfer: no destination configured: set transfer.git.dir` | Add `transfer: {git: {dir: ...}}` to your file. |
+| `transfer: no destination configured: set transfer.git.dir or transfer.s3.uri` | Add `transfer: {git: {dir: ...}}` (or `s3: {uri: ...}`) to your file. |
+| `transfer: s3: cannot reach <bucket>.s3.amazonaws.com:443` | No route to S3 from this node; git still got the payload. Transfer from a node with one, or `--to git`. |
+| `transfer: s3: cannot check s3://...: aws s3 sync exited 255: Unable to locate credentials` | Configure AWS credentials (or `transfer.s3.profile`); `--to git` meanwhile. |
 | `... transfer_dir ... Extra inputs are not permitted` | The key moved: `transfer_dir: X` is now `transfer:` / `git:` / `dir: X`. |
 | `transfer: git: ... already exists: pass another --name` | Two transfers in one minute, or a reused name. |
 | uv downloads into `$HOME` | It was called as plain `uv run`, not `ops/assay`: on C7, always `ops/assay`. |

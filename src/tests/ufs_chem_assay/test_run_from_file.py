@@ -120,7 +120,8 @@ def test_the_effective_config_reruns_the_same_run(
     assert _effective(tmp_path) == first
     assert _scripts(tmp_path) == scripts
     assert first["transfer"] == {
-        "git": {"dir": str(tmp_path / "transfer"), "max_mb": 25.0}
+        "git": {"dir": str(tmp_path / "transfer"), "max_mb": 25.0},
+        "s3": {"uri": None, "max_mb": 1024.0, "profile": None},
     }
 
 
