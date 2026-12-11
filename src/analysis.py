@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import TypedDict
+from typing import TypedDict, cast
 
 import dask.array as dsa
 import numpy as np
@@ -80,7 +80,7 @@ def _file_time(ds: xr.Dataset) -> datetime | None:
     value = np.asarray(ds["time"].values).ravel()[0]
     if not np.issubdtype(np.asarray(value).dtype, np.datetime64):
         return None
-    return pd.Timestamp(value).to_pydatetime()
+    return pd.Timestamp(cast(np.datetime64, value)).to_pydatetime()
 
 
 class _TimeFields(TypedDict):
