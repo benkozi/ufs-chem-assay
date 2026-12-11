@@ -135,12 +135,13 @@ def generate_rt_conf(
     targets: Sequence[str],
     compiler: str,
     compile_args: Sequence[str] = (),
-    test_vars: Mapping[str, str] = {},
+    test_vars: Mapping[str, str] | None = None,
     variant: str | None = None,
 ) -> GeneratedRtConf:
     """Filter `source_rt_conf` to only the `COMPILE` and `RUN` lines needed for
     `targets` under `compiler`, optionally appending `compile_args` and wrapping
     `RUN` targets to apply `test_vars`."""
+    resolved_test_vars = test_vars or {}
     wanted = set(targets)
     found: set[str] = set()
     output_lines: list[str] = []
@@ -182,10 +183,10 @@ def generate_rt_conf(
                 output_lines.append(current_compile_line)
                 compile_ids.append(current_compile_id)
                 compile_emitted = True
-            if test_vars:
+            if resolved_test_vars:
                 eff_name = _wrapper_name(target, variant)
                 output_lines.append(_rewrite_run_name(stripped, eff_name))
-                wrapper_files[eff_name] = _render_wrapper(target, test_vars)
+                wrapper_files[eff_name] = _render_wrapper(target, resolved_test_vars)
             else:
                 eff_name = target
                 output_lines.append(stripped)

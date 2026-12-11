@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+from applications.ufs_weather_model.cli import UfsWeatherModelRunSection, WmCompiler
 from applications.ufs_weather_model.rt_conf import (
     WmRunManifest,
     generate_rt_conf,
@@ -82,7 +82,19 @@ def handler(args: argparse.Namespace) -> int:
         logger.error("prepare-wm-rt: %s not found", rt_conf_src)
         return 1
 
-    compiler = section.compiler or variant.toolchain or "oneapi"
+    raw_compiler = section.compiler or variant.toolchain or WmCompiler.ONEAPI
+    try:
+        compiler = WmCompiler(raw_compiler)
+    except ValueError:
+        valid = ", ".join(c.value for c in WmCompiler)
+        logger.error(
+            "prepare-wm-rt: unsupported compiler %r (must be one of %s); "
+            "set applications.ufs-weather-model.compiler explicitly for custom "
+            "toolchain names",
+            raw_compiler,
+            valid,
+        )
+        return 1
     try:
         generated = generate_rt_conf(
             rt_conf_src.read_text(),

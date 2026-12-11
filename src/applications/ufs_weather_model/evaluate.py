@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
-from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+from applications.ufs_weather_model.cli import UfsWeatherModelRunSection, WmCompiler
 from applications.ufs_weather_model.rt_conf import WmRunManifest
 from benchmarks import SlurmAccounting, slurm_accounting
 from logs import get_logger
@@ -26,39 +26,66 @@ logger = get_logger("wm_eval")
 
 AccountingFn = Callable[..., SlurmAccounting | None]
 
-_PLATFORM_MACHINE: dict[Platform, str] = {
-    Platform.URSA: "ursa",
-    Platform.GAEA_C6: "gaeac6",
-    Platform.GAEA_C7: "gaeac7",
-}
 
-_COMPILE_LINE = re.compile(
-    r"^(PASS|FAILED[^-]*?)\s+--\s+COMPILE\s+'([^']+)'\s+\[([^\]]+)\](.*)$"
-)
-_TEST_LINE = re.compile(
-    r"^(PASS|FAILED[^-]*?)\s+--\s+TEST\s+'([^']+)'\s+\[([^\]]+)\]\(([^)]*)\)$"
-)
-_JOB_ID_RE = re.compile(r"rt_utils\.sh:\s+Submitted Job\.\s+ID is (\d+)\.")
-_MEM_MB_RE = re.compile(r"(\d+(?:\.\d+)?)\s*MB")
+class WmEvalConventions(StrictModel):
+    """Fixed parsing patterns, platform IDs, and artifact rules for WM evaluation."""
 
-_DIAGNOSTIC_PATTERNS = (
-    "The total amount of wall time",
-    "The maximum resident set size",
-    "PASS",
-    "FAILED",
-    "NOT IDENTICAL",
-    "MISSING baseline",
-)
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
-_RUN_ARTIFACT_FILES = (
-    "out",
-    "err",
-    "job_card",
-    "ufs.configure",
-    "fd_ufs.yaml",
-    "ESMF_Profile.summary",
-)
-_FAILURE_TAIL_LINES = 40
+    platform_machine: dict[Platform, str] = Field(
+        default_factory=lambda: {
+            Platform.URSA: "ursa",
+            Platform.GAEA_C6: "gaeac6",
+            Platform.GAEA_C7: "gaeac7",
+        },
+        description="Mapping from harness Platform enum to rt.sh MACHINE_ID",
+    )
+    compile_line_pattern: str = Field(
+        default=r"^(PASS|FAILED[^-]*?)\s+--\s+COMPILE\s+'([^']+)'\s+\[([^\]]+)\](.*)$",
+        description="Regex matching COMPILE verdict lines in RegressionTests_*.log",
+    )
+    test_line_pattern: str = Field(
+        default=r"^(PASS|FAILED[^-]*?)\s+--\s+TEST\s+'([^']+)'\s+\[([^\]]+)\]\(([^)]*)\)$",
+        description="Regex matching TEST verdict lines in RegressionTests_*.log",
+    )
+    job_id_pattern: str = Field(
+        default=r"rt_utils\.sh:\s+Submitted Job\.\s+ID is (\d+)\.",
+        description="Regex matching Slurm job IDs submitted by rt_utils.sh",
+    )
+    mem_mb_pattern: str = Field(
+        default=r"(\d+(?:\.\d+)?)\s*MB",
+        description="Regex matching reported peak memory in MB in RegressionTests_*.log",
+    )
+    diagnostic_patterns: tuple[str, ...] = Field(
+        default=(
+            "The total amount of wall time",
+            "The maximum resident set size",
+            "PASS",
+            "FAILED",
+            "NOT IDENTICAL",
+            "MISSING baseline",
+        ),
+        description="Substrings captured from rt_*.log and run out files into JUnit system-out",
+    )
+    run_artifact_files: tuple[str, ...] = Field(
+        default=(
+            "out",
+            "err",
+            "job_card",
+            "ufs.configure",
+            "fd_ufs.yaml",
+            "ESMF_Profile.summary",
+        ),
+        description="Curated per-target run files staged into <tests_root>/wm-artifacts/",
+    )
+    failure_tail_lines: int = Field(
+        default=40,
+        gt=0,
+        description="Maximum number of diagnostic tail lines captured for a failed target",
+    )
+
+
+WM_EVAL_CONVENTIONS = WmEvalConventions()
 
 
 class WmJobAccounting(StrictModel):
@@ -167,7 +194,7 @@ def _parse_mmss(text: str) -> float | None:
 
 
 def _parse_mem_mb(text: str) -> float | None:
-    match = _MEM_MB_RE.search(text)
+    match = re.search(WM_EVAL_CONVENTIONS.mem_mb_pattern, text)
     return float(match.group(1)) if match else None
 
 
@@ -197,20 +224,22 @@ def _resolve_rundir(checkout: Path, tests_root: Path) -> Path | None:
     return None
 
 
-def _find_regression_log(checkout: Path, machine: str) -> Path | None:
+def _find_regression_log(
+    checkout: Path, machine: str, *, skip_baseline: bool
+) -> Path | None:
     logs_dir = checkout / "tests" / "logs"
-    exact = logs_dir / f"RegressionTests_{machine}.log"
-    if exact.is_file():
-        return exact
-    candidates = sorted(
-        logs_dir.glob("RegressionTests_*.log"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
+    filename = (
+        f"RegressionTests_weekly_{machine}.log"
+        if skip_baseline
+        else f"RegressionTests_{machine}.log"
     )
-    return candidates[0] if candidates else None
+    exact = logs_dir / filename
+    return exact if exact.is_file() else None
 
 
-def _tail_lines(path: Path, limit: int = _FAILURE_TAIL_LINES) -> list[str]:
+def _tail_lines(
+    path: Path, limit: int = WM_EVAL_CONVENTIONS.failure_tail_lines
+) -> list[str]:
     if not path.is_file():
         return []
     lines = [
@@ -246,9 +275,9 @@ def _failure_tail(
         if tail:
             out.append(f"--- {path.name} ---")
             out.extend(tail)
-            if len(out) >= _FAILURE_TAIL_LINES:
+            if len(out) >= WM_EVAL_CONVENTIONS.failure_tail_lines:
                 break
-    return out[:_FAILURE_TAIL_LINES]
+    return out[: WM_EVAL_CONVENTIONS.failure_tail_lines]
 
 
 def _diagnostic_lines(
@@ -264,7 +293,7 @@ def _diagnostic_lines(
         for line in src.read_text(errors="replace").splitlines():
             stripped = line.strip()
             if (
-                any(pat in stripped for pat in _DIAGNOSTIC_PATTERNS)
+                any(pat in stripped for pat in WM_EVAL_CONVENTIONS.diagnostic_patterns)
                 and stripped not in found
             ):
                 found.append(stripped)
@@ -282,25 +311,40 @@ def _collect_jobs(
     platform: Platform,
     compile_count: int,
     accounting_fn: AccountingFn,
+    *,
+    compile_only: bool = False,
 ) -> tuple[list[WmJobAccounting], SlurmAccounting | None]:
     out_path = tests_root / f"{CONVENTIONS.tests_stem}.out"
     out_text = out_path.read_text(errors="replace") if out_path.is_file() else ""
-    job_ids = list(dict.fromkeys(_JOB_ID_RE.findall(out_text)))
+    job_ids = list(
+        dict.fromkeys(re.findall(WM_EVAL_CONVENTIONS.job_id_pattern, out_text))
+    )
     if not job_ids:
         return [], None
 
     jobs: list[WmJobAccounting] = []
     raw_accts: list[SlurmAccounting] = []
     for idx, job_id in enumerate(job_ids):
-        role: Literal["compile", "test"] = (
-            "compile" if idx < max(compile_count, 1) and len(job_ids) > 1 else "test"
-        )
-        if compile_count > 0 and idx < compile_count:
-            role = "compile"
-        elif compile_count > 0:
+        if (
+            compile_only
+            or (compile_count > 0 and idx < compile_count)
+            or (compile_count == 0 and idx == 0)
+        ):
+            role: Literal["compile", "test"] = "compile"
+        else:
             role = "test"
         cluster = _cluster_for(platform, role)
         acct = accounting_fn(job_id, clusters=cluster)
+        if acct is None and platform is Platform.GAEA_C7:
+            alt_role: Literal["compile", "test"] = (
+                "test" if role == "compile" else "compile"
+            )
+            alt_cluster = _cluster_for(platform, alt_role)
+            alt_acct = accounting_fn(job_id, clusters=alt_cluster)
+            if alt_acct is not None:
+                acct = alt_acct
+                role = alt_role
+                cluster = alt_cluster
         if acct is not None:
             raw_accts.append(acct)
         jobs.append(
@@ -323,6 +367,10 @@ def _collect_jobs(
     queue_vals = [a.queue_s for a in raw_accts if a.queue_s is not None]
     rss_vals = [a.max_rss_kb for a in raw_accts if a.max_rss_kb is not None]
     last = raw_accts[-1]
+    non_completed = next(
+        (a.state for a in raw_accts if a.state is not None and a.state != "COMPLETED"),
+        None,
+    )
     rollup = SlurmAccounting(
         job_id=",".join(job_ids),
         submit=raw_accts[0].submit,
@@ -331,7 +379,7 @@ def _collect_jobs(
         elapsed_s=sum(elapsed_vals) if elapsed_vals else None,
         queue_s=sum(queue_vals) if queue_vals else None,
         max_rss_kb=max(rss_vals) if rss_vals else None,
-        state=last.state,
+        state=non_completed if non_completed is not None else last.state,
         exit_code=max((a.exit_code or 0) for a in raw_accts),
     )
     return jobs, rollup
@@ -426,47 +474,82 @@ def _stage_artifacts(
             tdir = rundir / tid
             if not tdir.is_dir():
                 continue
-            for fname in _RUN_ARTIFACT_FILES:
+            for fname in WM_EVAL_CONVENTIONS.run_artifact_files:
                 _copy_if_file(tdir / fname, art_root / tid / fname, art_root, staged)
             for pet_log in sorted(tdir.glob("PET*.ESMF_LogFile")):
                 _copy_if_file(pet_log, art_root / tid / pet_log.name, art_root, staged)
     return staged
 
 
-def evaluate_wm_run(
-    *,
-    checkout: Path,
-    tests_root: Path,
-    platform: Platform,
-    section: UfsWeatherModelRunSection,
-    exit_status: int,
-    accounting_fn: AccountingFn | None = None,
-) -> WmEvaluationResult:
-    """Parse `rt.sh` results, query Slurm accounting, write `tests.xml`, and
-    stage curated artifacts under `<tests_root>/wm-artifacts/`."""
-    machine = _PLATFORM_MACHINE.get(platform, platform.value)
-    manifest = _read_manifest(tests_root)
-    rundir = _resolve_rundir(checkout, tests_root)
-    reg_log = _find_regression_log(checkout, machine)
+class WmRunEvaluator:
+    """Evaluates a completed `ufs-weather-model` `tests/rt.sh` run into JUnit
+    XML, Slurm accounting rollup, and curated `<tests_root>/wm-artifacts/`."""
 
-    compiler = (
-        manifest.compiler if manifest is not None else (section.compiler or "oneapi")
-    )
-    expected_compiles = manifest.compile_ids if manifest is not None else []
-    if manifest is not None:
-        expected_tests = [
-            f"{manifest.run_names.get(t, t)}_{compiler}" for t in manifest.targets
-        ]
-    else:
-        expected_tests = [f"{t}_{compiler}" for t in section.targets]
+    def __init__(
+        self,
+        *,
+        checkout: Path,
+        tests_root: Path,
+        platform: Platform,
+        section: UfsWeatherModelRunSection,
+        exit_status: int,
+        accounting_fn: AccountingFn | None = None,
+    ) -> None:
+        self._checkout = checkout
+        self._tests_root = tests_root
+        self._platform = platform
+        self._section = section
+        self._exit_status = exit_status
+        self._accounting_fn = (
+            slurm_accounting if accounting_fn is None else accounting_fn
+        )
+        self._machine = WM_EVAL_CONVENTIONS.platform_machine.get(
+            platform, platform.value
+        )
+        self._manifest = _read_manifest(tests_root)
+        self._rundir = _resolve_rundir(checkout, tests_root)
+        self._skip_baseline = (
+            self._manifest.skip_baseline
+            if self._manifest is not None
+            else section.skip_baseline
+        )
+        self._compile_only = (
+            self._manifest.compile_only
+            if self._manifest is not None
+            else section.compile_only
+        )
+        self._reg_log = _find_regression_log(
+            checkout, self._machine, skip_baseline=self._skip_baseline
+        )
 
-    compiles_by_name: dict[str, WmTargetVerdict] = {}
-    tests_by_name: dict[str, WmTargetVerdict] = {}
+    def _expected_targets(self) -> tuple[list[str], list[str]]:
+        compiler = (
+            self._manifest.compiler
+            if self._manifest is not None
+            else (self._section.compiler or WmCompiler.ONEAPI)
+        )
+        if self._manifest is not None:
+            expected_compiles = list(self._manifest.compile_ids)
+            expected_tests = [
+                f"{self._manifest.run_names.get(t, t)}_{compiler}"
+                for t in self._manifest.targets
+            ]
+        else:
+            expected_compiles = []
+            expected_tests = [f"{t}_{compiler}" for t in self._section.targets]
+        return expected_compiles, expected_tests
 
-    if reg_log is not None:
-        for raw_line in reg_log.read_text(errors="replace").splitlines():
+    def _parse_regression_log(
+        self,
+    ) -> tuple[dict[str, WmTargetVerdict], dict[str, WmTargetVerdict]]:
+        compiles_by_name: dict[str, WmTargetVerdict] = {}
+        tests_by_name: dict[str, WmTargetVerdict] = {}
+        if self._reg_log is None:
+            return compiles_by_name, tests_by_name
+
+        for raw_line in self._reg_log.read_text(errors="replace").splitlines():
             stripped = raw_line.strip()
-            cm = _COMPILE_LINE.match(stripped)
+            cm = re.match(WM_EVAL_CONVENTIONS.compile_line_pattern, stripped)
             if cm:
                 status, name, times_str, _ = cm.groups()
                 passed = status.strip() == "PASS"
@@ -479,11 +562,13 @@ def evaluate_wm_run(
                     failure_detail=(
                         []
                         if passed
-                        else _failure_tail(checkout, rundir, machine, name, "compile")
+                        else _failure_tail(
+                            self._checkout, self._rundir, self._machine, name, "compile"
+                        )
                     ),
                 )
                 continue
-            tm = _TEST_LINE.match(stripped)
+            tm = re.match(WM_EVAL_CONVENTIONS.test_line_pattern, stripped)
             if tm:
                 status, name, times_str, mem_str = tm.groups()
                 passed = status.strip() == "PASS"
@@ -497,93 +582,155 @@ def evaluate_wm_run(
                     failure_detail=(
                         []
                         if passed
-                        else _failure_tail(checkout, rundir, machine, name, "test")
+                        else _failure_tail(
+                            self._checkout, self._rundir, self._machine, name, "test"
+                        )
                     ),
                 )
+        return compiles_by_name, tests_by_name
 
-    for cid in expected_compiles:
-        if cid not in compiles_by_name:
-            compiles_by_name[cid] = WmTargetVerdict(
-                name=cid,
-                role="compile",
-                passed=False,
-                status="FAILED: MISSING COMPILE VERDICT",
-                failure_detail=_failure_tail(checkout, rundir, machine, cid, "compile"),
-            )
-
-    if not section.compile_only:
-        for tid in expected_tests:
-            if tid not in tests_by_name:
-                tests_by_name[tid] = WmTargetVerdict(
-                    name=tid,
-                    role="test",
+    def _fill_missing_verdicts(
+        self,
+        compiles_by_name: dict[str, WmTargetVerdict],
+        tests_by_name: dict[str, WmTargetVerdict],
+        expected_compiles: list[str],
+        expected_tests: list[str],
+    ) -> tuple[list[WmTargetVerdict], list[WmTargetVerdict]]:
+        for cid in expected_compiles:
+            if cid not in compiles_by_name:
+                compiles_by_name[cid] = WmTargetVerdict(
+                    name=cid,
+                    role="compile",
                     passed=False,
-                    status="FAILED: MISSING TEST VERDICT",
+                    status="FAILED: MISSING COMPILE VERDICT",
                     failure_detail=_failure_tail(
-                        checkout, rundir, machine, tid, "test"
+                        self._checkout, self._rundir, self._machine, cid, "compile"
                     ),
                 )
+        if not self._compile_only:
+            for tid in expected_tests:
+                if tid not in tests_by_name:
+                    tests_by_name[tid] = WmTargetVerdict(
+                        name=tid,
+                        role="test",
+                        passed=False,
+                        status="FAILED: MISSING TEST VERDICT",
+                        failure_detail=_failure_tail(
+                            self._checkout, self._rundir, self._machine, tid, "test"
+                        ),
+                    )
+        return list(compiles_by_name.values()), list(tests_by_name.values())
 
-    compiles = list(compiles_by_name.values())
-    tests = list(tests_by_name.values())
-    compile_ids = list(dict.fromkeys([*expected_compiles, *(c.name for c in compiles)]))
-    test_run_ids = list(dict.fromkeys([*expected_tests, *(t.name for t in tests)]))
+    def _resolve_accounting(
+        self, compile_ids: list[str], tests: list[WmTargetVerdict]
+    ) -> tuple[list[WmJobAccounting], SlurmAccounting | None]:
+        jobs, rollup = _collect_jobs(
+            self._tests_root,
+            self._platform,
+            len(compile_ids),
+            self._accounting_fn,
+            compile_only=self._compile_only,
+        )
+        if rollup is None:
+            reported_mems = [
+                t.reported_mem_mb for t in tests if t.reported_mem_mb is not None
+            ]
+            if reported_mems:
+                rollup = SlurmAccounting(
+                    job_id="",
+                    submit=None,
+                    start=None,
+                    end=None,
+                    elapsed_s=None,
+                    queue_s=None,
+                    max_rss_kb=int(max(reported_mems) * 1024),
+                    state=None,
+                    exit_code=self._exit_status,
+                )
+        return jobs, rollup
 
-    query_accounting = slurm_accounting if accounting_fn is None else accounting_fn
-    jobs, rollup = _collect_jobs(
-        tests_root, platform, len(compile_ids), query_accounting
-    )
-    if rollup is None:
-        reported_mems = [
-            t.reported_mem_mb for t in tests if t.reported_mem_mb is not None
-        ]
-        if reported_mems:
-            rollup = SlurmAccounting(
-                job_id="",
-                submit=None,
-                start=None,
-                end=None,
-                elapsed_s=None,
-                queue_s=None,
-                max_rss_kb=int(max(reported_mems) * 1024),
-                state=None,
-                exit_code=exit_status,
-            )
+    def _write_summary(
+        self,
+        compiles: list[WmTargetVerdict],
+        tests: list[WmTargetVerdict],
+        jobs: list[WmJobAccounting],
+        staged: list[str],
+        evaluated_status: int,
+    ) -> WmRunSummary:
+        summary = WmRunSummary(
+            machine=self._machine,
+            rt_exit_status=self._exit_status,
+            evaluated_exit_status=evaluated_status,
+            rundir_root=str(self._rundir) if self._rundir is not None else None,
+            regression_log=self._reg_log.name if self._reg_log is not None else None,
+            compiles=compiles,
+            tests=tests,
+            jobs=jobs,
+            staged_artifacts=["wm-summary.yaml", *staged],
+        )
+        summary_path = self._tests_root / "wm-artifacts" / "wm-summary.yaml"
+        summary_path.write_text(
+            yaml.safe_dump(summary.model_dump(mode="json"), sort_keys=False)
+        )
+        return summary
 
-    all_passed = (
-        exit_status == 0
-        and all(c.passed for c in compiles)
-        and (section.compile_only or all(t.passed for t in tests))
-        and bool(compiles or tests)
-    )
-    evaluated_status = 0 if all_passed else (exit_status or 1)
+    def evaluate(self) -> WmEvaluationResult:
+        """Run full post-run evaluation and return `WmEvaluationResult`."""
+        expected_compiles, expected_tests = self._expected_targets()
+        compiles_by_name, tests_by_name = self._parse_regression_log()
+        compiles, tests = self._fill_missing_verdicts(
+            compiles_by_name, tests_by_name, expected_compiles, expected_tests
+        )
+        compile_ids = list(
+            dict.fromkeys([*expected_compiles, *(c.name for c in compiles)])
+        )
+        test_run_ids = list(dict.fromkeys([*expected_tests, *(t.name for t in tests)]))
 
-    junit_path = tests_root / f"{CONVENTIONS.tests_stem}.xml"
-    _write_junit(junit_path, compiles, tests, checkout, rundir, machine)
+        jobs, rollup = self._resolve_accounting(compile_ids, tests)
+        all_passed = (
+            self._exit_status == 0
+            and all(c.passed for c in compiles)
+            and (self._compile_only or all(t.passed for t in tests))
+            and bool(compiles or tests)
+        )
+        evaluated_status = 0 if all_passed else (self._exit_status or 1)
 
-    staged = _stage_artifacts(tests_root, rundir, reg_log, compile_ids, test_run_ids)
-    summary = WmRunSummary(
-        machine=machine,
-        rt_exit_status=exit_status,
-        evaluated_exit_status=evaluated_status,
-        rundir_root=str(rundir) if rundir is not None else None,
-        regression_log=reg_log.name if reg_log is not None else None,
-        compiles=compiles,
-        tests=tests,
-        jobs=jobs,
-        staged_artifacts=["wm-summary.yaml", *staged],
-    )
-    summary_path = tests_root / "wm-artifacts" / "wm-summary.yaml"
-    summary_path.write_text(
-        yaml.safe_dump(summary.model_dump(mode="json"), sort_keys=False)
-    )
-    logger.info(
-        "wm evaluation: %d compile(s), %d test(s), exit=%d, staged=%d file(s)",
-        len(compiles),
-        len(tests),
-        evaluated_status,
-        len(summary.staged_artifacts),
-    )
-    return WmEvaluationResult(
-        summary=summary, accounting=rollup, exit_status=evaluated_status
-    )
+        junit_path = self._tests_root / f"{CONVENTIONS.tests_stem}.xml"
+        _write_junit(
+            junit_path, compiles, tests, self._checkout, self._rundir, self._machine
+        )
+        staged = _stage_artifacts(
+            self._tests_root, self._rundir, self._reg_log, compile_ids, test_run_ids
+        )
+        summary = self._write_summary(compiles, tests, jobs, staged, evaluated_status)
+        logger.info(
+            "wm evaluation: %d compile(s), %d test(s), exit=%d, staged=%d file(s)",
+            len(compiles),
+            len(tests),
+            evaluated_status,
+            len(summary.staged_artifacts),
+        )
+        return WmEvaluationResult(
+            summary=summary, accounting=rollup, exit_status=evaluated_status
+        )
+
+
+def evaluate_wm_run(
+    *,
+    checkout: Path,
+    tests_root: Path,
+    platform: Platform,
+    section: UfsWeatherModelRunSection,
+    exit_status: int,
+    accounting_fn: AccountingFn | None = None,
+) -> WmEvaluationResult:
+    """Parse `rt.sh` results, query Slurm accounting, write `tests.xml`, and
+    stage curated artifacts under `<tests_root>/wm-artifacts/`."""
+    return WmRunEvaluator(
+        checkout=checkout,
+        tests_root=tests_root,
+        platform=platform,
+        section=section,
+        exit_status=exit_status,
+        accounting_fn=accounting_fn,
+    ).evaluate()

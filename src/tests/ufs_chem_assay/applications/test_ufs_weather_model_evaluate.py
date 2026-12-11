@@ -81,6 +81,8 @@ def _populate_wm_tree(
     machine: str = "ursa",
     rt_log: str = PASSING_RT_LOG,
     include_profile: bool = True,
+    skip_baseline: bool = False,
+    compile_only: bool = False,
 ) -> tuple[Path, Path, Path]:
     checkout = tmp_path / "oneapi" / "ufs-weather-model"
     logs_dir = checkout / "tests" / "logs"
@@ -132,6 +134,8 @@ def _populate_wm_tree(
                 "targets": ["catchem_control"],
                 "compile_ids": ["catchem_oneapi"],
                 "run_names": {"catchem_control": "catchem_control"},
+                "skip_baseline": skip_baseline,
+                "compile_only": compile_only,
             },
             sort_keys=False,
         )
@@ -351,3 +355,191 @@ def test_evaluate_tests_cli_handles_self_scheduled_wm_under_slurm(
     assert len(rows) == 1
     assert rows[0].max_rss_kb == 4_250_000
     assert rows[0].tests_passed == 2
+
+
+def test_wm_eval_conventions_is_frozen_pydantic_model() -> None:
+    from pydantic import ValidationError
+
+    from applications.ufs_weather_model.evaluate import (
+        WM_EVAL_CONVENTIONS,
+        WmRunEvaluator,
+    )
+
+    assert WmRunEvaluator is not None
+    with pytest.raises(ValidationError):
+        WM_EVAL_CONVENTIONS.failure_tail_lines = 10  # type: ignore[misc]
+
+
+def test_evaluate_wm_run_skip_baseline_reads_weekly_log_over_stale_standard(
+    tmp_path: Path,
+) -> None:
+    from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+    from applications.ufs_weather_model.evaluate import evaluate_wm_run
+
+    checkout, tests_root, _ = _populate_wm_tree(
+        tmp_path, rt_log=PASSING_RT_LOG, skip_baseline=True
+    )
+    # Write a failing weekly log alongside the stale passing standard log.
+    (checkout / "tests" / "logs" / "RegressionTests_weekly_ursa.log").write_text(
+        FAILED_BASELINE_RT_LOG
+    )
+    section = UfsWeatherModelRunSection.model_validate(
+        {
+            "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+            "ref": "feature/cece-nuopc",
+            "targets": ["catchem_control"],
+            "skip_baseline": True,
+            "tests": {"enabled": True},
+        }
+    )
+
+    def fake_sacct(job_id: str, *, clusters: str | None = None) -> SlurmAccounting:
+        _ = clusters
+        return _acct(job_id)
+
+    result = evaluate_wm_run(
+        checkout=checkout,
+        tests_root=tests_root,
+        platform=Platform.URSA,
+        section=section,
+        exit_status=0,
+        accounting_fn=fake_sacct,
+    )
+    assert result.exit_status == 1
+    assert result.summary.regression_log == "RegressionTests_weekly_ursa.log"
+
+
+def test_evaluate_wm_run_skip_baseline_missing_weekly_log_does_not_fallback(
+    tmp_path: Path,
+) -> None:
+    from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+    from applications.ufs_weather_model.evaluate import evaluate_wm_run
+
+    checkout, tests_root, _ = _populate_wm_tree(
+        tmp_path, rt_log=PASSING_RT_LOG, skip_baseline=True
+    )
+    section = UfsWeatherModelRunSection.model_validate(
+        {
+            "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+            "ref": "feature/cece-nuopc",
+            "targets": ["catchem_control"],
+            "skip_baseline": True,
+            "tests": {"enabled": True},
+        }
+    )
+
+    def fake_sacct(job_id: str, *, clusters: str | None = None) -> SlurmAccounting:
+        _ = clusters
+        return _acct(job_id)
+
+    result = evaluate_wm_run(
+        checkout=checkout,
+        tests_root=tests_root,
+        platform=Platform.URSA,
+        section=section,
+        exit_status=0,
+        accounting_fn=fake_sacct,
+    )
+    assert result.exit_status == 1
+    assert result.summary.regression_log is None
+
+
+def test_evaluate_wm_run_rollup_preserves_first_non_completed_state(
+    tmp_path: Path,
+) -> None:
+    from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+    from applications.ufs_weather_model.evaluate import evaluate_wm_run
+
+    checkout, tests_root, _ = _populate_wm_tree(tmp_path)
+    section = UfsWeatherModelRunSection.model_validate(
+        {
+            "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+            "ref": "feature/cece-nuopc",
+            "targets": ["catchem_control"],
+            "tests": {"enabled": True},
+        }
+    )
+
+    def fake_sacct(job_id: str, *, clusters: str | None = None) -> SlurmAccounting:
+        _ = clusters
+        state = "TIMEOUT" if job_id == "10001" else "COMPLETED"
+        return _acct(job_id, state=state)
+
+    result = evaluate_wm_run(
+        checkout=checkout,
+        tests_root=tests_root,
+        platform=Platform.URSA,
+        section=section,
+        exit_status=0,
+        accounting_fn=fake_sacct,
+    )
+    assert result.accounting is not None
+    assert result.accounting.state == "TIMEOUT"
+
+
+def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
+    tmp_path: Path,
+) -> None:
+    from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+    from applications.ufs_weather_model.evaluate import evaluate_wm_run
+
+    checkout, tests_root, _ = _populate_wm_tree(
+        tmp_path, machine="gaeac7", compile_only=True
+    )
+    # Single job submitted (compile only) and no regression log written yet.
+    (checkout / "tests" / "logs" / "RegressionTests_gaeac7.log").unlink()
+    (tests_root / "tests.out").write_text("rt_utils.sh: Submitted Job. ID is 20001.\n")
+
+    section = UfsWeatherModelRunSection.model_validate(
+        {
+            "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+            "ref": "feature/cece-nuopc",
+            "targets": ["catchem_control"],
+            "compile_only": True,
+            "tests": {"enabled": True},
+        }
+    )
+
+    queried: list[tuple[str, str | None]] = []
+
+    def fake_sacct_compile(
+        job_id: str, *, clusters: str | None = None
+    ) -> SlurmAccounting | None:
+        queried.append((job_id, clusters))
+        return _acct(job_id) if clusters == "es" else None
+
+    result = evaluate_wm_run(
+        checkout=checkout,
+        tests_root=tests_root,
+        platform=Platform.GAEA_C7,
+        section=section,
+        exit_status=1,
+        accounting_fn=fake_sacct_compile,
+    )
+    assert queried == [("20001", "es")]
+    assert result.summary.jobs[0].role == "compile"
+    assert result.summary.jobs[0].cluster == "es"
+
+    # Now test fallback when manifest is absent (compile_count=0) and primary
+    # cluster ('es') returns None while 'c7' succeeds.
+    queried.clear()
+    (tests_root / "wm-run-env.yaml").unlink()
+
+    def fake_sacct_fallback(
+        job_id: str, *, clusters: str | None = None
+    ) -> SlurmAccounting | None:
+        queried.append((job_id, clusters))
+        return _acct(job_id) if clusters == "c7" else None
+
+    non_compile_only = section.model_copy(update={"compile_only": False})
+    result_fb = evaluate_wm_run(
+        checkout=checkout,
+        tests_root=tests_root,
+        platform=Platform.GAEA_C7,
+        section=non_compile_only,
+        exit_status=1,
+        accounting_fn=fake_sacct_fallback,
+    )
+    assert queried == [("20001", "es"), ("20001", "c7")]
+    assert result_fb.summary.jobs[0].role == "test"
+    assert result_fb.summary.jobs[0].cluster == "c7"

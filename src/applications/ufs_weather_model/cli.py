@@ -6,10 +6,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from enum import StrEnum, unique
 from pathlib import Path
 from typing import Self
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from applications.base import (
     ApplicationRunSection,
@@ -19,15 +20,47 @@ from applications.base import (
     _as_exports,
 )
 from cli.stages import fetch_deps_lines, q, source_lines
+from models.base import StrictModel
 from platforms import Runtime
 
-_TARGET_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
-_VALID_COMPILERS = frozenset({"oneapi", "intel", "gnu"})
 
-_CECE_SUBMODULE = Path("CECE")
-_CATCHEM_SUBMODULE = Path("CATChem")
-_CECE_FETCH_SCRIPT = "scripts/fetch_deps.sh"
-_CATCHEM_FETCH_SCRIPT = "util/fetch_deps.sh"
+@unique
+class WmCompiler(StrEnum):
+    """Compilers supported by `ufs-weather-model` `tests/rt.conf`."""
+
+    ONEAPI = "oneapi"
+    INTEL = "intel"
+    GNU = "gnu"
+
+
+class WmCliConventions(StrictModel):
+    """Fixed paths and validation patterns for the `ufs-weather-model` adapter."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    target_name_pattern: str = Field(
+        default=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+        description="Regex matching valid ufs-weather-model rt.conf target names",
+    )
+    cece_submodule: Path = Field(
+        default=Path("CECE"),
+        description="Checkout-relative path to the CECE git submodule",
+    )
+    catchem_submodule: Path = Field(
+        default=Path("CATChem"),
+        description="Checkout-relative path to the CATChem git submodule",
+    )
+    cece_fetch_script: str = Field(
+        default="scripts/fetch_deps.sh",
+        description="CECE submodule-relative path to the offline dependency fetch script",
+    )
+    catchem_fetch_script: str = Field(
+        default="util/fetch_deps.sh",
+        description="CATChem submodule-relative path to the offline dependency fetch script",
+    )
+
+
+WM_CLI_CONVENTIONS = WmCliConventions()
 
 
 class UfsWeatherModelRunSection(ApplicationRunSection):
@@ -50,7 +83,7 @@ class UfsWeatherModelRunSection(ApplicationRunSection):
             "be added without changing the schema"
         ),
     )
-    compiler: str | None = Field(
+    compiler: WmCompiler | None = Field(
         default=None,
         description=(
             "Compiler name passed to rt.conf / rt.sh (oneapi, intel, or gnu); "
@@ -132,20 +165,12 @@ class UfsWeatherModelRunSection(ApplicationRunSection):
     @classmethod
     def _targets_valid_and_unique(cls, value: list[str]) -> list[str]:
         for target in value:
-            if not _TARGET_NAME.fullmatch(target):
+            if not re.fullmatch(WM_CLI_CONVENTIONS.target_name_pattern, target):
                 raise ValueError(
                     f"targets: {target!r} is not a valid WM test target name"
                 )
         if len(set(value)) != len(value):
             raise ValueError(f"targets: duplicate target names in {value}")
-        return value
-
-    @field_validator("compiler")
-    @classmethod
-    def _compiler_supported(cls, value: str | None) -> str | None:
-        if value is not None and value not in _VALID_COMPILERS:
-            valid = ", ".join(sorted(_VALID_COMPILERS))
-            raise ValueError(f"compiler: must be one of {valid}; got {value!r}")
         return value
 
     @field_validator("test_vars", "test_env", mode="before")
@@ -210,11 +235,11 @@ def stage_lines(
         *_required_file_check(checkout / "tests" / "rt.sh", "UFS WM rt.sh script"),
         *_required_file_check(checkout / "tests" / "rt.conf", "UFS WM rt.conf"),
         *_required_file_check(
-            checkout / _CECE_SUBMODULE / "CMakeLists.txt",
+            checkout / WM_CLI_CONVENTIONS.cece_submodule / "CMakeLists.txt",
             "CECE submodule not initialized",
         ),
         *_required_file_check(
-            checkout / _CATCHEM_SUBMODULE / "CMakeLists.txt",
+            checkout / WM_CLI_CONVENTIONS.catchem_submodule / "CMakeLists.txt",
             "CATChem submodule not initialized",
         ),
         f"git -C {q(checkout)} submodule status",
@@ -223,9 +248,17 @@ def stage_lines(
         checkout, wm, recurse_submodules=True, extra_checks=extra_checks
     )
     if wm.fetch_deps:
-        lines.extend(fetch_deps_lines(checkout / _CECE_SUBMODULE, _CECE_FETCH_SCRIPT))
         lines.extend(
-            fetch_deps_lines(checkout / _CATCHEM_SUBMODULE, _CATCHEM_FETCH_SCRIPT)
+            fetch_deps_lines(
+                checkout / WM_CLI_CONVENTIONS.cece_submodule,
+                WM_CLI_CONVENTIONS.cece_fetch_script,
+            )
+        )
+        lines.extend(
+            fetch_deps_lines(
+                checkout / WM_CLI_CONVENTIONS.catchem_submodule,
+                WM_CLI_CONVENTIONS.catchem_fetch_script,
+            )
         )
     return lines
 
@@ -279,13 +312,16 @@ def self_scheduled_test_lines(
     if wm.rundir_root is not None:
         export_lines.append(f"export RUNDIR_ROOT={q(wm.rundir_root / variant_tag)}")
 
-    wrapper_cleanup_glob = f"{q(checkout / 'tests' / 'tests')}/__assay_{variant_tag}_*"
+    wrapper_cleanup = (
+        f"rm -f {q(checkout / 'tests' / 'tests')}/__assay_{q(variant_tag)}_*"
+    )
     return [
         f"mkdir -p {q(tests_root)}",
-        f"trap 'rm -f {wrapper_cleanup_glob}' EXIT",
+        f"trap {q(wrapper_cleanup)} EXIT",
         *harness_command(f"prepare-wm-rt {selection}"),
         *export_lines,
         f"cd {q(checkout / 'tests')}",
+        f"rm -f {q(rundir_record)} {q(checkout / 'tests' / 'run_dir')}",
         "status=0",
         f'echo "tic: {clock}" | tee {q(out)}',
         f"{' '.join(rt_cmd)} 2>&1 | tee -a {q(out)} || status=$?",

@@ -254,6 +254,16 @@ def test_self_scheduled_test_stage_renders_local_rt_sh_under_slurm(
     assert "evaluate-tests" in script.text
     assert "submit-tests" not in script.text
     assert "trap " in script.text
+    lines = script.text.splitlines()
+    rm_idx = next(
+        i
+        for i, line in enumerate(lines)
+        if line.startswith("rm -f ")
+        and "wm-rundir.txt" in line
+        and "tests/run_dir" in line
+    )
+    rt_idx = next(i for i, line in enumerate(lines) if "./rt.sh" in line)
+    assert rm_idx < rt_idx
 
 
 def test_prepare_wm_rt_subcommand_writes_rt_conf_and_wrappers(tmp_path: Path) -> None:
@@ -406,3 +416,104 @@ def test_baseline_and_keep_rundir_flags_validate_and_render(tmp_path: Path) -> N
     assert " -k " not in text_m
     assert " -m" in text_m
     assert " -c" not in text_m
+
+
+def test_wm_compiler_strenum_and_frozen_cli_conventions() -> None:
+    from enum import StrEnum
+
+    from applications.ufs_weather_model.cli import WM_CLI_CONVENTIONS, WmCompiler
+
+    assert issubclass(WmCompiler, StrEnum)
+    assert WmCompiler.ONEAPI.value == "oneapi"
+    assert WmCompiler.INTEL.value == "intel"
+    assert WmCompiler.GNU.value == "gnu"
+    assert {c.value for c in WmCompiler} == {"oneapi", "intel", "gnu"}
+    with pytest.raises(ValidationError):
+        WM_CLI_CONVENTIONS.cece_fetch_script = "other.sh"  # type: ignore[misc]
+
+
+def test_self_scheduled_test_stage_trap_quotes_paths_with_spaces(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+
+    from cli.run_config import RunConfig
+    from cli.selectors import toolchain_configs
+    from cli.stages import render_stage
+
+    run_root = tmp_path / "run root"
+    run_root.mkdir()
+    cfg_path = _wm_run_config(run_root)
+    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    (oneapi,) = toolchain_configs(config, ["oneapi"])
+    app = get_application("ufs-weather-model")
+
+    script = render_stage(Stage.TEST, oneapi, app)
+    check = subprocess.run(
+        ["bash", "-n"], input=script.text, text=True, capture_output=True, check=False
+    )
+    assert check.returncode == 0, check.stderr
+    # Also execute the trap line in bash to prove wrapper cleanup works with spaces.
+    wrappers_dir = run_root / "oneapi" / "ufs-weather-model" / "tests" / "tests"
+    wrappers_dir.mkdir(parents=True)
+    dummy = wrappers_dir / "__assay_default_catchem_control"
+    dummy.write_text("THRD=2\n")
+    trap_line = next(
+        line for line in script.text.splitlines() if line.startswith("trap ")
+    )
+    run_trap = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", trap_line],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert run_trap.returncode == 0, run_trap.stderr
+    assert not dummy.exists()
+
+
+def test_prepare_wm_rt_rejects_unrecognized_toolchain_compiler(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    import yaml
+
+    from cli.main import main
+    from cli.run_config import RunConfig
+
+    data: dict[str, object] = {
+        "platform": "ursa",
+        "root_dir": str(tmp_path),
+        "toolchains": {"oneapi-dev": {"modulefile": "ufs_ursa.oneapi"}},
+        "applications": {
+            "ufs-weather-model": {
+                "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+                "ref": "feature/cece-nuopc",
+                "targets": ["catchem_control"],
+                "tests": {"enabled": True},
+            }
+        },
+        "slurm": {"account": "epic", "qos": "batch", "partition": "u1-compute"},
+    }
+    cfg_path = tmp_path / "wm-custom-tc.yaml"
+    cfg_path.write_text(yaml.safe_dump(data, sort_keys=False))
+    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    (tmp_path / "scripts").mkdir(parents=True, exist_ok=True)
+    config.to_yaml(tmp_path / "scripts" / "run-config.yaml")
+
+    checkout = tmp_path / "oneapi-dev" / "ufs-weather-model"
+    (checkout / "tests" / "tests").mkdir(parents=True)
+    (checkout / "tests" / "rt.conf").write_text(SAMPLE_RT_CONF)
+
+    with caplog.at_level("ERROR"):
+        rc = main(
+            [
+                "prepare-wm-rt",
+                "--root-dir",
+                str(tmp_path),
+                "--application",
+                "ufs-weather-model",
+                "--toolchain",
+                "oneapi-dev",
+            ]
+        )
+    assert rc == 1
+    assert "applications.ufs-weather-model.compiler" in caplog.text

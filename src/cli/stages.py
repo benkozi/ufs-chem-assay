@@ -870,11 +870,14 @@ def _test(
             account=config.slurm.account if config.slurm is not None else None,
             harness_command=lambda cmd: _harness_command(config, section, cmd),
         )
-        if custom:
-            return [guard, *custom], {}
+        assert custom, (
+            f"{app.name}: TestPlan(self_scheduled=True) requires "
+            "self_scheduled_test_lines()"
+        )
+        return [guard, *custom], {}
     exports = {name: q(value) for name, value in tests.env.items()}
 
-    if runtime is Runtime.SLURM and not required.self_scheduled:
+    if runtime is Runtime.SLURM:
         assert config.slurm is not None, "slurm runtime needs a slurm: section"
         job = render_job_script(
             job_name="-".join(
