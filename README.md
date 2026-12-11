@@ -648,7 +648,23 @@ destination's limit is not delivered there, with its largest entries
 logged. The command says what happened at each destination and exits
 nonzero unless every selected one got the payload. The code is the
 `src/transfer/` package (`config`, `payload`, `destinations`, `git`, `s3`,
-`registry`, and `read` for `report --transfer`).
+`registry`, `fetch`, and `read` for `report --transfer`).
+
+`ufs-chem-assay fetch-transfer [NAME ... | --latest | --list] [--platform P] [--uri URI | --config-file FILE] [--dest DIR] [--unzip] [--force] [--dry-run]`
+brings payloads back from S3 to read them (`report --transfer`, the
+`read-assay-transfer` skill): by name (with or without `.zip`), the newest
+default-named one (`--latest`, of `--platform` when given), or a listing,
+newest first, that fetches nothing (`--list`). The location is `--uri`, else
+`--config-file`'s `transfer.s3.uri` (and its `profile`), else
+`ASSAY_TRANSFER_S3_URI`. Each payload lands as `<dest>/<name>.zip` (default
+`--dest` the current directory; `.transfers/` in the checkout is gitignored
+for this), downloaded into scratch beside it and renamed, so an interrupted
+fetch leaves nothing that looks complete; `--unzip` also extracts
+`<dest>/<name>/`, refusing any member outside it. An existing zip or
+directory is refused unless `--force`; a missing name is an error that
+lists the newest names there. `--dry-run` checks each name is there and
+writes nothing. Credentials are the AWS CLI's own (`AWS_PROFILE=<profile>`
+for an SSO profile).
 The tests roots and caches are found from the config: under each
 toolchain's directory, or directly under the root without toolchains.
 The daily loop on a
@@ -1793,6 +1809,7 @@ Harness-wide:
 | `ASSAY_BASELINE_ROOT_DIR`       | baselines live at `<root>/<ulid>/`; absent ones are synced there from the store at session start (and by `fetch`); unset means read-only from the cwd, nothing is synced. An entry pinning the all-zero placeholder ULID is "not published yet": never synced, the comparison test skips, `publish-baselines` fills it in | unset → current working directory |
 | `ASSAY_ENABLE_BASELINE_COMPARISONS` | global switch; `false` skips comparison tests | `true`                          |
 | `ASSAY_BASELINE_STORE`          | where `publish-baselines` writes `<store>/<ulid>/` (append-only): an `s3://bucket/prefix` (never a bucket root) or a local directory | `s3://ufs-chem/baselines` |
+| `ASSAY_TRANSFER_S3_URI`         | where `fetch-transfer` finds payloads when neither `--uri` nor `--config-file` names one: an `s3://bucket/prefix` (e.g. `s3://ufs-chem/assay-logs`); not mirrored in the run config, whose `transfer.s3.uri` is the sending side | (none) |
 | `ASSAY_OUTPUT_STORE`            | where `upload-output` / `--upload-output` copy a run's whole output root as `<store>/<run_id>/` (resumable): an `s3://bucket/prefix` or a local directory | `s3://ufs-chem/assay-output` |
 | `ASSAY_BASELINE_ATOL`           | absolute data tolerance over every comparison's own `atol` (`--baseline-atol` wins) | unset → the entries' values |
 | `ASSAY_BASELINE_RTOL`           | relative data tolerance (× \|baseline\|) over every comparison's own `rtol` (`--baseline-rtol` wins) | unset → the entries' values |

@@ -673,6 +673,7 @@ def test_harness_section_mirrors_every_setting() -> None:
         "input_search_path",  # data.input_search_path
         "output_store",  # outputs.store
         "cartopy_data_dir",  # data.cartopy_dir
+        "transfer_s3_uri",  # fetch-transfer's; a run has transfer.s3.uri
     } == SETTINGS_NOT_MIRRORED
 
 

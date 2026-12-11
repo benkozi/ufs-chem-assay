@@ -10,6 +10,9 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
+from pydantic import Field
+
+from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from platforms import Platform
 
@@ -34,13 +37,59 @@ REPORT = "report.txt"
 # A payload's name: a plain file name. It is a path at every destination,
 # the top directory in the zip and an argument to git.
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# The default name's shape; the platform part may itself hold `-` (gaea-c7).
+_DEFAULT = re.compile(r"assay-(?P<platform>[a-z0-9-]+)-(?P<stamp>\d{8}-\d{4})")
+_STAMP = "%Y%m%d-%H%M"
 TOP_LARGEST = 10
+
+
+class PayloadName(StrictModel):
+    """A payload's name, and what a default name says: the machine it came
+    from and the minute it was made (the machine's local time). A name given
+    with --name is valid but says neither."""
+
+    name: str = Field(description="The plain file name, without `.zip`")
+    platform: Platform | None = Field(
+        default=None, description="The platform a default name carries; None otherwise"
+    )
+    stamp: datetime | None = Field(
+        default=None,
+        description="The minute a default name carries (naive, the machine's local time); None otherwise",
+    )
+
+    @classmethod
+    def parse(cls, text: str) -> PayloadName:
+        """`text`, with or without `.zip`; ValueError unless a plain file name."""
+        name = text.removesuffix(".zip")
+        if not is_plain_name(name):
+            raise ValueError(f"{text!r} is not a plain file name")
+        match = _DEFAULT.fullmatch(name)
+        if match is None:
+            return cls(name=name)
+        try:
+            platform = Platform(match["platform"])
+            stamp = datetime.strptime(match["stamp"], _STAMP)  # noqa: DTZ007
+        except ValueError:
+            return cls(name=name)
+        return cls(name=name, platform=platform, stamp=stamp)
+
+    def newest_first(self) -> tuple[bool, float, str]:
+        """Sort key: stamped names newest first, then the rest by name."""
+        if self.stamp is None:
+            return (True, 0.0, self.name)
+        return (False, -self.stamp.timestamp(), self.name)
+
+    def describe(self) -> str:
+        """`<name> (<platform>, <YYYY-mm-dd HH:MM>)`, for listings."""
+        if self.platform is None or self.stamp is None:
+            return f"{self.name} (no platform or stamp)"
+        return f"{self.name} ({self.platform.value}, {self.stamp:%Y-%m-%d %H:%M})"
 
 
 def default_payload_name(platform: Platform, now: datetime) -> str:
     """assay-<platform>-<YYYYmmdd-HHMM>: the machine in the name, so payloads
     from several machines can share one destination."""
-    return f"assay-{platform.value}-{now.strftime('%Y%m%d-%H%M')}"
+    return f"assay-{platform.value}-{now.strftime(_STAMP)}"
 
 
 def is_plain_name(name: str) -> bool:

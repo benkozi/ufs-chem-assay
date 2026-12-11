@@ -77,6 +77,7 @@ SETTINGS_NOT_MIRRORED = frozenset(
         "slurm_poll_s",  # slurm.poll_s
         "job_env",  # harness.env under the slurm runtime
         "input_search_path",  # data.input_search_path
+        "transfer_s3_uri",  # the reader's side (fetch-transfer); a run uses transfer.s3.uri
         "output_store",  # outputs.store
         "cartopy_data_dir",  # data.cartopy_dir
     }

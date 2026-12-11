@@ -162,6 +162,14 @@ class Settings(BaseSettings):
             "(s3://bucket/prefix, never a bucket root) or a local directory"
         ),
     )
+    transfer_s3_uri: str | None = Field(
+        None,
+        description=(
+            "Where fetch-transfer finds payloads when neither --uri nor a run "
+            "config names one: an s3://bucket/prefix (never a bucket root), e.g. "
+            "s3://ufs-chem/assay-logs; empty: none"
+        ),
+    )
     baseline_atol: float | None = Field(
         None,
         ge=0,
@@ -263,6 +271,19 @@ class Settings(BaseSettings):
                 f"got {value!r}"
             )
         return str(Path(value).expanduser().resolve())
+
+    @field_validator("transfer_s3_uri", mode="after")
+    @classmethod
+    def _transfer_prefix(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        value = value.rstrip("/")
+        if not re.fullmatch(S3_URI_PATTERN, value) or not value[5:].partition("/")[2]:
+            raise ValueError(
+                "transfer_s3_uri must be an s3://bucket/prefix (a key prefix, not "
+                f"a bucket root), got {value!r}"
+            )
+        return value
 
     @field_validator("suite_config_search_path", "input_search_path", mode="before")
     @classmethod

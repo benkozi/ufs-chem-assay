@@ -8,6 +8,8 @@ the payload, so nothing else in it (the report written beside it) goes up."""
 
 from __future__ import annotations
 
+import fnmatch
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -17,8 +19,34 @@ from s3_sync import S3SyncConfig, check_reachable, sync
 from transfer.config import S3DestinationConfig
 from transfer.destinations import DeliveryError, Destination
 
+_LISTED = re.compile(r"^\(dryrun\) download: (s3://\S+) to ", re.MULTILINE)
 
-def _why(exc: Exception) -> str:
+
+def list_keys(uri: str, pattern: str, *, profile: str | None) -> list[str]:
+    """The names of the objects directly under the prefix `uri` that match
+    `pattern`, sorted: a dry-run download into an empty directory, one
+    `(dryrun) download:` line per object (no `aws s3 ls`, no boto3). The
+    sync's own errors propagate (OSError, subprocess errors)."""
+    with tempfile.TemporaryDirectory() as empty:
+        result = sync(
+            S3SyncConfig(
+                source=uri,
+                destination=Path(empty),
+                dry_run=True,
+                exclude=["*"],
+                include=[pattern],
+                profile=profile,
+            )
+        )
+    names = []
+    for key in _LISTED.findall(result.output):
+        relative = key.removeprefix(f"{uri}/")
+        if "/" not in relative and fnmatch.fnmatchcase(relative, pattern):
+            names.append(relative)
+    return sorted(names)
+
+
+def why(exc: Exception) -> str:
     """One line for an `aws s3 sync` failure."""
     if isinstance(exc, subprocess.CalledProcessError):
         lines = [line for line in (exc.output or "").splitlines() if line.strip()]
@@ -55,22 +83,11 @@ class S3Destination(Destination):
 
     def taken(self, name: str) -> str | None:
         key = self._key(name)
-        with tempfile.TemporaryDirectory() as empty:
-            config = S3SyncConfig(
-                source=self._uri,
-                destination=Path(empty),
-                dry_run=True,
-                exclude=["*"],
-                include=[f"{name}.zip"],
-                profile=self._profile,
-            )
-            try:
-                result = sync(config)
-            except (OSError, subprocess.SubprocessError) as exc:
-                raise DeliveryError(f"cannot check {key}: {_why(exc)}") from exc
-        if key in result.output:
-            return f"{key} already exists"
-        return None
+        try:
+            listed = list_keys(self._uri, f"{name}.zip", profile=self._profile)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise DeliveryError(f"cannot check {key}: {why(exc)}") from exc
+        return f"{key} already exists" if listed else None
 
     def plan(self, name: str) -> list[str]:
         via = "" if self._profile is None else f" (aws profile {self._profile})"
@@ -93,5 +110,5 @@ class S3Destination(Destination):
         try:
             sync(config)
         except (OSError, subprocess.SubprocessError) as exc:
-            raise DeliveryError(f"cannot upload to {key}: {_why(exc)}") from exc
+            raise DeliveryError(f"cannot upload to {key}: {why(exc)}") from exc
         return key

@@ -46,7 +46,9 @@ the pytest session's --publish-baselines does the same at session end).
 [--dry-run]`: zip the root's evidence and report into <name>.zip and deliver
 it to each destination of the run config's transfer: section (git: pull,
 add, commit and push in transfer.git.dir; cli/commands/transfer.py, the
-transfer package)."""
+transfer package). `ufs-chem-assay fetch-transfer [NAME ... | --latest |
+--list] [--platform P] [--uri URI | --config-file X] [--dest DIR] [--unzip]`
+brings payloads back from S3 (cli/commands/fetch_transfer.py, transfer/fetch.py)."""
 
 from __future__ import annotations
 
@@ -61,6 +63,7 @@ from cli.commands import (
     download_output,
     evaluate_tests,
     fetch,
+    fetch_transfer,
     prepare_wm_rt,
     publish_baselines,
     record_benchmarks,
@@ -92,6 +95,7 @@ class Command(StrEnum):
     EVALUATE_TESTS = "evaluate-tests"
     PREPARE_WM_RT = "prepare-wm-rt"
     TRANSFER = "transfer"
+    FETCH_TRANSFER = "fetch-transfer"
 
 
 class CommandModule(Protocol):
@@ -120,6 +124,7 @@ COMMANDS: dict[Command, CommandModule] = {
     Command.EVALUATE_TESTS: evaluate_tests,
     Command.PREPARE_WM_RT: prepare_wm_rt,
     Command.TRANSFER: transfer,
+    Command.FETCH_TRANSFER: fetch_transfer,
 }
 
 
