@@ -23,6 +23,7 @@ from applications.ufs_weather_model.cli import (
 )
 from applications.ufs_weather_model.rt_conf import WmRunManifest
 from comparison import NccmpRules
+from models.strict_yaml import load_yaml
 
 DISKNM = "/scratch4/NAGAPE/epic/role-epic/UFS-WM_RT"
 STAGED = f"{DISKNM}/NEMSfv3gfs/develop-20261124"
@@ -499,7 +500,10 @@ def test_the_comparison_section_validates() -> None:
     assert (
         WmComparisonSection(baseline_dir=Path("~/b")).baseline_dir == Path.home() / "b"
     )
-    # `plot: off` unquoted is YAML's false.
-    assert WmComparisonSection.model_validate({"plot": False}).plot == "off"
+    # Run configs load as YAML 1.2 (models/strict_yaml.py): an unquoted
+    # `plot: off` is the string off, not a boolean.
+    loaded = load_yaml("plot: off\n")
+    assert isinstance(loaded, dict)
+    assert WmComparisonSection.model_validate(loaded).plot == "off"
     with pytest.raises(ValidationError):
-        WmComparisonSection.model_validate({"plot": True})
+        WmComparisonSection.model_validate({"plot": False})
