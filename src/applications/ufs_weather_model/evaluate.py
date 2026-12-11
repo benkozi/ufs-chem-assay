@@ -33,6 +33,7 @@ from applications.ufs_weather_model.summary import (
     WmTestComparisonSummary,
     WmTopVariable,
 )
+from applications.ufs_weather_model.upload import upload_comparison
 from benchmarks import SlurmAccounting, slurm_accounting
 from comparison import (
     DirectoryComparison,
@@ -600,7 +601,11 @@ class WmRunEvaluator:
         section: UfsWeatherModelRunSection,
         exit_status: int,
         accounting_fn: AccountingFn | None = None,
+        run_id: str | None = None,
+        dry_run: bool = False,
     ) -> None:
+        self._run_id = run_id
+        self._dry_run = dry_run
         self._checkout = checkout
         self._tests_root = tests_root
         self._platform = platform
@@ -856,7 +861,7 @@ class WmRunEvaluator:
         staged.extend(nccmp_logs)
 
         changes = result.metadata_changes()
-        return WmTestComparisonSummary(
+        summary = WmTestComparisonSummary(
             test=test_id,
             status="compared",
             reason=(
@@ -889,6 +894,12 @@ class WmRunEvaluator:
             nccmp_logs=[f"wm-artifacts/{path}" for path in nccmp_logs],
             plots=plots,
         )
+        if not options.upload_evaluation:
+            return summary
+        upload = upload_comparison(
+            self._tests_root, summary, self._run_id, dry_run=self._dry_run
+        )
+        return summary.model_copy(update={"upload": upload})
 
     def _plot(
         self, result: DirectoryComparison, test_id: str, run_dir: Path, baseline: Path
@@ -1052,9 +1063,15 @@ def evaluate_wm_run(
     section: UfsWeatherModelRunSection,
     exit_status: int,
     accounting_fn: AccountingFn | None = None,
+    run_id: str | None = None,
+    dry_run: bool = False,
 ) -> WmEvaluationResult:
-    """Parse `rt.sh` results, query Slurm accounting, write `tests.xml`, and
-    stage curated artifacts under `<tests_root>/wm-artifacts/`."""
+    """Parse `rt.sh` results, query Slurm accounting, write `tests.xml`,
+    stage curated artifacts under `<tests_root>/wm-artifacts/`, and compare
+    each kept run directory against rt.sh's baseline directory. `run_id`:
+    the test ledger's, minted by evaluate-tests, under which the comparison
+    output is uploaded (comparison.upload_evaluation); `dry_run` plans that
+    upload without making it."""
     return WmRunEvaluator(
         checkout=checkout,
         tests_root=tests_root,
@@ -1062,4 +1079,6 @@ def evaluate_wm_run(
         section=section,
         exit_status=exit_status,
         accounting_fn=accounting_fn,
+        run_id=run_id,
+        dry_run=dry_run,
     ).evaluate()

@@ -8,7 +8,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
@@ -16,163 +15,23 @@ import yaml
 from pytest_mock import MockerFixture
 
 from applications.ufs_weather_model.baseline import read_rt_verdicts
-from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
 from applications.ufs_weather_model.evaluate import evaluate_wm_run
 from applications.ufs_weather_model.summary import (
-    WmTestComparisonSummary,
     read_comparisons,
 )
 from apptests import evaluate, record_local
 from cli.run_report import IssueKind, RunReport, TestsSummary, render, summarize_tests
-from jobs import TestProvenance
-from platforms import Platform, Runtime
-
-TEST = "catchem_control_oneapi"
-MEMBERS = ["atmf000.nc", "GFSPRS.GrbF00", "RESTART/fv_core.res.tile1.nc"]
-
-PASSING_LOG = f"""\
-PASS -- COMPILE 'catchem_oneapi' [14:22, 13:55]
-PASS -- TEST '{TEST}' [06:10, 05:45](4128 MB)
-"""
-_PROVENANCE = TestProvenance(
-    platform=Platform.URSA,
-    runtime=Runtime.NATIVE,
-    modulefile=None,
-    build_type=None,
-    cmake_args=None,
-    application_commit=None,
-    harness_version="0.1.0",
-    harness_commit=None,
+from platforms import Platform
+from tests.ufs_chem_assay.applications.wm_fixtures import (
+    FAILING_LOG,
+    MEMBERS,
+    PASSING_LOG,
+    PROVENANCE,
+    TEST,
+    evaluate_one,
+    wm_section,
+    wm_tree,
 )
-FAILING_LOG = f"""\
-PASS -- COMPILE 'catchem_oneapi' [14:22, 13:55]
-FAILED: BASELINE NOT IDENTICAL -- TEST '{TEST}' [06:10, 05:45](4128 MB)
-"""
-
-
-def _write_nc(path: Path, *, tracer: float = 1.0, units: str = "kg/kg") -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    values = np.arange(12, dtype="float32").reshape(1, 3, 4)
-    dataset = xr.Dataset(
-        {
-            "so2": (("time", "grid_yt", "grid_xt"), values * tracer),
-            "o3": (("time", "grid_yt", "grid_xt"), values),
-            "lon": (("grid_yt", "grid_xt"), np.tile(np.linspace(0, 270, 4), (3, 1))),
-            "lat": (("grid_yt", "grid_xt"), np.tile(np.linspace(-60, 60, 3), (4, 1)).T),
-        }
-    )
-    dataset["so2"].attrs["units"] = units
-    dataset["o3"].attrs["units"] = "kg/kg"
-    encoding = {name: {"_FillValue": None} for name in ("so2", "o3", "lon", "lat")}
-    dataset.to_netcdf(path, engine="netcdf4", encoding=encoding)
-
-
-def _rt_log(baseline: Path, verdicts: dict[str, str]) -> str:
-    lines = [
-        f"baseline dir = {baseline}",
-        f"working dir  = /rundirs/{TEST}",
-        f"Checking test {TEST} results ....",
-    ]
-    for member, verdict in verdicts.items():
-        how = (
-            ""
-            if verdict.startswith("MISSING")
-            else ("USING CMP.." if member.endswith("GrbF00") else "USING NCCMP..")
-        )
-        lines.append(f" Comparing {member} .....{how}.......{verdict}")
-    return "\n".join(lines) + "\n"
-
-
-def _tree(
-    tmp_path: Path,
-    *,
-    differ: bool = True,
-    verdicts: dict[str, str] | None = None,
-    manifest: dict[str, object] | None = None,
-    regression_log: str = FAILING_LOG,
-) -> tuple[Path, Path, Path, Path]:
-    """A checkout, tests root, RUNDIR_ROOT and RTPWD for one test whose
-    so2 in atmf000.nc differs (with `differ`) and whose units changed."""
-    checkout = tmp_path / "ufs-weather-model"
-    tests = checkout / "tests"
-    (tests / "tests").mkdir(parents=True)
-    (tests / "tests" / "catchem_control").write_text(
-        'CNTL_DIR=catchem_control\nLIST_FILES="' + " ".join(MEMBERS) + '"\n'
-    )
-    (tests / "default_vars.sh").write_text("CMP_DATAONLY=false\n")
-    (tests / "bl_date.conf").write_text("export BL_DATE=20261124\n")
-    (tests / "logs").mkdir()
-    (tests / "logs" / "RegressionTests_ursa.log").write_text(regression_log)
-    (tests / "logs" / "log_ursa").mkdir()
-
-    rtpwd = tmp_path / "NEMSfv3gfs" / "develop-20261124"
-    baseline = rtpwd / TEST
-    _write_nc(baseline / "atmf000.nc")
-    _write_nc(baseline / "RESTART" / "fv_core.res.tile1.nc")
-    (baseline / "GFSPRS.GrbF00").write_bytes(b"GRIB" * 10)
-
-    rundir = tmp_path / "rundirs"
-    run = rundir / TEST
-    _write_nc(run / "atmf000.nc", tracer=2.0 if differ else 1.0, units="ug/kg")
-    _write_nc(run / "RESTART" / "fv_core.res.tile1.nc")
-    (run / "GFSPRS.GrbF00").write_bytes(b"GRIB" * 10)
-    (run / "atmf000.nc_nccmp.log").write_text("DIFFER : VARIABLE : so2\n")
-    (run / "RESTART" / "fv_core.res.tile1.nc_nccmp.log").write_text("")
-    verdicts = verdicts or {
-        "atmf000.nc": "NOT IDENTICAL" if differ else "OK",
-        "GFSPRS.GrbF00": "OK",
-        "RESTART/fv_core.res.tile1.nc": "OK",
-    }
-    (tests / "logs" / "log_ursa" / f"rt_{TEST}.log").write_text(
-        _rt_log(baseline, verdicts)
-    )
-
-    tests_root = tmp_path / "tests-root"
-    tests_root.mkdir()
-    (tests_root / "wm-rundir.txt").write_text(f"{rundir}\n")
-    (tests_root / "wm-run-env.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "compiler": "oneapi",
-                "targets": ["catchem_control"],
-                "compile_ids": ["catchem_oneapi"],
-                "run_names": {"catchem_control": "catchem_control"},
-                **(manifest or {}),
-            }
-        )
-    )
-    return checkout, tests_root, rundir, rtpwd
-
-
-def _section(**comparison: object) -> UfsWeatherModelRunSection:
-    return UfsWeatherModelRunSection.model_validate(
-        {
-            "git_url": "https://github.com/benkozi/ufs-weather-model.git",
-            "ref": "feature/cece-nuopc",
-            "targets": ["catchem_control"],
-            "tests": {"enabled": True},
-            "comparison": comparison,
-        }
-    )
-
-
-def _evaluate(
-    checkout: Path,
-    tests_root: Path,
-    section: UfsWeatherModelRunSection,
-    exit_status: int = 1,
-) -> tuple[int, WmTestComparisonSummary]:
-    result = evaluate_wm_run(
-        checkout=checkout,
-        tests_root=tests_root,
-        platform=Platform.URSA,
-        section=section,
-        exit_status=exit_status,
-        accounting_fn=lambda *_a, **_k: None,
-    )
-    (comparison,) = result.summary.tests_comparison
-    return result.exit_status, comparison
-
 
 # ── rt.sh's own verdicts ────────────────────────────────────────────────────
 
@@ -205,8 +64,8 @@ def test_rt_verdicts_are_read_from_the_comparing_lines(tmp_path: Path) -> None:
 def test_a_differing_run_is_compared_and_reported_beside_rt_shs_verdict(
     tmp_path: Path,
 ) -> None:
-    checkout, tests_root, _rundir, rtpwd = _tree(tmp_path)
-    exit_status, comparison = _evaluate(checkout, tests_root, _section(atol=20.0))
+    checkout, tests_root, _rundir, rtpwd = wm_tree(tmp_path)
+    exit_status, comparison = evaluate_one(checkout, tests_root, wm_section(atol=20.0))
     assert exit_status == 1  # rt.sh's verdict, unchanged
     art = tests_root / "wm-artifacts" / TEST
     assert comparison.status == "compared"
@@ -258,7 +117,7 @@ def test_an_identical_run_passes_and_a_disagreement_is_a_parity_mismatch(
     tmp_path: Path,
 ) -> None:
     # rt.sh said NOT IDENTICAL for a member the harness finds identical.
-    checkout, tests_root, _r, _b = _tree(
+    checkout, tests_root, _r, _b = wm_tree(
         tmp_path,
         differ=False,
         verdicts={
@@ -268,7 +127,9 @@ def test_an_identical_run_passes_and_a_disagreement_is_a_parity_mismatch(
         },
         regression_log=PASSING_LOG,
     )
-    exit_status, comparison = _evaluate(checkout, tests_root, _section(), exit_status=0)
+    exit_status, comparison = evaluate_one(
+        checkout, tests_root, wm_section(), exit_status=0
+    )
     assert exit_status == 0
     assert comparison.passed is True
     assert comparison.within_tolerance is None
@@ -277,9 +138,9 @@ def test_an_identical_run_passes_and_a_disagreement_is_a_parity_mismatch(
 
 
 def test_a_missing_member_is_listed_without_variables(tmp_path: Path) -> None:
-    checkout, tests_root, rundir, _b = _tree(tmp_path)
+    checkout, tests_root, rundir, _b = wm_tree(tmp_path)
     (rundir / TEST / "GFSPRS.GrbF00").unlink()
-    _status, comparison = _evaluate(checkout, tests_root, _section())
+    _status, comparison = evaluate_one(checkout, tests_root, wm_section())
     missing = next(
         m for m in comparison.members_differing if m.member == "GFSPRS.GrbF00"
     )
@@ -287,14 +148,16 @@ def test_a_missing_member_is_listed_without_variables(tmp_path: Path) -> None:
 
 
 def test_top_variables_are_capped_and_largest_first(tmp_path: Path) -> None:
-    checkout, tests_root, rundir, _b = _tree(tmp_path)
+    checkout, tests_root, rundir, _b = wm_tree(tmp_path)
     path = rundir / TEST / "atmf000.nc"
     with xr.open_dataset(path) as opened:
         dataset = opened.load()
     dataset["o3"] = dataset["o3"] + 100.0
     path.unlink()
     dataset.to_netcdf(path, engine="netcdf4")
-    _s, comparison = _evaluate(checkout, tests_root, _section(report_top_variables=1))
+    _s, comparison = evaluate_one(
+        checkout, tests_root, wm_section(report_top_variables=1)
+    )
     (differing,) = comparison.members_differing
     assert [v.variable for v in differing.top_variables] == ["o3"]
 
@@ -319,22 +182,22 @@ def test_a_comparison_is_skipped_with_its_reason(
     comparison: dict[str, object],
     reason: str,
 ) -> None:
-    checkout, tests_root, _r, _b = _tree(tmp_path, manifest=manifest)
-    _status, result = _evaluate(checkout, tests_root, _section(**comparison))
+    checkout, tests_root, _r, _b = wm_tree(tmp_path, manifest=manifest)
+    _status, result = evaluate_one(checkout, tests_root, wm_section(**comparison))
     assert (result.status, result.reason) == ("skipped", reason)
     assert not (tests_root / "wm-artifacts" / TEST / "baseline-comparison.csv").exists()
 
 
 def test_a_missing_run_directory_or_manifest_is_a_skip(tmp_path: Path) -> None:
-    checkout, tests_root, rundir, _b = _tree(tmp_path)
+    checkout, tests_root, rundir, _b = wm_tree(tmp_path)
     for path in sorted((rundir / TEST).rglob("*"), reverse=True):
         path.rmdir() if path.is_dir() else path.unlink()
     (rundir / TEST).rmdir()
-    _s, result = _evaluate(checkout, tests_root, _section())
+    _s, result = evaluate_one(checkout, tests_root, wm_section())
     assert result.status == "skipped"
     assert result.reason == f"no run directory {rundir / TEST}"
     (tests_root / "wm-run-env.yaml").unlink()
-    _s, result = _evaluate(checkout, tests_root, _section())
+    _s, result = evaluate_one(checkout, tests_root, wm_section())
     assert (result.status, result.reason) == (
         "skipped",
         "no wm-run-env.yaml: the run's flags are unknown",
@@ -342,9 +205,9 @@ def test_a_missing_run_directory_or_manifest_is_a_skip(tmp_path: Path) -> None:
 
 
 def test_an_unknown_rundir_root_is_a_skip(tmp_path: Path) -> None:
-    checkout, tests_root, _r, _b = _tree(tmp_path)
+    checkout, tests_root, _r, _b = wm_tree(tmp_path)
     (tests_root / "wm-rundir.txt").unlink()
-    _s, result = _evaluate(checkout, tests_root, _section())
+    _s, result = evaluate_one(checkout, tests_root, wm_section())
     assert (result.status, result.reason) == (
         "skipped",
         "RUNDIR_ROOT is unknown: no wm-rundir.txt and no tests/run_dir",
@@ -354,9 +217,11 @@ def test_an_unknown_rundir_root_is_a_skip(tmp_path: Path) -> None:
 def test_a_missing_baseline_directory_is_compared_with_the_reason(
     tmp_path: Path,
 ) -> None:
-    checkout, tests_root, _r, _b = _tree(tmp_path)
+    checkout, tests_root, _r, _b = wm_tree(tmp_path)
     missing = tmp_path / "nowhere"
-    _s, result = _evaluate(checkout, tests_root, _section(baseline_dir=str(missing)))
+    _s, result = evaluate_one(
+        checkout, tests_root, wm_section(baseline_dir=str(missing))
+    )
     assert (result.status, result.passed, result.members_compared) == (
         "compared",
         False,
@@ -372,12 +237,12 @@ def test_a_missing_baseline_directory_is_compared_with_the_reason(
 
 def test_a_test_that_is_not_a_configured_target_is_a_skip(tmp_path: Path) -> None:
     log = FAILING_LOG + "PASS -- TEST 'other_oneapi' [01:00, 00:50](100 MB)\n"
-    checkout, tests_root, _r, _b = _tree(tmp_path, regression_log=log)
+    checkout, tests_root, _r, _b = wm_tree(tmp_path, regression_log=log)
     result = evaluate_wm_run(
         checkout=checkout,
         tests_root=tests_root,
         platform=Platform.URSA,
-        section=_section(),
+        section=wm_section(),
         exit_status=1,
         accounting_fn=lambda *_a, **_k: None,
     )
@@ -390,8 +255,8 @@ def test_a_test_that_is_not_a_configured_target_is_a_skip(tmp_path: Path) -> Non
 
 
 def test_an_override_names_both_directories(tmp_path: Path) -> None:
-    checkout, tests_root, _r, rtpwd = _tree(tmp_path)
-    _s, result = _evaluate(checkout, tests_root, _section(baseline_dir=str(rtpwd)))
+    checkout, tests_root, _r, rtpwd = wm_tree(tmp_path)
+    _s, result = evaluate_one(checkout, tests_root, wm_section(baseline_dir=str(rtpwd)))
     assert (result.baseline_kind, result.status) == ("override", "compared")
     assert result.baseline_dir == result.rt_baseline_dir == str(rtpwd / TEST)
 
@@ -399,10 +264,12 @@ def test_an_override_names_both_directories(tmp_path: Path) -> None:
 def test_a_refused_definition_or_a_crash_is_an_error_and_never_the_verdict(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    checkout, tests_root, _r, _b = _tree(tmp_path, regression_log=PASSING_LOG)
+    checkout, tests_root, _r, _b = wm_tree(tmp_path, regression_log=PASSING_LOG)
     test_file = checkout / "tests" / "tests" / "catchem_control"
     test_file.write_text(test_file.read_text() + "CNTL_DIR=$OTHER\n")
-    exit_status, result = _evaluate(checkout, tests_root, _section(), exit_status=0)
+    exit_status, result = evaluate_one(
+        checkout, tests_root, wm_section(), exit_status=0
+    )
     assert exit_status == 0
     assert result.status == "error"
     assert result.reason is not None
@@ -412,7 +279,9 @@ def test_a_refused_definition_or_a_crash_is_an_error_and_never_the_verdict(
         "applications.ufs_weather_model.evaluate.compare_directories",
         side_effect=RuntimeError("dask fell over"),
     )
-    exit_status, result = _evaluate(checkout, tests_root, _section(), exit_status=0)
+    exit_status, result = evaluate_one(
+        checkout, tests_root, wm_section(), exit_status=0
+    )
     assert exit_status == 0
     assert (result.status, result.reason) == ("error", "RuntimeError: dask fell over")
 
@@ -441,11 +310,11 @@ def no_natural_earth(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("no_natural_earth")
 def test_differing_variables_over_the_threshold_are_plotted(tmp_path: Path) -> None:
-    checkout, tests_root, _r, _b = _tree(tmp_path)
+    checkout, tests_root, _r, _b = wm_tree(tmp_path)
     plots = tests_root / "wm-plots" / TEST
     plots.mkdir(parents=True)
     (plots / "stale.png").write_bytes(b"old")
-    _s, comparison = _evaluate(checkout, tests_root, _section(plot="differing"))
+    _s, comparison = evaluate_one(checkout, tests_root, wm_section(plot="differing"))
     assert comparison.plots == [f"wm-plots/{TEST}/atmf000.nc__so2.png"]
     assert (tests_root / comparison.plots[0]).is_file()
     assert not (plots / "stale.png").exists()
@@ -458,7 +327,7 @@ def test_differing_variables_over_the_threshold_are_plotted(tmp_path: Path) -> N
 
 @pytest.mark.usefixtures("no_natural_earth")
 def test_the_plot_threshold_and_cap_choose_the_largest(tmp_path: Path) -> None:
-    checkout, tests_root, rundir, _b = _tree(tmp_path)
+    checkout, tests_root, rundir, _b = wm_tree(tmp_path)
     path = rundir / TEST / "RESTART" / "fv_core.res.tile1.nc"
     with xr.open_dataset(path) as opened:
         dataset = opened.load()
@@ -466,8 +335,8 @@ def test_the_plot_threshold_and_cap_choose_the_largest(tmp_path: Path) -> None:
     dataset["so2"] = dataset["so2"] + 1.0
     path.unlink()
     dataset.to_netcdf(path, engine="netcdf4")
-    _s, comparison = _evaluate(
-        checkout, tests_root, _section(plot="differing", plot_max_variables=1)
+    _s, comparison = evaluate_one(
+        checkout, tests_root, wm_section(plot="differing", plot_max_variables=1)
     )
     assert comparison.plots == [
         f"wm-plots/{TEST}/atmf000.nc__so2.png",
@@ -475,20 +344,20 @@ def test_the_plot_threshold_and_cap_choose_the_largest(tmp_path: Path) -> None:
     ]
     # so2 differs by at most 11 in atmf000.nc and 1 in the restart: above
     # 5 + 0 * |baseline| only the first; o3's 100 in the restart.
-    _s, comparison = _evaluate(
-        checkout, tests_root, _section(plot="differing", plot_atol=5.0)
+    _s, comparison = evaluate_one(
+        checkout, tests_root, wm_section(plot="differing", plot_atol=5.0)
     )
     assert comparison.plots == [
         f"wm-plots/{TEST}/atmf000.nc__so2.png",
         f"wm-plots/{TEST}/RESTART__fv_core.res.tile1.nc__o3.png",
     ]
-    _s, comparison = _evaluate(
-        checkout, tests_root, _section(plot="differing", plot_atol=1.0, plot_rtol=5.0)
+    _s, comparison = evaluate_one(
+        checkout, tests_root, wm_section(plot="differing", plot_atol=1.0, plot_rtol=5.0)
     )
     assert comparison.plots == [
         f"wm-plots/{TEST}/RESTART__fv_core.res.tile1.nc__o3.png"
     ]
-    _s, comparison = _evaluate(checkout, tests_root, _section())
+    _s, comparison = evaluate_one(checkout, tests_root, wm_section())
     assert comparison.plots == []
     assert not (tests_root / "wm-plots" / TEST).exists()
 
@@ -496,13 +365,13 @@ def test_the_plot_threshold_and_cap_choose_the_largest(tmp_path: Path) -> None:
 def test_a_plot_that_fails_is_logged_and_left_out(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    checkout, tests_root, _r, _b = _tree(tmp_path)
+    checkout, tests_root, _r, _b = wm_tree(tmp_path)
     mocker.patch(
         "applications.ufs_weather_model.evaluate.render_wm_bias_plot",
         side_effect=[RuntimeError("no cartopy"), False],
     )
-    _s, comparison = _evaluate(
-        checkout, tests_root, _section(plot="differing", plot_max_variables=2)
+    _s, comparison = evaluate_one(
+        checkout, tests_root, wm_section(plot="differing", plot_max_variables=2)
     )
     assert comparison.status == "compared"
     assert comparison.plots == []
@@ -526,7 +395,7 @@ def _reported(tests_root: Path) -> tuple[TestsSummary, str]:
         tests_root,
         application="ufs-weather-model",
         toolchain=None,
-        provenance=_PROVENANCE,
+        provenance=PROVENANCE,
     )
     evaluate(tests_root, exit_status=1)
     summary = summarize_tests(tests_root, application="ufs-weather-model")
@@ -536,8 +405,8 @@ def _reported(tests_root: Path) -> tuple[TestsSummary, str]:
 def test_report_prints_the_baseline_differences_and_metadata_changes(
     tmp_path: Path,
 ) -> None:
-    checkout, tests_root, _r, rtpwd = _tree(tmp_path)
-    _evaluate(checkout, tests_root, _section())
+    checkout, tests_root, _r, rtpwd = wm_tree(tmp_path)
+    evaluate_one(checkout, tests_root, wm_section())
     summary, text = _reported(tests_root)
     assert summary.comparisons == read_comparisons(tests_root)
     assert (
@@ -550,12 +419,12 @@ def test_report_prints_the_baseline_differences_and_metadata_changes(
 
 
 def test_report_flags_parity_and_prints_skips_and_errors(tmp_path: Path) -> None:
-    checkout, tests_root, _r, _b = _tree(
+    checkout, tests_root, _r, _b = wm_tree(
         tmp_path,
         differ=False,
         verdicts={"atmf000.nc": "NOT IDENTICAL", "GFSPRS.GrbF00": "OK"},
     )
-    _evaluate(checkout, tests_root, _section(atol=1.0))
+    evaluate_one(checkout, tests_root, wm_section(atol=1.0))
     summary, text = _reported(tests_root)
     (parity,) = [i for i in summary.issues if i.kind is IssueKind.TESTS_PARITY]
     assert parity.detail == (
@@ -651,6 +520,6 @@ def test_a_ledger_without_a_wm_summary_has_no_comparisons(tmp_path: Path) -> Non
     root = tmp_path / "root"
     root.mkdir()
     record_local(
-        root, application="ufs-weather-model", toolchain=None, provenance=_PROVENANCE
+        root, application="ufs-weather-model", toolchain=None, provenance=PROVENANCE
     )
     assert summarize_tests(root, application="ufs-weather-model").comparisons == []

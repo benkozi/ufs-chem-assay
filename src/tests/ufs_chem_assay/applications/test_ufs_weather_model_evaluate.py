@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pytest_mock import MockerFixture
 
 from apptests import parse_junit
 from benchmarks import SlurmAccounting, read_test_benchmarks_csv
@@ -731,3 +732,56 @@ def test_evaluate_tests_exits_with_a_failed_self_scheduled_runs_status(
     )
     assert rc == 1
     assert read_test_ledger(tests_root).exit_status == 1
+
+
+def test_evaluate_tests_uploads_under_the_ledgers_run_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    # The run id is minted before the evaluation, so the comparison output
+    # goes up under the same id the ledger (and `report`) carries.
+    from applications.registry import get_application
+    from applications.ufs_weather_model import evaluate as wm_evaluate
+    from cli.main import main
+    from cli.run_config import RunConfig
+
+    _checkout, tests_root, _ = _populate_wm_tree(tmp_path)
+    cfg_path = tmp_path / "wm.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "platform": "ursa",
+                "root_dir": str(tmp_path),
+                "toolchains": {"oneapi": {"modulefile": "ufs_ursa.oneapi"}},
+                "applications": {
+                    "ufs-weather-model": {
+                        "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+                        "ref": "feature/cece-nuopc",
+                        "tests": {"enabled": True},
+                    }
+                },
+                "slurm": {"account": "epic", "qos": "batch", "partition": "u1-compute"},
+            },
+            sort_keys=False,
+        )
+    )
+    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    (tmp_path / "scripts").mkdir(parents=True, exist_ok=True)
+    config.to_yaml(tmp_path / "scripts" / "run-config.yaml")
+    monkeypatch.setattr(wm_evaluate, "slurm_accounting", _completed)
+    spy = mocker.patch(
+        "cli.commands.evaluate_tests.evaluate_wm_run", wraps=wm_evaluate.evaluate_wm_run
+    )
+    argv = [
+        "evaluate-tests",
+        f"--root-dir={tmp_path}",
+        "--application=ufs-weather-model",
+        "--toolchain=oneapi",
+        "--exit-status=0",
+    ]
+    assert main([*argv, "--dry-run"]) == 0
+    kwargs = spy.call_args.kwargs
+    assert kwargs["dry_run"] is True
+    assert kwargs["run_id"] == read_test_ledger(tests_root).run_id
+    assert main(argv) == 0
+    assert spy.call_args.kwargs["dry_run"] is False
+    assert spy.call_args.kwargs["run_id"] == read_test_ledger(tests_root).run_id

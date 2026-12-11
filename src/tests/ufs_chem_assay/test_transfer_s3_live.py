@@ -75,3 +75,46 @@ def test_a_payload_goes_to_s3_and_comes_back(
             if body_passed:
                 raise
             s3_logger.exception("cleanup of %s failed after the test body failed", uri)
+
+
+@pytest.mark.data_integration
+def test_a_weather_model_comparison_goes_up_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The comparison output's upload against the real bucket: the listing
+    # finds an empty prefix, the sync uploads, the second upload is refused.
+    from applications.ufs_weather_model.summary import WmTestComparisonSummary
+    from applications.ufs_weather_model.upload import upload_comparison
+
+    store = f"{_TEST_PREFIX}/{ULID()}"
+    monkeypatch.setenv("ASSAY_OUTPUT_STORE", store)
+    test = "catchem_control_oneapi"
+    csv = tmp_path / "wm-artifacts" / test / "baseline-comparison.csv"
+    csv.parent.mkdir(parents=True)
+    csv.write_text("test,member\ncatchem_control_oneapi,atmf000.nc\n")
+    comparison = WmTestComparisonSummary(
+        test=test, status="compared", csv=f"wm-artifacts/{test}/baseline-comparison.csv"
+    )
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    run_id = str(ULID())
+    destination = f"{store}/{run_id}/{test}/"
+    body_passed = False
+    try:
+        dry = upload_comparison(tmp_path, comparison, run_id, dry_run=True)
+        assert (dry.status, dry.destination) == ("dry_run", destination)
+        first = upload_comparison(tmp_path, comparison, run_id)
+        assert (first.status, first.files) == ("uploaded", 1)
+        again = upload_comparison(tmp_path, comparison, run_id)
+        assert again.status == "refused"
+        assert again.detail == f"{destination} already holds 1 object(s)"
+        body_passed = True
+    finally:
+        try:
+            sync(S3SyncConfig(source=empty, destination=store, delete=True))
+        except Exception:
+            if body_passed:
+                raise
+            s3_logger.exception(
+                "cleanup of %s failed after the test body failed", store
+            )

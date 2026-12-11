@@ -1502,6 +1502,14 @@ def _comparison_lines(summary: TestsSummary) -> list[str]:
         if comparison.plots:
             where = comparison.plots[0].rsplit("/", 1)[0]
             lines.append(f"    plots: {len(comparison.plots)} in {where}/")
+        upload = comparison.upload
+        if upload is not None:
+            lines.append(
+                f"    upload: {upload.status} -> {upload.destination} "
+                f"({upload.files} file(s))"
+                if upload.status in ("uploaded", "dry_run")
+                else f"    upload: {upload.status} ({upload.detail})"
+            )
         if comparison.metadata_changes:
             shown = comparison.metadata_examples
             more = ", ..." if comparison.metadata_changes > len(shown) else ""

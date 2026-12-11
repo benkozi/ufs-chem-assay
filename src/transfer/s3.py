@@ -19,7 +19,8 @@ from s3_sync import S3SyncConfig, check_reachable, sync
 from transfer.config import S3DestinationConfig
 from transfer.destinations import DeliveryError, Destination
 
-_LISTED = re.compile(r"^\(dryrun\) download: (s3://\S+) to ", re.MULTILINE)
+# One `(dryrun) download:` line per object a dry-run download lists.
+LISTED_KEY = re.compile(r"^\(dryrun\) download: (s3://\S+) to ", re.MULTILINE)
 
 
 def list_keys(uri: str, pattern: str, *, profile: str | None) -> list[str]:
@@ -39,7 +40,7 @@ def list_keys(uri: str, pattern: str, *, profile: str | None) -> list[str]:
             )
         )
     names = []
-    for key in _LISTED.findall(result.output):
+    for key in LISTED_KEY.findall(result.output):
         relative = key.removeprefix(f"{uri}/")
         if "/" not in relative and fnmatch.fnmatchcase(relative, pattern):
             names.append(relative)

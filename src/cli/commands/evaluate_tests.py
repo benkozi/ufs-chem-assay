@@ -8,6 +8,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from ulid import ULID
+
 import apptests
 from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
 from applications.ufs_weather_model.evaluate import evaluate_wm_run
@@ -65,6 +67,15 @@ def register(subparsers: Subparsers, name: str) -> None:
         ),
     )
     evaluate.add_argument(
+        "--dry-run",
+        action="store_true",
+        help=(
+            "ufs-weather-model with comparison.upload_evaluation: plan the "
+            "comparison output's upload without uploading; the evaluation itself "
+            "is recorded as usual"
+        ),
+    )
+    evaluate.add_argument(
         "--exit-status",
         type=int,
         default=None,
@@ -105,6 +116,9 @@ def handler(args: argparse.Namespace) -> int:
                 )
             effective_exit = args.exit_status
             wm_accounting: SlurmAccounting | None = None
+            # Minted first: a weather-model comparison is uploaded under it
+            # before the ledger is written.
+            run_id = str(ULID())
             if isinstance(section, UfsWeatherModelRunSection):
                 wm_result = evaluate_wm_run(
                     checkout=config.checkout_dir(app),
@@ -112,6 +126,8 @@ def handler(args: argparse.Namespace) -> int:
                     platform=config.platform,
                     section=section,
                     exit_status=args.exit_status,
+                    run_id=run_id,
+                    dry_run=args.dry_run,
                 )
                 effective_exit = wm_result.exit_status
                 wm_accounting = wm_result.accounting
@@ -124,6 +140,7 @@ def handler(args: argparse.Namespace) -> int:
                 passed_marker=plan.passed_marker if plan else None,
                 junit_parts=plan.junit_parts if plan else None,
                 capture=section.tests.capture,
+                run_id=run_id,
             )
             ledger = apptests.evaluate(
                 tests_root, exit_status=effective_exit, accounting=wm_accounting

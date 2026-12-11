@@ -442,15 +442,18 @@ def record_local(
     junit_parts: list[str] | None = None,
     capture: list[str] | None = None,
     build: str | None = None,
+    run_id: str | None = None,
 ) -> TestLedger:
     """Record a test run made in place (native, docker): the stage script
     ran the tests into <tests root>/tests.out and tests.xml; this starts
     the run's ledger, which `evaluate` then completes with the command's
-    exit status."""
+    exit status. `run_id`: one the caller minted already (evaluate-tests,
+    which uploads a weather-model comparison under it first); a new ULID
+    otherwise."""
     tests_root.mkdir(parents=True, exist_ok=True)
     stem = CONVENTIONS.tests_stem
     ledger = TestLedger(
-        run_id=str(ULID()),
+        run_id=run_id or str(ULID()),
         application=application,
         toolchain=toolchain,
         build=build,

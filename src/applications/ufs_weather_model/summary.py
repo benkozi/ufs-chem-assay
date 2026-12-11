@@ -46,6 +46,26 @@ class WmMemberDifference(StrictModel):
     )
 
 
+class WmUploadSummary(StrictModel):
+    """The comparison output's upload to <output store>/<run id>/<test>/."""
+
+    status: Literal["uploaded", "dry_run", "refused", "failed"] = Field(
+        description=(
+            "uploaded; dry_run (planned, nothing moved); refused (the destination "
+            "already holds something); failed (see detail)"
+        )
+    )
+    destination: str | None = Field(
+        default=None, description="Where it went or would go; None when unknown"
+    )
+    files: int = Field(
+        default=0, description="Files staged: the CSVs, nccmp logs and plots"
+    )
+    detail: str | None = Field(
+        default=None, description="Why it was refused or failed; None otherwise"
+    )
+
+
 class WmTestComparisonSummary(StrictModel):
     """One test's comparison against rt.sh's baseline directory, as
     `wm-summary.yaml` and `report` carry it."""
@@ -115,6 +135,10 @@ class WmTestComparisonSummary(StrictModel):
     plots: list[str] = Field(
         default_factory=list,
         description="Bias plots made (comparison.plot: differing), relative to the tests root",
+    )
+    upload: WmUploadSummary | None = Field(
+        default=None,
+        description="The upload (comparison.upload_evaluation); None when not asked for",
     )
 
 

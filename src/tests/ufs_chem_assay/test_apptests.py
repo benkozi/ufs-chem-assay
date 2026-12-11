@@ -512,6 +512,16 @@ def test_a_run_in_place_is_recorded_with_its_exit_status(tmp_path: Path) -> None
     assert again.run_id != started.run_id
     evaluate(root, exit_status=0)
     assert len(read_test_benchmarks_csv(root / CONVENTIONS.benchmarks)) == 2
+    # A run id minted by the caller (evaluate-tests, before the evaluation
+    # that uploads under it) is the ledger's.
+    minted = record_local(
+        root,
+        application="cece",
+        toolchain=None,
+        provenance=local,
+        run_id="01JFZ0000000000000000000AB",
+    )
+    assert minted.run_id == "01JFZ0000000000000000000AB"
 
 
 # ── cancelling ───────────────────────────────────────────────────────────────

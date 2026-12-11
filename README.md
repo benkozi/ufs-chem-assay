@@ -968,7 +968,16 @@ builds under the docker runtime.
   first time and lowest model level, on `lon`/`lat` for write-component
   files and on the index axes for restart tiles; anything else is logged
   and skipped. The CSV's `plotted` column marks them. `wm-plots/` is never
-  part of a `transfer` payload.
+  part of a `transfer` payload. With `comparison.upload_evaluation: true`,
+  each compared test's CSVs, `nccmp` logs and plots (staged apart, so no
+  model output can go up) are copied to
+  `<output store>/<test run id>/<test>/` (`ASSAY_OUTPUT_STORE`: an S3
+  prefix, by default `s3://ufs-chem/assay-output`, or a local directory).
+  The test run id is the ledger's, the one `report` shows: `evaluate-tests`
+  mints it before evaluating. A destination that already holds anything is
+  refused; `evaluate-tests --dry-run` plans the upload without making it;
+  an unreachable store or a failed sync is recorded (`upload: failed
+  (...)` in `report`) and never changes the exit status.
   `transfer.git.max_mb` (default `25.0` MiB,
   `null` disables) guards `ufs-chem-assay transfer` against oversized payloads
   before anything is committed or pushed to the transfer git repository.
