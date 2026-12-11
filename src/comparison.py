@@ -11,8 +11,11 @@ executed on the active distributed client.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from pathlib import Path
+import filecmp
+import shlex
+from collections.abc import Collection, Sequence
+from pathlib import Path, PurePosixPath
+from typing import Literal
 
 import dask.array as dsa
 import netCDF4
@@ -83,10 +86,49 @@ class VariableComparison(StrictModel):
     detail: str | None = Field(
         None, description="Human-readable mismatch detail; None when everything matched"
     )
+    baseline_abs_max: float | None = Field(
+        None,
+        description="Largest |baseline| value (nan-aware); None for non-numeric data or when shapes prevented comparison",
+    )
+    values_match: bool | None = Field(
+        None,
+        description=(
+            "Whether the values matched under the tolerances, whatever the dtypes "
+            "(nccmp -d's view: data only); data_match also requires equal dtypes"
+        ),
+    )
+    within_tolerance: bool | None = Field(
+        None,
+        description="Whether the values are within a second, looser check's atol + rtol * |baseline|; None when none was asked for",
+    )
 
     @property
     def passed(self) -> bool:
         return self.dtype_match and self.data_match and self.attributes_match
+
+
+# How long a metadata value may be in a change record.
+METADATA_VALUE_CHARS = 200
+# The variable name of a file-level metadata change.
+GLOBAL = "<global>"
+# A value one side does not have.
+ABSENT = "<absent>"
+
+
+class MetadataChange(StrictModel):
+    """One strict check that differs but does not decide an nccmp-rules
+    verdict (rt.sh passes no -m): reported, not judged."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    variable: str = Field(description=f"The variable, or {GLOBAL} for the file")
+    check: str = Field(description="format, dimensions, dtype, or attribute:<name>")
+    run_value: str = Field(
+        description=f"The run's value ({ABSENT} when missing), cut to {METADATA_VALUE_CHARS} characters"
+    )
+    baseline_value: str = Field(
+        description=f"The baseline's value ({ABSENT} when missing), cut to {METADATA_VALUE_CHARS} characters"
+    )
 
 
 class FileComparison(StrictModel):
@@ -111,6 +153,126 @@ class FileComparison(StrictModel):
         description="Per-variable outcomes for the common variables"
     )
     passed: bool = Field(description="Whether every check for this file pair passed")
+    variables_only_in_run: list[str] = Field(
+        default_factory=list,
+        description="Variables the realization has and the baseline lacks",
+    )
+    variables_only_in_baseline: list[str] = Field(
+        default_factory=list,
+        description="Variables the baseline has and the realization lacks",
+    )
+    excluded_variables: list[str] = Field(
+        default_factory=list,
+        description="Variables the nccmp rules excluded, present on a side and not compared",
+    )
+    rt_parity_passed: bool | None = Field(
+        None,
+        description=(
+            "The verdict under the nccmp rules (data of every compared variable, the "
+            "variable name sets, global attributes unless CMP_DATAONLY); None "
+            "without rules"
+        ),
+    )
+    within_tolerance: bool | None = Field(
+        None,
+        description="The same verdict with a looser data check; None when none was asked for",
+    )
+    metadata_changes: list[MetadataChange] = Field(
+        default_factory=list,
+        description="Strict checks that differ but do not decide the nccmp-rules verdict",
+    )
+
+
+# rt.sh's nccmp options the harness models, by the list each one fills: the
+# long form (`--exclude=a,b` or `--exclude a,b`) and the short one (`-x a,b`
+# or `-xa,b`).
+_NCCMP_LISTS = {
+    "exclude_variables": ("--exclude", "-x"),
+    "exclude_global_attributes": ("--globalex", None),
+}
+
+
+def _nccmp_options(text: str) -> tuple[dict[str, list[str]], list[str]]:
+    """The lists the modeled options fill, and every other option, verbatim."""
+    found: dict[str, list[str]] = {key: [] for key in _NCCMP_LISTS}
+    try:
+        tokens = shlex.split(text)
+    except ValueError:
+        return found, [text]
+    unsupported: list[str] = []
+    position = 0
+    while position < len(tokens):
+        token = tokens[position]
+        position += 1
+        value: str | None = None
+        for key, (long, short) in _NCCMP_LISTS.items():
+            if token.startswith(f"{long}="):
+                value = token[len(long) + 1 :]
+            elif token == long or (short is not None and token == short):
+                if position < len(tokens):
+                    value = tokens[position]
+                    position += 1
+            elif short is not None and token.startswith(short):
+                value = token[len(short) :]
+            if value is not None:
+                found[key] += [part for part in value.split(",") if part]
+                break
+        if value is None:
+            unsupported.append(token)
+    return found, unsupported
+
+
+class NccmpRules(StrictModel):
+    """rt.sh's nccmp call as comparison rules: `nccmp -d -S -q -f -B
+    --Attribute=checksum --warn=format [-g] ${nccmp_exclude}
+    ${nccmp_exclude_attr}`. Without -m, nccmp compares data only: variable
+    attributes, dimensions, format and dtype do not decide the verdict."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    compare_global_attributes: bool = Field(
+        True, description="nccmp -g: false when the test sets CMP_DATAONLY=true"
+    )
+    exclude_variables: list[str] = Field(
+        default_factory=list,
+        description="Variables not compared: --exclude= / -x in nccmp_exclude",
+    )
+    exclude_global_attributes: list[str] = Field(
+        default_factory=list,
+        description="Global attributes not compared: --globalex= in nccmp_exclude_attr",
+    )
+    unsupported_options: list[str] = Field(
+        default_factory=list,
+        description="nccmp options the harness does not model; parity with rt.sh is not claimed when any",
+    )
+    nan_equal: bool = Field(
+        False, description="nccmp -N: rt.sh does not pass it, so NaN never equals NaN"
+    )
+
+    @property
+    def parity_claimed(self) -> bool:
+        return not self.unsupported_options
+
+    @classmethod
+    def from_rt_options(
+        cls, *, cmp_dataonly: bool, nccmp_exclude: str, nccmp_exclude_attr: str
+    ) -> NccmpRules:
+        """The rules of a test's CMP_DATAONLY, nccmp_exclude and
+        nccmp_exclude_attr (option strings, passed to nccmp verbatim, so any
+        option may sit in either)."""
+        lists: dict[str, list[str]] = {key: [] for key in _NCCMP_LISTS}
+        unsupported: list[str] = []
+        for text in (nccmp_exclude, nccmp_exclude_attr):
+            found, others = _nccmp_options(text)
+            for key, values in found.items():
+                lists[key] += values
+            unsupported += others
+        return cls(
+            compare_global_attributes=not cmp_dataonly,
+            exclude_variables=lists["exclude_variables"],
+            exclude_global_attributes=lists["exclude_global_attributes"],
+            unsupported_options=unsupported,
+        )
 
 
 class BaselineComparisonResult(StrictModel):
@@ -224,13 +386,38 @@ def _stringified_attrs(attrs: dict[str, object]) -> dict[str, str]:
     return {str(key): str(value) for key, value in attrs.items()}
 
 
+def _close(
+    real: dsa.Array,
+    base: dsa.Array,
+    atol: float,
+    rtol: float,
+    both_nan: dsa.Array | None,
+) -> dsa.Array:
+    """Elementwise match under `atol + rtol * |base|` (exact when both are
+    0), positions NaN on both sides matching when `both_nan` is given."""
+    equal: dsa.Array = (
+        (real == base)
+        if atol == 0.0 and rtol == 0.0
+        else (abs(real - base) <= atol + rtol * abs(base))
+    )
+    if both_nan is not None:
+        equal = equal | both_nan
+    return equal
+
+
 def _compare_variable(
     name: str,
     realization: xr.DataArray,
     baseline: xr.DataArray,
     atol: float,
     rtol: float,
+    *,
+    nan_equal: bool = True,
+    tolerance: tuple[float, float] | None = None,
 ) -> VariableComparison:
+    """`nan_equal`: NaN on both sides counts as equal (the combination
+    comparison's rule; nccmp without -N says otherwise). `tolerance`: a
+    second (atol, rtol) check reported as within_tolerance."""
     dtype_match = realization.dtype == baseline.dtype
     attrs_real = _stringified_attrs(realization.attrs)
     attrs_base = _stringified_attrs(baseline.attrs)
@@ -252,6 +439,8 @@ def _compare_variable(
             attributes_match=attributes_match,
             max_abs_diff=None,
             detail="; ".join(detail_parts),
+            values_match=False,
+            within_tolerance=None if tolerance is None else False,
         )
 
     if not (
@@ -285,6 +474,8 @@ def _compare_variable(
             diff_max=0.0 if equal else None,
             diff_median=0.0 if equal else None,
             detail="; ".join(detail_parts) or None,
+            values_match=equal,
+            within_tolerance=None if tolerance is None else equal,
         )
 
     real = dsa.asarray(realization.data)
@@ -293,24 +484,23 @@ def _compare_variable(
         baseline.dtype, np.floating
     ):
         nan_positions_equal = dsa.isnan(real) == dsa.isnan(base)
-        both_nan = dsa.isnan(real) & dsa.isnan(base)
-        if atol == 0.0 and rtol == 0.0:
-            values_equal = (real == base) | both_nan
-        else:
-            values_equal = (abs(real - base) <= atol + rtol * abs(base)) | both_nan
-        elements_ok = values_equal & nan_positions_equal
-        equal_graph = elements_ok.all()
-        mismatch_graph = dsa.sum(~elements_ok)
-        diff_graph = dsa.nanmax(abs(real - base))
-    else:
-        elements_ok = (
-            (real == base)
-            if atol == 0.0 and rtol == 0.0
-            else (abs(real - base) <= atol + rtol * abs(base))
+        both_nan = (dsa.isnan(real) & dsa.isnan(base)) if nan_equal else None
+        elements_ok = _close(real, base, atol, rtol, both_nan) & nan_positions_equal
+        loose_ok = (
+            None
+            if tolerance is None
+            else _close(real, base, *tolerance, both_nan) & nan_positions_equal
         )
-        equal_graph = elements_ok.all()
-        mismatch_graph = dsa.sum(~elements_ok)
+        diff_graph = dsa.nanmax(abs(real - base))
+        base_max_graph = dsa.nanmax(abs(base))
+    else:
+        elements_ok = _close(real, base, atol, rtol, None)
+        loose_ok = None if tolerance is None else _close(real, base, *tolerance, None)
         diff_graph = abs(real - base).max()
+        base_max_graph = abs(base).max()
+    equal_graph = elements_ok.all()
+    mismatch_graph = dsa.sum(~elements_ok)
+    loose_graph = True if loose_ok is None else loose_ok.all()
 
     # Difference statistics: the descriptive set applied to the difference
     # field, plus RMSE — one batched compute alongside the match reductions.
@@ -337,7 +527,16 @@ def _compare_variable(
         diff_min,
         diff_max,
         diff_median,
-    ) = compute(equal_graph, mismatch_graph, diff_graph, *stats_graphs)
+        base_max,
+        loose,
+    ) = compute(
+        equal_graph,
+        mismatch_graph,
+        diff_graph,
+        *stats_graphs,
+        base_max_graph,
+        loose_graph,
+    )
     data_match = bool(equal) and dtype_match
     max_abs_diff = float(max_diff) if np.isfinite(max_diff) else None
     if not bool(equal):
@@ -359,6 +558,9 @@ def _compare_variable(
         diff_max=float(diff_max),
         diff_median=float(diff_median),
         detail="; ".join(detail_parts) or None,
+        baseline_abs_max=float(base_max) if np.isfinite(base_max) else None,
+        values_match=bool(equal),
+        within_tolerance=None if tolerance is None else bool(loose),
     )
 
 
@@ -367,16 +569,47 @@ def _netcdf_data_model(path: Path) -> str:
         return str(ds.data_model)
 
 
+def _cut(value: object) -> str:
+    text = str(value)
+    if len(text) <= METADATA_VALUE_CHARS:
+        return text
+    return text[: METADATA_VALUE_CHARS - 3] + "..."
+
+
+def _attribute_changes(
+    variable: str,
+    real: dict[str, str],
+    base: dict[str, str],
+    skip: Collection[str] = (),
+) -> list[MetadataChange]:
+    return [
+        MetadataChange(
+            variable=variable,
+            check=f"attribute:{key}",
+            run_value=_cut(real.get(key, ABSENT)),
+            baseline_value=_cut(base.get(key, ABSENT)),
+        )
+        for key in sorted(set(real) | set(base))
+        if key not in skip and real.get(key) != base.get(key)
+    ]
+
+
 def _compare_file(
     realization_path: Path,
     baseline_path: Path,
     atol: float,
     rtol: float,
     ignore_global_attributes: Sequence[str] = (),
+    *,
+    rules: NccmpRules | None = None,
+    tolerance: tuple[float, float] | None = None,
 ) -> FileComparison:
-    format_match = _netcdf_data_model(realization_path) == _netcdf_data_model(
-        baseline_path
-    )
+    """With `rules`, also the nccmp-rules verdict (rt_parity_passed), the
+    excluded variables, and the metadata changes; `tolerance` adds a looser
+    data check (within_tolerance)."""
+    real_format = _netcdf_data_model(realization_path)
+    base_format = _netcdf_data_model(baseline_path)
+    format_match = real_format == base_format
 
     with (
         xr.open_dataset(
@@ -395,8 +628,10 @@ def _compare_file(
         ) as base,
     ):
         dimensions_match = dict(real.sizes) == dict(base.sizes)
-        real_vars = set(map(str, real.variables))
-        base_vars = set(map(str, base.variables))
+        excluded = set() if rules is None else set(rules.exclude_variables)
+        all_real = set(map(str, real.variables))
+        all_base = set(map(str, base.variables))
+        real_vars, base_vars = all_real - excluded, all_base - excluded
         variables_match = real_vars == base_vars
         # The adapter's volatile_global_attributes (run stamps) must still be
         # present on both sides — only their values are not compared; every
@@ -412,9 +647,87 @@ def _compare_file(
         )
 
         variables = [
-            _compare_variable(name, real[name], base[name], atol, rtol)
+            _compare_variable(
+                name,
+                real[name],
+                base[name],
+                atol,
+                rtol,
+                nan_equal=True if rules is None else rules.nan_equal,
+                tolerance=tolerance,
+            )
             for name in sorted(real_vars & base_vars)
         ]
+        changes: list[MetadataChange] = []
+        parity: bool | None = None
+        loose: bool | None = None
+        if rules is not None:
+            judged_globals = rules.compare_global_attributes
+            global_skip = set(rules.exclude_global_attributes)
+            real_globals = _stringified_attrs(dict(real.attrs))
+            base_globals = _stringified_attrs(dict(base.attrs))
+            globals_ok = not judged_globals or (
+                {k: v for k, v in real_globals.items() if k not in global_skip}
+                == {k: v for k, v in base_globals.items() if k not in global_skip}
+            )
+            if not format_match:
+                changes.append(
+                    MetadataChange(
+                        variable=GLOBAL,
+                        check="format",
+                        run_value=real_format,
+                        baseline_value=base_format,
+                    )
+                )
+            if not dimensions_match:
+                changes.append(
+                    MetadataChange(
+                        variable=GLOBAL,
+                        check="dimensions",
+                        run_value=_cut(dict(sorted(real.sizes.items()))),
+                        baseline_value=_cut(dict(sorted(base.sizes.items()))),
+                    )
+                )
+            # Global attributes the verdict does not judge are metadata.
+            unjudged = (
+                set(real_globals) | set(base_globals)
+                if not judged_globals
+                else global_skip
+            )
+            changes += _attribute_changes(
+                GLOBAL,
+                real_globals,
+                base_globals,
+                skip=(set(real_globals) | set(base_globals)) - unjudged,
+            )
+            for variable in variables:
+                if not variable.dtype_match:
+                    changes.append(
+                        MetadataChange(
+                            variable=variable.name,
+                            check="dtype",
+                            run_value=str(real[variable.name].dtype),
+                            baseline_value=str(base[variable.name].dtype),
+                        )
+                    )
+                # A checksum over different data only restates the difference.
+                changes += _attribute_changes(
+                    variable.name,
+                    _stringified_attrs(dict(real[variable.name].attrs)),
+                    _stringified_attrs(dict(base[variable.name].attrs)),
+                    skip=() if variable.values_match else ("checksum",),
+                )
+            parity = (
+                variables_match
+                and globals_ok
+                and all(bool(v.values_match) for v in variables)
+            )
+            if tolerance is not None:
+                loose = (
+                    variables_match
+                    and globals_ok
+                    and all(bool(v.within_tolerance) for v in variables)
+                )
 
     passed = (
         format_match
@@ -431,9 +744,16 @@ def _compare_file(
         global_attributes_match=global_attributes_match,
         variables=variables,
         passed=passed,
+        variables_only_in_run=sorted(real_vars - base_vars),
+        variables_only_in_baseline=sorted(base_vars - real_vars),
+        excluded_variables=sorted(excluded & (all_real | all_base)),
+        rt_parity_passed=parity,
+        within_tolerance=loose,
+        metadata_changes=changes,
     )
+    verdict = passed if parity is None else parity
     logger.info(
-        "compared %s: %s", realization_path.name, "passed" if passed else "FAILED"
+        "compared %s: %s", realization_path.name, "passed" if verdict else "FAILED"
     )
     return comparison
 
@@ -553,6 +873,29 @@ def compare_with_baseline(
     return result
 
 
+# The per-variable statistic columns, shared by both CSV writers so they
+# cannot drift.
+_STATISTIC_COLUMNS = [
+    "dtype_match",
+    "data_match",
+    "attributes_match",
+    "max_abs_diff",
+    "rmse",
+    "n_evaluated",
+    "n_mismatched",
+    "diff_sum",
+    "diff_mean",
+    "diff_std",
+    "diff_min",
+    "diff_max",
+    "diff_median",
+]
+
+
+def _statistic_cells(variable: VariableComparison) -> dict[str, object]:
+    return {column: getattr(variable, column) for column in _STATISTIC_COLUMNS}
+
+
 _COMPARISON_COLUMNS = [
     "run_id",
     "application",
@@ -570,19 +913,7 @@ _COMPARISON_COLUMNS = [
     "variables_match",
     "global_attributes_match",
     "variable",
-    "dtype_match",
-    "data_match",
-    "attributes_match",
-    "max_abs_diff",
-    "rmse",
-    "n_evaluated",
-    "n_mismatched",
-    "diff_sum",
-    "diff_mean",
-    "diff_std",
-    "diff_min",
-    "diff_max",
-    "diff_median",
+    *_STATISTIC_COLUMNS,
     "passed",
 ]
 
@@ -613,19 +944,7 @@ def write_comparison_csv(
                     "variables_match": file.variables_match,
                     "global_attributes_match": file.global_attributes_match,
                     "variable": variable.name,
-                    "dtype_match": variable.dtype_match,
-                    "data_match": variable.data_match,
-                    "attributes_match": variable.attributes_match,
-                    "max_abs_diff": variable.max_abs_diff,
-                    "rmse": variable.rmse,
-                    "n_evaluated": variable.n_evaluated,
-                    "n_mismatched": variable.n_mismatched,
-                    "diff_sum": variable.diff_sum,
-                    "diff_mean": variable.diff_mean,
-                    "diff_std": variable.diff_std,
-                    "diff_min": variable.diff_min,
-                    "diff_max": variable.diff_max,
-                    "diff_median": variable.diff_median,
+                    **_statistic_cells(variable),
                     "passed": result.passed,
                 }
             )
@@ -646,3 +965,283 @@ def concatenate_comparison_csvs(csv_paths: list[Path], out_path: Path) -> pd.Dat
         out_path,
     )
     return combined
+
+
+# ── a weather-model run directory against rt.sh's baseline directory ────────
+
+
+class MemberComparison(StrictModel):
+    """One member of rt.sh's LIST_FILES, compared."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    member: str = Field(
+        description="The path relative to both directories (RESTART/... included)"
+    )
+    kind: Literal["netcdf", "bytes"] = Field(
+        description="netcdf when the extension starts with nc (rt.sh's rule), else bytes (rt.sh's cmp)"
+    )
+    status: Literal["compared", "missing_run", "missing_baseline", "error"] = Field(
+        description="Whether both sides were there and could be read"
+    )
+    byte_identical: bool | None = Field(
+        None,
+        description="A byte member's cmp outcome; None for NetCDF or when not compared",
+    )
+    file: FileComparison | None = Field(
+        None, description="A NetCDF member's comparison; None otherwise"
+    )
+    rt_verdict: str | None = Field(
+        None,
+        description="rt.sh's own verdict for the member (OK, NOT IDENTICAL, ...) from the rt_ log; None when not read",
+    )
+    detail: str | None = Field(
+        None, description="Why it was not compared, or `byte comparison only`"
+    )
+
+    @property
+    def passed(self) -> bool:
+        if self.status != "compared":
+            return False
+        if self.file is not None:
+            return bool(self.file.rt_parity_passed)
+        return bool(self.byte_identical)
+
+    @property
+    def within_tolerance(self) -> bool | None:
+        return None if self.file is None else self.file.within_tolerance
+
+    @property
+    def parity(self) -> bool | None:
+        if self.rt_verdict is None:
+            return None
+        return (self.rt_verdict == "OK") == self.passed
+
+
+class MemberMetadataChange(StrictModel):
+    """A metadata change, with the member it is in."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    member: str = Field(description="The member the change is in")
+    variable: str = Field(description=f"The variable, or {GLOBAL} for the file")
+    check: str = Field(description="format, dimensions, dtype, or attribute:<name>")
+    run_value: str = Field(description="The run's value")
+    baseline_value: str = Field(description="The baseline's value")
+
+
+class DirectoryComparison(StrictModel):
+    """A run directory against a baseline directory, member by member."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_dir: Path = Field(description="The run directory (rt.sh's RUNDIR)")
+    baseline_dir: Path = Field(
+        description="The baseline directory rt.sh compared against"
+    )
+    baseline_dir_exists: bool = Field(
+        description="Whether the baseline directory exists; nothing is compared when it does not"
+    )
+    atol: float = Field(description="The looser check's absolute tolerance (0: none)")
+    rtol: float = Field(description="The looser check's relative tolerance (0: none)")
+    rules: NccmpRules = Field(description="The nccmp rules the verdict follows")
+    members: list[MemberComparison] = Field(
+        description="One entry per member, in the order given"
+    )
+
+    @property
+    def passed(self) -> bool:
+        return self.baseline_dir_exists and all(m.passed for m in self.members)
+
+    def metadata_changes(self) -> list[MemberMetadataChange]:
+        """Every member's metadata changes, in member order."""
+        return [
+            MemberMetadataChange(member=m.member, **change.model_dump())
+            for m in self.members
+            if m.file is not None
+            for change in m.file.metadata_changes
+        ]
+
+
+def _is_netcdf(member: str) -> bool:
+    # rt.sh: [[ ${i##*.} == nc* ]], the text after the last dot (the whole
+    # name when there is none).
+    return member.rsplit(".", 1)[-1].startswith("nc")
+
+
+def _compare_member(
+    run_dir: Path,
+    baseline_dir: Path,
+    member: str,
+    rules: NccmpRules,
+    tolerance: tuple[float, float] | None,
+) -> MemberComparison:
+    kind: Literal["netcdf", "bytes"] = "netcdf" if _is_netcdf(member) else "bytes"
+    relative = PurePosixPath(member)
+    if not member or relative.is_absolute() or ".." in relative.parts:
+        return MemberComparison(
+            member=member,
+            kind=kind,
+            status="error",
+            detail=f"{member!r} is not a relative path inside the run and baseline directories",
+        )
+    run_path, base_path = run_dir / member, baseline_dir / member
+    if not run_path.is_file():
+        return MemberComparison(member=member, kind=kind, status="missing_run")
+    if not base_path.is_file():
+        return MemberComparison(member=member, kind=kind, status="missing_baseline")
+    try:
+        if kind == "bytes":
+            return MemberComparison(
+                member=member,
+                kind=kind,
+                status="compared",
+                byte_identical=filecmp.cmp(run_path, base_path, shallow=False),
+                detail="byte comparison only",
+            )
+        file = _compare_file(
+            run_path, base_path, 0.0, 0.0, rules=rules, tolerance=tolerance
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.error("cannot compare %s: %s", member, exc)
+        return MemberComparison(
+            member=member, kind=kind, status="error", detail=str(exc)
+        )
+    return MemberComparison(member=member, kind=kind, status="compared", file=file)
+
+
+def compare_directories(
+    run_dir: Path,
+    baseline_dir: Path,
+    members: Sequence[str],
+    rules: NccmpRules,
+    *,
+    atol: float = 0.0,
+    rtol: float = 0.0,
+) -> DirectoryComparison:
+    """Each member of `run_dir` against the same path in `baseline_dir`, as
+    rt.sh does: NetCDF by the nccmp `rules` at zero tolerance (plus a looser
+    within_tolerance check when atol or rtol is non-zero), anything else
+    byte for byte. Never raises for data reasons: a missing side, a
+    missing baseline directory or an unreadable file is in the result."""
+    tolerance = None if atol == 0.0 and rtol == 0.0 else (atol, rtol)
+    exists = baseline_dir.is_dir()
+    compared = (
+        [_compare_member(run_dir, baseline_dir, m, rules, tolerance) for m in members]
+        if exists
+        else []
+    )
+    result = DirectoryComparison(
+        run_dir=run_dir,
+        baseline_dir=baseline_dir,
+        baseline_dir_exists=exists,
+        atol=atol,
+        rtol=rtol,
+        rules=rules,
+        members=compared,
+    )
+    logger.info(
+        "compared %s against %s: %s",
+        run_dir,
+        baseline_dir,
+        "passed" if result.passed else "FAILED",
+    )
+    return result
+
+
+_DIRECTORY_COLUMNS = [
+    "test",
+    "baseline_dir",
+    "baseline_kind",
+    "member",
+    "kind",
+    "status",
+    "rt_verdict",
+    "parity",
+    "byte_identical",
+    "format_match",
+    "dimensions_match",
+    "variables_match",
+    "global_attributes_match",
+    "variable",
+    *_STATISTIC_COLUMNS,
+    "baseline_abs_max",
+    "within_tolerance",
+    "passed",
+    "plotted",
+]
+
+
+def write_directory_comparison_csv(
+    result: DirectoryComparison,
+    test: str,
+    baseline_kind: str,
+    csv_path: Path,
+    plotted: Collection[tuple[str, str]] = (),
+) -> pd.DataFrame:
+    """One row per (member, variable), and one per member with no variables
+    (byte and missing members) with empty statistic cells. `plotted`: the
+    (member, variable) pairs a bias plot was made for."""
+    rows: list[dict[str, object]] = []
+    for member in result.members:
+        common: dict[str, object] = {
+            "test": test,
+            "baseline_dir": str(result.baseline_dir),
+            "baseline_kind": baseline_kind,
+            "member": member.member,
+            "kind": member.kind,
+            "status": member.status,
+            "rt_verdict": member.rt_verdict,
+            "parity": member.parity,
+            "byte_identical": member.byte_identical,
+            "passed": member.passed,
+        }
+        file = member.file
+        if file is not None:
+            common |= {
+                "format_match": file.format_match,
+                "dimensions_match": file.dimensions_match,
+                "variables_match": file.variables_match,
+                "global_attributes_match": file.global_attributes_match,
+            }
+        variables = [] if file is None else file.variables
+        if not variables:
+            rows.append(common | {"plotted": False})
+        for variable in variables:
+            rows.append(
+                common
+                | _statistic_cells(variable)
+                | {
+                    "variable": variable.name,
+                    "baseline_abs_max": variable.baseline_abs_max,
+                    "within_tolerance": variable.within_tolerance,
+                    "plotted": (member.member, variable.name) in plotted,
+                }
+            )
+    frame = pd.DataFrame(rows, columns=_DIRECTORY_COLUMNS)
+    frame.to_csv(csv_path, index=False)
+    logger.info("wrote %s directory comparison row(s) to %s", len(frame), csv_path)
+    return frame
+
+
+_METADATA_COLUMNS = [
+    "test",
+    "member",
+    "variable",
+    "check",
+    "run_value",
+    "baseline_value",
+]
+
+
+def write_metadata_changes_csv(
+    result: DirectoryComparison, test: str, csv_path: Path
+) -> pd.DataFrame:
+    """Every metadata change of the comparison, one row each."""
+    rows = [
+        {"test": test, **change.model_dump()} for change in result.metadata_changes()
+    ]
+    frame = pd.DataFrame(rows, columns=_METADATA_COLUMNS)
+    frame.to_csv(csv_path, index=False)
+    logger.info("wrote %s metadata change(s) to %s", len(frame), csv_path)
+    return frame

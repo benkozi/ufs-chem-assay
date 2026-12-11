@@ -172,6 +172,24 @@ driver running once per combination. If the driver run fails, its
 `test_driver_execution` fails and that combination's assertion tests are
 skipped with a `driver run failed: ...` reason.
 
+The same module also compares a directory against a directory by `rt.sh`'s
+rules, for the weather model, whose baselines `rt.sh` owns
+(`comparison.compare_directories`, wired into evaluation in a later
+change): each member of the test's `LIST_FILES` is NetCDF when its
+extension starts with `nc` (`rt.sh`'s rule) and is otherwise byte-compared
+(`cmp`). The verdict follows `rt.sh`'s nccmp call (`NccmpRules`: data
+only, global attributes unless `CMP_DATAONLY`, the `--exclude=` / `-x` and
+`--globalex=` options of `nccmp_exclude` / `nccmp_exclude_attr`, NaN never
+equal to NaN; any other option is recorded, and parity is then not
+claimed). Format, dimensions, dtype and variable attributes do not decide
+it: they are reported as metadata changes (a `checksum` attribute only
+when the data is identical). Optional `atol` / `rtol` add a
+`within_tolerance` answer beside the zero-tolerance verdict, never instead
+of it. `write_directory_comparison_csv` writes one row per member and
+variable with the combination CSV's statistic columns, plus
+`baseline_abs_max`, `rt_verdict` and `parity`;
+`write_metadata_changes_csv` lists the metadata changes.
+
 Options:
 
 - `--application=NAME` — run only suites of this application (registry
