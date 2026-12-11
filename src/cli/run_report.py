@@ -35,6 +35,10 @@ import yaml
 from pydantic import Field
 from ulid import ULID
 
+from applications.ufs_weather_model.summary import (
+    WmTestComparisonSummary,
+    read_comparisons,
+)
 from apptests import JunitFailure, captured_lines, junit_details, junit_reports
 from baselines.models import BASELINE_CONVENTIONS
 from baselines.plan import read_run, read_test_report
@@ -81,6 +85,8 @@ class IssueKind(StrEnum):
     TESTS_FAILED = "tests-failed"  # the junit report names failed tests
     TESTS_JOB_FAILED = "tests-job-failed"  # nonzero without a failed test to name
     TESTS_STALE = "tests-stale"  # the result predates the latest build or test stage
+    # The harness's own comparison and rt.sh disagree on a member's verdict.
+    TESTS_PARITY = "tests-parity"
     # A task-graph node `run`/`watch` executed (graph.json, not a root).
     STAGE_FAILED = "stage-failed"  # exited nonzero
     STAGE_BLOCKED = "stage-blocked"  # not run: an upstream node failed or was blocked
@@ -359,6 +365,13 @@ class TestsSummary(StrictModel):
             "The report of a transfer: the last run its stage record has did "
             "not run these tests, so the results are an earlier run's, still on "
             "the root"
+        ),
+    )
+    comparisons: list[WmTestComparisonSummary] = Field(
+        default_factory=list,
+        description=(
+            "A weather-model run's per-test comparisons against rt.sh's baseline "
+            "directory (wm-artifacts/wm-summary.yaml); empty for other applications"
         ),
     )
     issues: list[Issue] = Field(description="What is wrong with the run, if anything")
@@ -1285,6 +1298,18 @@ def summarize_tests(
                 paths=existing,
             )
         )
+    comparisons = read_comparisons(root)
+    issues.extend(
+        Issue(
+            kind=IssueKind.TESTS_PARITY,
+            detail=(
+                f"{comparison.test}: the harness's comparison and rt.sh disagree on "
+                + ", ".join(comparison.parity_mismatches)
+            ),
+        )
+        for comparison in comparisons
+        if comparison.parity_mismatches
+    )
     if not dry_run:
         stale = _stale(_created_at(ledger.run_id), lane)
         if stale is not None:
@@ -1324,6 +1349,7 @@ def summarize_tests(
             if earlier
             else None
         ),
+        comparisons=comparisons,
         issues=issues,
     )
 
@@ -1417,6 +1443,70 @@ def _captured_lines(summary: TestsSummary, tail: int | None) -> list[str]:
         f", the first {len(shown)}:" if len(shown) < total else ":"
     )
     return [head, *(f"    {c.test}: {_cut(c.line)}" for c in shown)]
+
+
+def _baseline_text(comparison: WmTestComparisonSummary) -> str:
+    """What the baseline directory is, in rt.sh's words."""
+    kind = comparison.baseline_kind
+    if kind == "rtpwd":
+        text = f"rtpwd {comparison.rtpwd_source}"
+        if comparison.bl_date is not None:
+            text += f", BL_DATE {comparison.bl_date}"
+        return text
+    if (
+        kind == "override"
+        and comparison.rt_baseline_dir is not None
+        and comparison.rt_baseline_dir != comparison.baseline_dir
+    ):
+        return f"override; rt.sh used {comparison.rt_baseline_dir}"
+    return str(kind)
+
+
+def _comparison_lines(summary: TestsSummary) -> list[str]:
+    """Per test of a weather-model run: the baseline directory and how many
+    members differ, each differing member with its largest differences, and
+    the metadata changes rt.sh does not judge; or why there is no comparison."""
+    lines: list[str] = []
+    for comparison in summary.comparisons:
+        head = f"  comparison {comparison.test}: "
+        if comparison.status != "compared":
+            lines.append(f"{head}{comparison.status} ({comparison.reason})")
+            continue
+        parts = [
+            f"baseline {comparison.baseline_dir} ({_baseline_text(comparison)})",
+            (
+                f"{len(comparison.members_differing)} of "
+                f"{comparison.members_compared} member(s) differ"
+            ),
+        ]
+        if comparison.within_tolerance is not None:
+            parts.append(
+                "within tolerance"
+                if comparison.within_tolerance
+                else "not within tolerance"
+            )
+        if comparison.reason is not None:
+            parts.append(comparison.reason)
+        lines.append(head + "; ".join(parts))
+        for member in comparison.members_differing:
+            verdict = (
+                "" if member.rt_verdict is None else f" (rt.sh {member.rt_verdict})"
+            )
+            variables = ", ".join(
+                f"{v.variable} "
+                + ("n/a" if v.max_abs_diff is None else f"{v.max_abs_diff:.6g}")
+                for v in member.top_variables
+            )
+            what = variables or member.status
+            lines.append(f"    {member.member}{verdict}: {what}")
+        if comparison.metadata_changes:
+            shown = comparison.metadata_examples
+            more = ", ..." if comparison.metadata_changes > len(shown) else ""
+            lines.append(
+                f"    metadata changed: {comparison.metadata_changes} "
+                f"({', '.join(shown)}{more})"
+            )
+    return lines
 
 
 def _earlier_lines(summary: TestsSummary) -> list[str]:
@@ -1602,6 +1692,7 @@ def render(
             lines.extend(_skipped_lines(tests, tail))
             lines.extend(_captured_lines(tests, tail))
             lines.extend(_earlier_lines(tests))
+            lines.extend(_comparison_lines(tests))
             for issue in tests.issues:
                 lines.extend(_issue_lines(issue, tail))
     issue_lists = [s.issues for s in report.sessions]

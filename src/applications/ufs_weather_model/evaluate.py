@@ -1,6 +1,8 @@
 """Post-run evaluation for `ufs-weather-model`: parse `RegressionTests_<machine>.log`,
 query multi-cluster `sacct` accounting, synthesize standard JUnit XML (`tests.xml`),
-and stage curated log/config artifacts into `<tests_root>/wm-artifacts/`."""
+stage curated log/config artifacts into `<tests_root>/wm-artifacts/`, and compare
+each kept run directory against the baseline directory rt.sh used (reported
+beside rt.sh's verdict, never changing it)."""
 
 from __future__ import annotations
 
@@ -8,15 +10,36 @@ import re
 import shutil
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 import yaml
 from pydantic import ConfigDict, Field
 
+from applications.ufs_weather_model.baseline import (
+    NoBaseline,
+    WmBaseline,
+    find_rt_log,
+    read_rt_verdicts,
+    read_test_definition,
+    resolve_baseline,
+)
 from applications.ufs_weather_model.cli import UfsWeatherModelRunSection, WmCompiler
 from applications.ufs_weather_model.rt_conf import WmRunManifest
+from applications.ufs_weather_model.summary import (
+    WM_SUMMARY,
+    WmMemberDifference,
+    WmTestComparisonSummary,
+    WmTopVariable,
+)
 from benchmarks import SlurmAccounting, slurm_accounting
+from comparison import (
+    DirectoryComparison,
+    MemberComparison,
+    compare_directories,
+    write_directory_comparison_csv,
+    write_metadata_changes_csv,
+)
 from logs import get_logger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
@@ -162,6 +185,10 @@ class WmRunSummary(StrictModel):
     staged_artifacts: list[str] = Field(
         default_factory=list,
         description="Relative paths staged under <tests_root>/wm-artifacts/",
+    )
+    tests_comparison: list[WmTestComparisonSummary] = Field(
+        default_factory=list,
+        description="Per test: the harness's comparison against rt.sh's baseline directory, or why there is none",
     )
 
 
@@ -481,6 +508,63 @@ def _stage_artifacts(
     return staged
 
 
+# How many metadata changes wm-summary.yaml names (all are in the CSV).
+METADATA_EXAMPLES = 3
+
+
+def _is_inside(member: str) -> bool:
+    relative = PurePosixPath(member)
+    return bool(member) and not relative.is_absolute() and ".." not in relative.parts
+
+
+def _differences(result: DirectoryComparison, top: int) -> list[WmMemberDifference]:
+    """The members that did not pass, each with its `top` largest differing
+    variables (by max_abs_diff; one without a difference last)."""
+    differing: list[WmMemberDifference] = []
+    for member in result.members:
+        if member.passed:
+            continue
+        variables = (
+            []
+            if member.file is None
+            else sorted(
+                (v for v in member.file.variables if v.values_match is not True),
+                key=lambda v: (v.max_abs_diff is None, -(v.max_abs_diff or 0.0)),
+            )
+        )
+        differing.append(
+            WmMemberDifference(
+                member=member.member,
+                status=member.status,
+                rt_verdict=member.rt_verdict,
+                top_variables=[
+                    WmTopVariable(variable=v.name, max_abs_diff=v.max_abs_diff)
+                    for v in variables[:top]
+                ],
+            )
+        )
+    return differing
+
+
+def _within_tolerance(result: DirectoryComparison) -> bool | None:
+    if result.atol == 0.0 and result.rtol == 0.0:
+        return None
+    return result.baseline_dir_exists and all(
+        bool(m.within_tolerance) if m.file is not None else m.passed
+        for m in result.members
+    )
+
+
+def _with_rt_verdicts(
+    result: DirectoryComparison, verdicts: dict[str, str]
+) -> DirectoryComparison:
+    members: list[MemberComparison] = [
+        m.model_copy(update={"rt_verdict": verdicts.get(m.member)})
+        for m in result.members
+    ]
+    return result.model_copy(update={"members": members})
+
+
 class WmRunEvaluator:
     """Evaluates a completed `ufs-weather-model` `tests/rt.sh` run into JUnit
     XML, Slurm accounting rollup, and curated `<tests_root>/wm-artifacts/`."""
@@ -649,6 +733,177 @@ class WmRunEvaluator:
                 )
         return jobs, rollup
 
+    def _skip_reason(self) -> str | None:
+        """Why no test of this run can be compared, or None."""
+        manifest = self._manifest
+        if manifest is None:
+            return "no wm-run-env.yaml: the run's flags are unknown"
+        if manifest.compile_only:
+            return "compile_only: no test ran"
+        if manifest.skip_baseline:
+            return "skip_baseline: rt.sh compared nothing"
+        if not manifest.keep_rundir:
+            return "keep_rundir is false: rt.sh removed the run directory"
+        if not self._section.comparison.enabled:
+            return "comparison.enabled is false"
+        return None
+
+    def _test_rundir(self, rundir_root: Path, test_id: str, rt_suffix: str) -> Path:
+        """RUNDIR (${RUNDIR_ROOT}/${TEST_ID}${RT_SUFFIX}), suffixed first."""
+        for suffix in dict.fromkeys([rt_suffix, ""]):
+            candidate = rundir_root / f"{test_id}{suffix}"
+            if candidate.is_dir():
+                return candidate
+        return rundir_root / test_id
+
+    def _compare_test(
+        self,
+        manifest: WmRunManifest,
+        test_id: str,
+        target: str,
+        staged: list[str],
+    ) -> WmTestComparisonSummary:
+        """Steps 2-4 of the comparison for one test; NoBaseline is a skip,
+        anything else raised is the caller's to record as an error."""
+        options = self._section.comparison
+        rt_suffix = manifest.test_env.get("RT_SUFFIX", "")
+        if self._rundir is None:
+            return WmTestComparisonSummary(
+                test=test_id,
+                status="skipped",
+                reason="RUNDIR_ROOT is unknown: no wm-rundir.txt and no tests/run_dir",
+            )
+        run_dir = self._test_rundir(self._rundir, test_id, rt_suffix)
+        if not run_dir.is_dir():
+            return WmTestComparisonSummary(
+                test=test_id, status="skipped", reason=f"no run directory {run_dir}"
+            )
+        definition = read_test_definition(self._checkout, target, manifest.test_vars)
+        try:
+            baseline: WmBaseline = resolve_baseline(
+                checkout=self._checkout,
+                machine=self._machine,
+                test_id=test_id,
+                cntl_dir=definition.cntl_dir,
+                manifest=manifest,
+                comparison=options,
+            )
+        except NoBaseline as exc:
+            return WmTestComparisonSummary(
+                test=test_id, status="skipped", reason=str(exc)
+            )
+        result = compare_directories(
+            run_dir,
+            baseline.path,
+            definition.list_files,
+            definition.rules(),
+            atol=options.atol,
+            rtol=options.rtol,
+        )
+        rt_log = find_rt_log(self._checkout, self._machine, test_id, rt_suffix)
+        # rt.sh's verdicts are about its own directory: parity only means
+        # something when the harness compared against the same one.
+        if rt_log is not None and baseline.path == baseline.rt_baseline_dir:
+            result = _with_rt_verdicts(result, read_rt_verdicts(rt_log))
+
+        art_root = self._tests_root / "wm-artifacts"
+        test_art = art_root / test_id
+        test_art.mkdir(parents=True, exist_ok=True)
+        csv_path = test_art / "baseline-comparison.csv"
+        metadata_path = test_art / "metadata-changes.csv"
+        write_directory_comparison_csv(result, test_id, baseline.kind, csv_path)
+        write_metadata_changes_csv(result, test_id, metadata_path)
+        staged.extend(
+            p.relative_to(art_root).as_posix() for p in (csv_path, metadata_path)
+        )
+        nccmp_logs: list[str] = []
+        for member in result.members:
+            if member.kind != "netcdf" or not _is_inside(member.member):
+                continue
+            name = f"{member.member}_nccmp.log"
+            _copy_if_file(
+                run_dir / name, test_art / "nccmp" / name, art_root, nccmp_logs
+            )
+        staged.extend(nccmp_logs)
+
+        changes = result.metadata_changes()
+        return WmTestComparisonSummary(
+            test=test_id,
+            status="compared",
+            reason=(
+                None
+                if result.baseline_dir_exists
+                else f"the baseline directory {baseline.path} does not exist"
+            ),
+            baseline_dir=str(baseline.path),
+            baseline_kind=baseline.kind,
+            rtpwd_source=baseline.rtpwd_source,
+            bl_date=baseline.bl_date,
+            rt_baseline_dir=(
+                None
+                if baseline.rt_baseline_dir is None
+                else str(baseline.rt_baseline_dir)
+            ),
+            passed=result.passed,
+            within_tolerance=_within_tolerance(result),
+            members_compared=len(result.members),
+            members_differing=_differences(result, options.report_top_variables),
+            parity_mismatches=[m.member for m in result.members if m.parity is False],
+            metadata_changes=len(changes),
+            metadata_examples=[
+                f"{c.member}: {c.variable} {c.check.removeprefix('attribute:')} "
+                f"{c.baseline_value!r} -> {c.run_value!r}"
+                for c in changes[:METADATA_EXAMPLES]
+            ],
+            csv=f"wm-artifacts/{csv_path.relative_to(art_root).as_posix()}",
+            metadata_csv=f"wm-artifacts/{metadata_path.relative_to(art_root).as_posix()}",
+            nccmp_logs=[f"wm-artifacts/{path}" for path in nccmp_logs],
+        )
+
+    def _compare_tests(
+        self, test_run_ids: list[str], staged: list[str]
+    ) -> list[WmTestComparisonSummary]:
+        """One entry per test: compared, skipped with the reason, or the
+        error that stopped it (logged; never the run's verdict)."""
+        reason = self._skip_reason()
+        manifest = self._manifest
+        if reason is not None or manifest is None:
+            return [
+                WmTestComparisonSummary(test=test_id, status="skipped", reason=reason)
+                for test_id in test_run_ids
+            ]
+        targets = {
+            f"{manifest.run_names.get(target, target)}_{manifest.compiler}": target
+            for target in manifest.targets
+        }
+        summaries: list[WmTestComparisonSummary] = []
+        for test_id in test_run_ids:
+            target = targets.get(test_id)
+            if target is None:
+                summary = WmTestComparisonSummary(
+                    test=test_id,
+                    status="skipped",
+                    reason="not a configured target of this run",
+                )
+            else:
+                try:
+                    summary = self._compare_test(manifest, test_id, target, staged)
+                except Exception as exc:  # noqa: BLE001 - never the run's verdict
+                    logger.error("comparison of %s failed: %s", test_id, exc)
+                    summary = WmTestComparisonSummary(
+                        test=test_id,
+                        status="error",
+                        reason=f"{type(exc).__name__}: {exc}",
+                    )
+            logger.info(
+                "comparison %s: %s%s",
+                test_id,
+                summary.status,
+                "" if summary.reason is None else f" ({summary.reason})",
+            )
+            summaries.append(summary)
+        return summaries
+
     def _write_summary(
         self,
         compiles: list[WmTargetVerdict],
@@ -656,6 +911,7 @@ class WmRunEvaluator:
         jobs: list[WmJobAccounting],
         staged: list[str],
         evaluated_status: int,
+        comparisons: list[WmTestComparisonSummary],
     ) -> WmRunSummary:
         summary = WmRunSummary(
             machine=self._machine,
@@ -667,8 +923,9 @@ class WmRunEvaluator:
             tests=tests,
             jobs=jobs,
             staged_artifacts=["wm-summary.yaml", *staged],
+            tests_comparison=comparisons,
         )
-        summary_path = self._tests_root / "wm-artifacts" / "wm-summary.yaml"
+        summary_path = self._tests_root / WM_SUMMARY
         summary_path.write_text(
             yaml.safe_dump(summary.model_dump(mode="json"), sort_keys=False)
         )
@@ -702,7 +959,10 @@ class WmRunEvaluator:
         staged = _stage_artifacts(
             self._tests_root, self._rundir, self._reg_log, compile_ids, test_run_ids
         )
-        summary = self._write_summary(compiles, tests, jobs, staged, evaluated_status)
+        comparisons = self._compare_tests(test_run_ids, staged)
+        summary = self._write_summary(
+            compiles, tests, jobs, staged, evaluated_status, comparisons
+        )
         logger.info(
             "wm evaluation: %d compile(s), %d test(s), exit=%d, staged=%d file(s)",
             len(compiles),

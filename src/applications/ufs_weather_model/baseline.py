@@ -39,6 +39,10 @@ _SOURCE = re.compile(r"^\s*(?:source|\.)\s+(.+)$")
 _SOURCED_TEST = re.compile(r"(?:\$\{PATHRT\}/|\$PATHRT/)?tests/([A-Za-z0-9_.-]+)")
 _MAX_SOURCE_DEPTH = 8
 _BASELINE_LINE = re.compile(r"^baseline dir = (.+)$")
+_COMPARING_LINE = re.compile(
+    r"^ Comparing (?P<member>\S+) \.+(?:USING (?:NC)?CMP\.+)?(?P<error>ERROR\.+)?"
+    r"(?P<verdict>OK|NOT IDENTICAL|MISSING file|MISSING baseline)\s*$"
+)
 _STAGED_DATE = re.compile(r"develop-(\d{8})")
 _BL_DATE = re.compile(r"^\s*(?:export\s+)?BL_DATE=(\d{8})\s*$", re.MULTILINE)
 
@@ -193,20 +197,56 @@ class WmBaseline(StrictModel):
     )
 
 
+def _log_candidates(
+    checkout: Path,
+    machine: str,
+    test_id: str,
+    rt_suffix: str,
+    kinds: tuple[str, ...],
+) -> list[Path]:
+    logs = checkout / "tests" / "logs" / f"log_{machine}"
+    suffixes = dict.fromkeys([rt_suffix, ""])
+    return [
+        logs / f"{kind}_{test_id}{suffix}.log" for suffix in suffixes for kind in kinds
+    ]
+
+
+def find_rt_log(
+    checkout: Path, machine: str, test_id: str, rt_suffix: str
+) -> Path | None:
+    """The test's rt_ log (RT_LOG), suffixed name first; None without one."""
+    return next(
+        (
+            log
+            for log in _log_candidates(checkout, machine, test_id, rt_suffix, ("rt",))
+            if log.is_file()
+        ),
+        None,
+    )
+
+
+def read_rt_verdicts(rt_log: Path) -> dict[str, str]:
+    """rt.sh's own verdict per member from its ` Comparing <member> ...`
+    lines: OK, NOT IDENTICAL, MISSING file, MISSING baseline, or ERROR
+    (nccmp or cmp failed to run; rt.sh then also logs NOT IDENTICAL). A
+    line without a verdict is left out; no log is no verdicts."""
+    if not rt_log.is_file():
+        return {}
+    verdicts: dict[str, str] = {}
+    for line in rt_log.read_text(errors="replace").splitlines():
+        match = _COMPARING_LINE.match(line)
+        if match is not None:
+            verdicts[match["member"]] = "ERROR" if match["error"] else match["verdict"]
+    return verdicts
+
+
 def _logged_baseline(
     checkout: Path, machine: str, test_id: str, rt_suffix: str
 ) -> tuple[Path, str] | None:
     """rt.sh's `baseline dir = ` line, rt_ log first, run_ log second;
     rt.sh clears RT_SUFFIX after each compile, so the suffixed names are
     tried first and the plain ones after."""
-    logs = checkout / "tests" / "logs" / f"log_{machine}"
-    suffixes = dict.fromkeys([rt_suffix, ""])
-    candidates = [
-        logs / f"{kind}_{test_id}{suffix}.log"
-        for suffix in suffixes
-        for kind in ("rt", "run")
-    ]
-    for log in candidates:
+    for log in _log_candidates(checkout, machine, test_id, rt_suffix, ("rt", "run")):
         if not log.is_file():
             continue
         for number, line in enumerate(

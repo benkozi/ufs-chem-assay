@@ -830,10 +830,13 @@ and `report` reads it:
   (`no test run: 02-build-catchem-oneapi-musica.sh failed (exit 2)`);
 - a test run older than its variant's latest build, or than a later test
   stage that failed, gets a `tests-stale` issue: the result shown is not
-  the current build's.
+  the current build's;
+- a weather-model run's per-test comparison against `rt.sh`'s baseline
+  directory (see `ufs-weather-model` below), with a `tests-parity` issue
+  when the harness's comparison and `rt.sh` disagree on a member.
 
-A failed, blocked or still-unfinished stage and a stale result make the
-report's exit 1. `ufs-chem-assay cancel --root-dir <root_dir>` cancels
+A failed, blocked or still-unfinished stage, a stale result and a parity
+disagreement make the report's exit 1. `ufs-chem-assay cancel --root-dir <root_dir>` cancels
 every live Slurm job and same-host local worker tracked in
 `<root_dir>/graph.json` (`--dry-run` lists them without cancelling).
 
@@ -936,7 +939,7 @@ builds under the docker runtime.
   `report_top_variables`, `plot`, `plot_atol` / `plot_rtol`,
   `plot_max_variables`, `upload_evaluation`) configures the harness's own
   comparison of kept run directories against the baseline directory
-  `rt.sh` used, beside `rt.sh`'s verdict (being wired in). That directory
+  `rt.sh` used, beside `rt.sh`'s verdict and never changing it. That directory
   comes from `rt.sh`'s `baseline dir = ` log line
   (`applications/ufs_weather_model/baseline.py`: kinds `rtpwd`,
   `new_baseline`, and `override` for `baseline_dir`, a root laid out like
@@ -944,6 +947,20 @@ builds under the docker runtime.
   statically (`LIST_FILES`, `CNTL_DIR`, `CMP_DATAONLY`, `nccmp_exclude`,
   `nccmp_exclude_attr`; a `source tests/<name>` is followed, `test_vars`
   apply last, and a value that needs the shell is refused).
+  `evaluate-tests` compares each test with a kept run directory
+  (`keep_rundir`, not `skip_baseline`, `compile_only` or `create_baseline`
+  without `against_staged_when_creating`) and writes
+  `wm-artifacts/<test>/baseline-comparison.csv` (one row per member and
+  variable, `rt.sh`'s own per-member verdict from its `rt_` log beside the
+  harness's, a `parity` column), `metadata-changes.csv` (format,
+  dimensions, dtype and attribute changes, which `rt.sh` does not judge)
+  and `nccmp/<member>_nccmp.log` (`rt.sh`'s own, `RESTART/` kept), and a
+  `tests_comparison` entry per test in `wm-summary.yaml`. A skipped or
+  failed comparison is recorded with its reason and never changes the
+  exit status. `report` prints per test the baseline directory and its
+  kind, the differing members with their largest differences, the
+  metadata changes, and a skip or error with its reason; a member where
+  the harness and `rt.sh` disagree is a `tests-parity` issue.
   `transfer.git.max_mb` (default `25.0` MiB,
   `null` disables) guards `ufs-chem-assay transfer` against oversized payloads
   before anything is committed or pushed to the transfer git repository.
