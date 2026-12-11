@@ -960,7 +960,15 @@ builds under the docker runtime.
   exit status. `report` prints per test the baseline directory and its
   kind, the differing members with their largest differences, the
   metadata changes, and a skip or error with its reason; a member where
-  the harness and `rt.sh` disagree is a `tests-parity` issue.
+  the harness and `rt.sh` disagree is a `tests-parity` issue. With
+  `comparison.plot: differing`, each differing variable over
+  `plot_atol + plot_rtol * baseline_abs_max` (at most `plot_max_variables`
+  per member, largest difference first) gets a bias map in
+  `<tests_root>/wm-plots/<test>/<member, / as __>__<variable>.png`: the
+  first time and lowest model level, on `lon`/`lat` for write-component
+  files and on the index axes for restart tiles; anything else is logged
+  and skipped. The CSV's `plotted` column marks them. `wm-plots/` is never
+  part of a `transfer` payload.
   `transfer.git.max_mb` (default `25.0` MiB,
   `null` disables) guards `ufs-chem-assay transfer` against oversized payloads
   before anything is committed or pushed to the transfer git repository.

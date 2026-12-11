@@ -16,6 +16,9 @@ from models.base import StrictModel
 logger = get_logger("wm_eval")
 
 WM_SUMMARY = Path("wm-artifacts") / "wm-summary.yaml"
+# Bias plots of a weather-model run, under its tests root: uploaded with the
+# comparison output, never carried in a transfer payload.
+WM_PLOTS_DIRNAME = "wm-plots"
 
 
 class WmTopVariable(StrictModel):
@@ -108,6 +111,10 @@ class WmTestComparisonSummary(StrictModel):
     nccmp_logs: list[str] = Field(
         default_factory=list,
         description="rt.sh's <member>_nccmp.log files staged, relative to the tests root",
+    )
+    plots: list[str] = Field(
+        default_factory=list,
+        description="Bias plots made (comparison.plot: differing), relative to the tests root",
     )
 
 

@@ -57,11 +57,13 @@ def _write_nc(path: Path, *, tracer: float = 1.0, units: str = "kg/kg") -> None:
         {
             "so2": (("time", "grid_yt", "grid_xt"), values * tracer),
             "o3": (("time", "grid_yt", "grid_xt"), values),
+            "lon": (("grid_yt", "grid_xt"), np.tile(np.linspace(0, 270, 4), (3, 1))),
+            "lat": (("grid_yt", "grid_xt"), np.tile(np.linspace(-60, 60, 3), (4, 1)).T),
         }
     )
     dataset["so2"].attrs["units"] = units
     dataset["o3"].attrs["units"] = "kg/kg"
-    encoding = {name: {"_FillValue": None} for name in ("so2", "o3")}
+    encoding = {name: {"_FillValue": None} for name in ("so2", "o3", "lon", "lat")}
     dataset.to_netcdf(path, engine="netcdf4", encoding=encoding)
 
 
@@ -425,6 +427,86 @@ def test_read_comparisons_tolerates_a_summary_without_them(tmp_path: Path) -> No
     assert read_comparisons(tmp_path) == []
     (art / "wm-summary.yaml").write_text("tests_comparison: [{test: 1}]\n")
     assert read_comparisons(tmp_path) == []
+
+
+# ── plots ───────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def no_natural_earth(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "cartopy.feature.NaturalEarthFeature.geometries", lambda _self: iter(())
+    )
+
+
+@pytest.mark.usefixtures("no_natural_earth")
+def test_differing_variables_over_the_threshold_are_plotted(tmp_path: Path) -> None:
+    checkout, tests_root, _r, _b = _tree(tmp_path)
+    plots = tests_root / "wm-plots" / TEST
+    plots.mkdir(parents=True)
+    (plots / "stale.png").write_bytes(b"old")
+    _s, comparison = _evaluate(checkout, tests_root, _section(plot="differing"))
+    assert comparison.plots == [f"wm-plots/{TEST}/atmf000.nc__so2.png"]
+    assert (tests_root / comparison.plots[0]).is_file()
+    assert not (plots / "stale.png").exists()
+    frame = pd.read_csv(tests_root / "wm-artifacts" / TEST / "baseline-comparison.csv")
+    plotted = frame.loc[frame["plotted"], ["member", "variable"]]
+    assert plotted.values.tolist() == [["atmf000.nc", "so2"]]
+    _summary, text = _reported(tests_root)
+    assert f"    plots: 1 in wm-plots/{TEST}/" in text
+
+
+@pytest.mark.usefixtures("no_natural_earth")
+def test_the_plot_threshold_and_cap_choose_the_largest(tmp_path: Path) -> None:
+    checkout, tests_root, rundir, _b = _tree(tmp_path)
+    path = rundir / TEST / "RESTART" / "fv_core.res.tile1.nc"
+    with xr.open_dataset(path) as opened:
+        dataset = opened.load()
+    dataset["o3"] = dataset["o3"] + 100.0
+    dataset["so2"] = dataset["so2"] + 1.0
+    path.unlink()
+    dataset.to_netcdf(path, engine="netcdf4")
+    _s, comparison = _evaluate(
+        checkout, tests_root, _section(plot="differing", plot_max_variables=1)
+    )
+    assert comparison.plots == [
+        f"wm-plots/{TEST}/atmf000.nc__so2.png",
+        f"wm-plots/{TEST}/RESTART__fv_core.res.tile1.nc__o3.png",
+    ]
+    # so2 differs by at most 11 in atmf000.nc and 1 in the restart: above
+    # 5 + 0 * |baseline| only the first; o3's 100 in the restart.
+    _s, comparison = _evaluate(
+        checkout, tests_root, _section(plot="differing", plot_atol=5.0)
+    )
+    assert comparison.plots == [
+        f"wm-plots/{TEST}/atmf000.nc__so2.png",
+        f"wm-plots/{TEST}/RESTART__fv_core.res.tile1.nc__o3.png",
+    ]
+    _s, comparison = _evaluate(
+        checkout, tests_root, _section(plot="differing", plot_atol=1.0, plot_rtol=5.0)
+    )
+    assert comparison.plots == [
+        f"wm-plots/{TEST}/RESTART__fv_core.res.tile1.nc__o3.png"
+    ]
+    _s, comparison = _evaluate(checkout, tests_root, _section())
+    assert comparison.plots == []
+    assert not (tests_root / "wm-plots" / TEST).exists()
+
+
+def test_a_plot_that_fails_is_logged_and_left_out(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    checkout, tests_root, _r, _b = _tree(tmp_path)
+    mocker.patch(
+        "applications.ufs_weather_model.evaluate.render_wm_bias_plot",
+        side_effect=[RuntimeError("no cartopy"), False],
+    )
+    _s, comparison = _evaluate(
+        checkout, tests_root, _section(plot="differing", plot_max_variables=2)
+    )
+    assert comparison.status == "compared"
+    assert comparison.plots == []
+    assert "cannot plot so2 of atmf000.nc" in caplog.text
 
 
 # ── report ──────────────────────────────────────────────────────────────────

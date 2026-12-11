@@ -1499,6 +1499,9 @@ def _comparison_lines(summary: TestsSummary) -> list[str]:
             )
             what = variables or member.status
             lines.append(f"    {member.member}{verdict}: {what}")
+        if comparison.plots:
+            where = comparison.plots[0].rsplit("/", 1)[0]
+            lines.append(f"    plots: {len(comparison.plots)} in {where}/")
         if comparison.metadata_changes:
             shown = comparison.metadata_examples
             more = ", ..." if comparison.metadata_changes > len(shown) else ""

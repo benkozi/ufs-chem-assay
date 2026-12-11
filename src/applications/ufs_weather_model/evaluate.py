@@ -27,6 +27,7 @@ from applications.ufs_weather_model.baseline import (
 from applications.ufs_weather_model.cli import UfsWeatherModelRunSection, WmCompiler
 from applications.ufs_weather_model.rt_conf import WmRunManifest
 from applications.ufs_weather_model.summary import (
+    WM_PLOTS_DIRNAME,
     WM_SUMMARY,
     WmMemberDifference,
     WmTestComparisonSummary,
@@ -36,6 +37,7 @@ from benchmarks import SlurmAccounting, slurm_accounting
 from comparison import (
     DirectoryComparison,
     MemberComparison,
+    VariableComparison,
     compare_directories,
     write_directory_comparison_csv,
     write_metadata_changes_csv,
@@ -44,6 +46,8 @@ from logs import get_logger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from platforms import Platform
+from plotting import render_wm_bias_plot, use_cartopy_data_dir, wm_bias_scale
+from settings import Settings
 
 logger = get_logger("wm_eval")
 
@@ -555,6 +559,24 @@ def _within_tolerance(result: DirectoryComparison) -> bool | None:
     )
 
 
+def plot_candidates(
+    member: MemberComparison, atol: float, rtol: float, cap: int
+) -> list[VariableComparison]:
+    """A member's variables worth a bias plot: differing by more than
+    atol + rtol * baseline_abs_max, the largest max_abs_diff first, at most
+    `cap`."""
+    if member.file is None or member.status != "compared":
+        return []
+    over = [
+        v
+        for v in member.file.variables
+        if v.values_match is not True
+        and v.max_abs_diff is not None
+        and v.max_abs_diff > atol + rtol * (v.baseline_abs_max or 0.0)
+    ]
+    return sorted(over, key=lambda v: -(v.max_abs_diff or 0.0))[:cap]
+
+
 def _with_rt_verdicts(
     result: DirectoryComparison, verdicts: dict[str, str]
 ) -> DirectoryComparison:
@@ -806,12 +828,19 @@ class WmRunEvaluator:
         if rt_log is not None and baseline.path == baseline.rt_baseline_dir:
             result = _with_rt_verdicts(result, read_rt_verdicts(rt_log))
 
+        plotted, plots = (
+            self._plot(result, test_id, run_dir, baseline.path)
+            if options.plot == "differing"
+            else (set(), [])
+        )
         art_root = self._tests_root / "wm-artifacts"
         test_art = art_root / test_id
         test_art.mkdir(parents=True, exist_ok=True)
         csv_path = test_art / "baseline-comparison.csv"
         metadata_path = test_art / "metadata-changes.csv"
-        write_directory_comparison_csv(result, test_id, baseline.kind, csv_path)
+        write_directory_comparison_csv(
+            result, test_id, baseline.kind, csv_path, plotted
+        )
         write_metadata_changes_csv(result, test_id, metadata_path)
         staged.extend(
             p.relative_to(art_root).as_posix() for p in (csv_path, metadata_path)
@@ -858,13 +887,53 @@ class WmRunEvaluator:
             csv=f"wm-artifacts/{csv_path.relative_to(art_root).as_posix()}",
             metadata_csv=f"wm-artifacts/{metadata_path.relative_to(art_root).as_posix()}",
             nccmp_logs=[f"wm-artifacts/{path}" for path in nccmp_logs],
+            plots=plots,
         )
+
+    def _plot(
+        self, result: DirectoryComparison, test_id: str, run_dir: Path, baseline: Path
+    ) -> tuple[set[tuple[str, str]], list[str]]:
+        """Bias plots of each member's plot candidates into
+        <tests_root>/wm-plots/<test>/; a plot that fails is logged and left
+        out. Returns the (member, variable) pairs plotted and their paths
+        relative to the tests root."""
+        options = self._section.comparison
+        use_cartopy_data_dir(Settings().cartopy_data_dir)
+        plotted: set[tuple[str, str]] = set()
+        plots: list[str] = []
+        # An unsafe member path is an `error` member: it has no candidates.
+        for member in result.members:
+            for variable in plot_candidates(
+                member, options.plot_atol, options.plot_rtol, options.plot_max_variables
+            ):
+                name = f"{member.member.replace('/', '__')}__{variable.name}.png"
+                relative = f"{WM_PLOTS_DIRNAME}/{test_id}/{name}"
+                assert variable.max_abs_diff is not None  # plot_candidates
+                try:
+                    made = render_wm_bias_plot(
+                        run_dir / member.member,
+                        baseline / member.member,
+                        variable.name,
+                        wm_bias_scale(variable.name, variable.max_abs_diff),
+                        self._tests_root / relative,
+                    )
+                except Exception as exc:  # noqa: BLE001 - a plot never stops the evaluation
+                    logger.error(
+                        "cannot plot %s of %s: %s", variable.name, member.member, exc
+                    )
+                    continue
+                if made:
+                    plotted.add((member.member, variable.name))
+                    plots.append(relative)
+        return plotted, plots
 
     def _compare_tests(
         self, test_run_ids: list[str], staged: list[str]
     ) -> list[WmTestComparisonSummary]:
         """One entry per test: compared, skipped with the reason, or the
         error that stopped it (logged; never the run's verdict)."""
+        # Plots are this evaluation's, or none: never an earlier one's.
+        shutil.rmtree(self._tests_root / WM_PLOTS_DIRNAME, ignore_errors=True)
         reason = self._skip_reason()
         manifest = self._manifest
         if reason is not None or manifest is None:

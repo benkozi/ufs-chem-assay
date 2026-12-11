@@ -36,7 +36,7 @@ from matplotlib.artist import Artist
 from matplotlib.colors import LogNorm, Normalize, SymLogNorm
 from matplotlib.figure import Figure
 from PIL import Image
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from analysis import _file_time, spatial_variables
 from identity import HARNESS_NAME
@@ -559,3 +559,146 @@ def render_all_bias_plots(
             render_combo_bias_plots(combo_dir, baseline_dir, scales)
         except Exception:
             logger.exception("failed to render bias plots for %s", combo_dir)
+
+
+# ── weather-model bias plots ────────────────────────────────────────────────
+
+# The first time, and the lowest model level: FV3's pfull and the restart
+# tiles' zaxis_* both count from the top, so the last index is the lowest.
+_WM_TIME_DIMS = ("time", "Time")
+_WM_LEVEL_DIMS = ("pfull", "zaxis_1", "zaxis_2", "zaxis_3")
+
+
+class WmField(BaseModel):
+    """The 2-D difference a weather-model bias plot draws."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
+
+    diff: np.ndarray = Field(description="run - baseline on the plotted slice")
+    geographic: bool = Field(
+        description="True on 2-D lon/lat (a write-component file); False on a restart tile's index axes"
+    )
+    x: np.ndarray | None = Field(
+        description="Longitudes when geographic; None otherwise"
+    )
+    y: np.ndarray | None = Field(
+        description="Latitudes when geographic; None otherwise"
+    )
+    dims: tuple[str, str] = Field(description="The slice's (y, x) dimension names")
+    label: str = Field(description="The slice taken, e.g. `time 0, pfull -1`")
+    units: str = Field(description="The variable's units, bracketed")
+
+
+def wm_field(run: xr.Dataset, baseline: xr.Dataset, variable: str) -> WmField | str:
+    """The field a bias plot of `variable` draws: the first time and the
+    lowest level, as a 2-D difference on lon/lat (write-component files)
+    or on a restart tile's index axes. A string says why there is none."""
+    run_da, base_da = run[variable], baseline[variable]
+    if not np.issubdtype(run_da.dtype, np.number):
+        return "not numeric"
+    picks: list[str] = []
+    for dim in run_da.dims:
+        index = 0 if dim in _WM_TIME_DIMS else -1 if dim in _WM_LEVEL_DIMS else None
+        if index is not None:
+            picks.append(f"{dim} {index}")
+            run_da, base_da = run_da.isel({dim: index}), base_da.isel({dim: index})
+    if run_da.ndim != 2:
+        return "not a 2-D field"
+    dims = (str(run_da.dims[0]), str(run_da.dims[1]))
+    diff = run_da.values.astype(float) - base_da.values.astype(float)
+    common = {
+        "diff": diff,
+        "dims": dims,
+        "label": ", ".join(picks),
+        "units": _units_label(run[variable]),
+    }
+    lon, lat = run.get("lon"), run.get("lat")
+    if lon is not None and lat is not None and lon.dims == lat.dims == run_da.dims:
+        return WmField(
+            geographic=True,
+            x=lon.values.astype(float),
+            y=lat.values.astype(float),
+            **common,
+        )
+    if dims[0].startswith("yaxis_") and dims[1].startswith("xaxis_"):
+        return WmField(geographic=False, x=None, y=None, **common)
+    return f"dimensions {dims} are neither lon/lat nor a restart tile's"
+
+
+def wm_bias_scale(variable: str, max_abs_diff: float) -> VariableScale:
+    """A member's own bias scale for one variable: symmetric about zero at
+    its max |difference| (derive_bias_scales on that one value)."""
+    stats = pd.DataFrame({"variable": [variable], "max_abs_diff": [max_abs_diff]})
+    return derive_bias_scales(stats)[variable]
+
+
+def render_wm_bias_plot(
+    run_nc: Path,
+    baseline_nc: Path,
+    variable: str,
+    scale: VariableScale,
+    out_path: Path,
+) -> bool:
+    """One bias map (run - baseline) of a weather-model member's variable;
+    False, logged, when the variable has no field to draw (wm_field)."""
+    with (
+        xr.open_dataset(run_nc, engine="netcdf4") as run,
+        xr.open_dataset(baseline_nc, engine="netcdf4") as base,
+    ):
+        field = wm_field(run, base, variable)
+    if isinstance(field, str):
+        logger.info("not plotting %s in %s: %s", variable, run_nc.name, field)
+        return False
+    fig = plt.figure(figsize=(10, 5))
+    try:
+        boundaries: list[Artist] = []
+        if field.geographic:
+            ax = fig.add_subplot(1, 1, 1, projection=ccrs.PlateCarree())
+            ax.set_global()
+            mesh = ax.pcolormesh(
+                field.x,
+                field.y,
+                field.diff,
+                transform=ccrs.PlateCarree(),
+                **_mesh_kwargs(scale, "RdBu_r"),
+            )
+            boundaries = _add_boundaries(ax)
+            ax.gridlines(
+                draw_labels=False, linewidth=0.3, color="#aaaaaa", linestyle="--"
+            )
+        else:
+            ax = fig.add_subplot(1, 1, 1)
+            norm = make_norm(scale)
+            mesh = (
+                ax.pcolormesh(
+                    field.diff, cmap="RdBu_r", vmin=scale.vmin, vmax=scale.vmax
+                )
+                if norm is None
+                else ax.pcolormesh(field.diff, cmap="RdBu_r", norm=norm)
+            )
+            ax.set_xlabel(field.dims[1])
+            ax.set_ylabel(field.dims[0])
+        fig.colorbar(
+            mesh, ax=ax, label=f"{variable} bias {field.units}", fraction=0.03, pad=0.04
+        )
+        ax.set_title(
+            f"{variable} bias (run - baseline)  {field.label}{_scale_marker(scale)}".rstrip()
+        )
+        generated = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fig.text(
+            0.99,
+            0.01,
+            _FOOTER.format(timestamp=generated),
+            ha="right",
+            va="bottom",
+            fontsize=7,
+            color="#aaaaaa",
+            transform=fig.transFigure,
+        )
+        fig.tight_layout()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        _save(fig, out_path, boundaries)
+    finally:
+        plt.close(fig)
+    logger.info("wrote %s", out_path)
+    return True

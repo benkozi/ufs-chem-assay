@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pydantic import Field
 
+from applications.ufs_weather_model.summary import WM_PLOTS_DIRNAME
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from platforms import Platform
@@ -33,6 +34,9 @@ BUILD_COPIES: tuple[tuple[str, str], ...] = (
     (CONVENTIONS.tests_dirname, "."),  # the tests roots
     ("*/build*/CMakeCache.txt", "cmake"),  # each build's configured options
 )
+# Directories never archived wherever they sit: the weather-model bias
+# plots, which go to the output store with the comparison instead.
+EXCLUDED_DIRS = frozenset({WM_PLOTS_DIRNAME})
 REPORT = "report.txt"
 # A payload's name: a plain file name. It is a path at every destination,
 # the top directory in the zip and an argument to git.
@@ -106,7 +110,8 @@ def build_roots(root: Path, toolchains: list[str]) -> list[Path]:
 def payload_files(root: Path, roots: list[Path]) -> list[tuple[Path, Path]]:
     """(file, path under the payload's top directory) for every file COPIES
     names under the root and BUILD_COPIES names under each build root, a
-    matched directory contributing every file under it."""
+    matched directory contributing every file under it except those under
+    an EXCLUDED_DIRS directory."""
     found: list[tuple[Path, Path]] = []
     globs = [(root, COPIES), *((build_root, BUILD_COPIES) for build_root in roots)]
     for base, copies in globs:
@@ -114,6 +119,8 @@ def payload_files(root: Path, roots: list[Path]) -> list[tuple[Path, Path]]:
             for source in sorted(base.glob(pattern)):
                 sources = sorted(p for p in source.rglob("*") if p.is_file())
                 for path in sources if source.is_dir() else [source]:
+                    if EXCLUDED_DIRS.intersection(path.relative_to(base).parts):
+                        continue
                     found.append((path, Path(prefix) / path.relative_to(root)))
     return found
 
