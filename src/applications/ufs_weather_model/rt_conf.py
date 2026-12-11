@@ -159,8 +159,6 @@ def generate_rt_conf(
         if not stripped or stripped.startswith("#"):
             continue
         fields = _split_pipe_fields(stripped)
-        if not fields:
-            continue
         kind = fields[0]
         if kind == "COMPILE" and len(fields) >= 4:
             compile_name = fields[1]
