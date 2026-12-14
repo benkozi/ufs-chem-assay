@@ -1038,8 +1038,13 @@ builds under the docker runtime.
 - `ufs-weather-model` (source, test): builds and runs configured UFS Weather
   Model regression test targets (default `targets: [catchem_control]`) via the
   checkout's own `tests/rt.sh`. The `source` stage clones recursively, verifies
-  `CECE` and `CATChem` submodules, and runs `CECE/scripts/fetch_deps.sh` and
-  `CATChem/util/fetch_deps.sh` when `fetch_deps: true`. The `test` stage runs
+  each submodule in `required_submodules` (checkout-relative paths, each with
+  a `CMakeLists.txt`; default `[CECE, CATChem]`, `[]` for none, a path
+  outside the checkout refused), and runs `CECE/scripts/fetch_deps.sh` and
+  `CATChem/util/fetch_deps.sh` when `fetch_deps: true`, each only for a
+  listed submodule. A baseline from upstream develop with CATChem develop
+  and no CECE sets `required_submodules: [CATChem]`
+  (`--override 'applications:ufs-weather-model:required_submodules=["CATChem"]'`). The `test` stage runs
   `tests/rt.sh -k` as a self-scheduled `local` node in `graph.json` (using
   `ufs-chem-assay prepare-wm-rt` to generate the test run's `rt.conf` and
   `wm-run-env.yaml` in its directory

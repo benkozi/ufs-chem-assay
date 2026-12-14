@@ -156,8 +156,22 @@ class UfsWeatherModelRunSection(ApplicationRunSection):
         default=False,
         description=(
             "true: the source stage runs CECE/scripts/fetch_deps.sh and "
-            "CATChem/util/fetch_deps.sh on the login node so rt.sh's offline "
-            "compute-node compile succeeds against spack-stack 2.1.1"
+            "CATChem/util/fetch_deps.sh (of those in required_submodules) on "
+            "the login node so rt.sh's offline compute-node compile succeeds "
+            "against spack-stack 2.1.1"
+        ),
+    )
+    required_submodules: list[Path] = Field(
+        default_factory=lambda: [
+            WM_CLI_CONVENTIONS.cece_submodule,
+            WM_CLI_CONVENTIONS.catchem_submodule,
+        ],
+        description=(
+            "Checkout-relative paths of the git submodules the source stage "
+            "requires (each must hold a CMakeLists.txt); fetch_deps runs CECE's "
+            "and CATChem's fetch scripts only when they are listed. [] requires "
+            "none, e.g. for upstream develop with CATChem and without CECE: "
+            "[CATChem]"
         ),
     )
     targets: list[str] = Field(
@@ -251,6 +265,17 @@ class UfsWeatherModelRunSection(ApplicationRunSection):
         ),
     )
 
+    @field_validator("required_submodules")
+    @classmethod
+    def _inside_the_checkout(cls, paths: list[Path]) -> list[Path]:
+        for path in paths:
+            if path.is_absolute() or not path.parts or ".." in path.parts:
+                raise ValueError(
+                    f"{str(path)!r} is not a path inside the checkout: give it "
+                    "relative to the checkout, without `..`"
+                )
+        return paths
+
     @field_validator("targets")
     @classmethod
     def _targets_valid_and_unique(cls, value: list[str]) -> list[str]:
@@ -316,7 +341,8 @@ def stage_lines(
     checkout: Path,
 ) -> list[str]:
     """Shell lines for `Stage.SOURCE` (recursive clone/update, submodule
-    verification, and optional CECE/CATChem `fetch_deps.sh`)."""
+    verification of required_submodules, and their optional CECE/CATChem
+    `fetch_deps.sh`)."""
     _ = config
     wm = _as_wm(section)
     if stage is not Stage.SOURCE:
@@ -324,13 +350,13 @@ def stage_lines(
     extra_checks = [
         *_required_file_check(checkout / "tests" / "rt.sh", "UFS WM rt.sh script"),
         *_required_file_check(checkout / "tests" / "rt.conf", "UFS WM rt.conf"),
-        *_required_file_check(
-            checkout / WM_CLI_CONVENTIONS.cece_submodule / "CMakeLists.txt",
-            "CECE submodule not initialized",
-        ),
-        *_required_file_check(
-            checkout / WM_CLI_CONVENTIONS.catchem_submodule / "CMakeLists.txt",
-            "CATChem submodule not initialized",
+        *(
+            line
+            for submodule in wm.required_submodules
+            for line in _required_file_check(
+                checkout / submodule / "CMakeLists.txt",
+                f"{submodule} submodule not initialized",
+            )
         ),
         f"git -C {q(checkout)} submodule status",
     ]
@@ -338,18 +364,14 @@ def stage_lines(
         checkout, wm, recurse_submodules=True, extra_checks=extra_checks
     )
     if wm.fetch_deps:
-        lines.extend(
-            fetch_deps_lines(
-                checkout / WM_CLI_CONVENTIONS.cece_submodule,
-                WM_CLI_CONVENTIONS.cece_fetch_script,
-            )
-        )
-        lines.extend(
-            fetch_deps_lines(
-                checkout / WM_CLI_CONVENTIONS.catchem_submodule,
-                WM_CLI_CONVENTIONS.catchem_fetch_script,
-            )
-        )
+        # The fetch scripts the harness knows, for the submodules required.
+        scripts = {
+            WM_CLI_CONVENTIONS.cece_submodule: WM_CLI_CONVENTIONS.cece_fetch_script,
+            WM_CLI_CONVENTIONS.catchem_submodule: WM_CLI_CONVENTIONS.catchem_fetch_script,
+        }
+        for submodule in wm.required_submodules:
+            if submodule in scripts:
+                lines.extend(fetch_deps_lines(checkout / submodule, scripts[submodule]))
     return lines
 
 

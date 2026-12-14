@@ -336,10 +336,14 @@ build and run UFS Weather Model regression test targets (starting with
 `modulefiles/ufs_<platform>.<compiler>.lua`.
 
 - **Source stage (login node)**: clones/updates `ufs-weather-model`
-  recursively at `ref`, verifies required submodules (`CECE`, `CATChem`,
-  `tests/rt.sh`, `tests/rt.conf`), and — with `fetch_deps: true` — runs
-  `CECE/scripts/fetch_deps.sh` and `CATChem/util/fetch_deps.sh` so `rt.sh`'s
-  compute-node compile succeeds offline against spack-stack 2.1.1.
+  recursively at `ref`, verifies `tests/rt.sh`, `tests/rt.conf` and each
+  submodule in `required_submodules` (default `[CECE, CATChem]`; each must
+  hold a `CMakeLists.txt`), and — with `fetch_deps: true` — runs
+  `CECE/scripts/fetch_deps.sh` and `CATChem/util/fetch_deps.sh`, for the
+  listed ones only, so `rt.sh`'s compute-node compile succeeds offline
+  against spack-stack 2.1.1. A checkout without CECE (upstream develop
+  with CATChem develop, for a baseline) sets `required_submodules:
+  [CATChem]`; `[]` requires none.
 - **Test stage (self-scheduled `local` node)**: generates the test run's
   `rt.conf` and `wm-run-env.yaml` in its directory via `ufs-chem-assay
   prepare-wm-rt --test-run-id <id>` (never editing

@@ -175,6 +175,71 @@ def test_source_stage_renders_submodule_checks_and_fetch_deps(tmp_path: Path) ->
     assert "fetch_deps.sh" not in no_fetch_text
 
 
+def _source_text(tmp_path: Path, **fields: object) -> str:
+    from applications.ufs_weather_model.cli import (
+        UfsWeatherModelRunSection,
+        stage_lines,
+    )
+    from tests.ufs_chem_assay.run_configs import load_run_config, run_config_file
+
+    config = load_run_config(
+        run_config_file(tmp_path, template="local.yaml", root_dir=tmp_path)
+    )
+    section = UfsWeatherModelRunSection.model_validate(
+        {
+            "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+            "ref": "develop",
+            "fetch_deps": True,
+            **fields,
+        }
+    )
+    checkout = tmp_path / "ufs-weather-model"
+    return "\n".join(stage_lines(Stage.SOURCE, config, section, checkout))
+
+
+def test_required_submodules_default_to_cece_and_catchem() -> None:
+    from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+
+    section = UfsWeatherModelRunSection(
+        git_url="https://github.com/benkozi/ufs-weather-model.git", ref="develop"
+    )
+    assert section.required_submodules == [Path("CECE"), Path("CATChem")]
+
+
+def test_only_the_required_submodules_are_checked_and_fetched(
+    tmp_path: Path,
+) -> None:
+    # Upstream develop with CATChem develop and no CECE.
+    text = _source_text(tmp_path, required_submodules=["CATChem"])
+    assert "CATChem/CMakeLists.txt" in text
+    assert "util/fetch_deps.sh" in text
+    assert "CECE" not in text
+    assert "scripts/fetch_deps.sh" not in text
+    # A submodule the harness has no fetch script for is checked only.
+    other = _source_text(tmp_path, required_submodules=["CATChem", "extern/x"])
+    assert "extern/x/CMakeLists.txt" in other
+    assert "extern/x submodule not initialized" in other
+    # None at all: the checkout's own files only.
+    bare = _source_text(tmp_path, required_submodules=[])
+    assert "CMakeLists.txt" not in bare
+    assert "fetch_deps.sh" not in bare
+    assert "tests/rt.sh" in bare
+
+
+@pytest.mark.parametrize("path", ["/abs/CECE", "../CECE", "CECE/../..", "", "."])
+def test_a_required_submodule_must_stay_inside_the_checkout(path: str) -> None:
+    from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+
+    with pytest.raises(ValidationError, match="required_submodules"):
+        UfsWeatherModelRunSection.model_validate(
+            {
+                "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+                "ref": "develop",
+                "required_submodules": [path],
+            }
+        )
+
+
 def test_test_plan_is_self_scheduled() -> None:
     app = get_application("ufs-weather-model")
     section = app.run_section_model.model_validate(
