@@ -10,12 +10,20 @@ import pytest
 from pydantic import ValidationError
 from pytest_mock import MockerFixture
 
+from applications.base import Stage
+from cli.graph import GraphNode, NodeKind, NodeRole, TaskGraph
+from cli.layout import RunLayout
 from platforms import Platform
 from s3_sync import S3SyncConfig, S3SyncResult
 from transfer.config import GitDestinationConfig, S3DestinationConfig, TransferSection
 from transfer.destinations import DeliveryError, DeliveryOutcome
 from transfer.git import GitDestination
-from transfer.payload import default_payload_name, human_size, is_plain_name
+from transfer.payload import (
+    default_payload_name,
+    human_size,
+    is_plain_name,
+    payload_files,
+)
 from transfer.registry import DESTINATION_KINDS, configured_destinations
 from transfer.s3 import S3Destination
 
@@ -53,17 +61,14 @@ def test_a_configured_git_dir_is_a_destination(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("platform", "name"),
     [
-        (Platform.URSA, "assay-ursa-20261211-1049"),
-        (Platform.GAEA_C7, "assay-gaea-c7-20261211-1049"),
+        (Platform.URSA, "assay-ursa-01M9JBGXB00000000000000000"),
+        (Platform.GAEA_C7, "assay-gaea-c7-01M9JBGXB00000000000000000"),
     ],
 )
-def test_the_default_payload_name_is_the_platform_and_the_minute(
+def test_the_default_payload_name_is_the_platform_and_the_graph_run(
     platform: Platform, name: str
 ) -> None:
-    assert (
-        default_payload_name(platform, datetime(2026, 12, 11, 10, 49, 59, tzinfo=UTC))
-        == name
-    )
+    assert default_payload_name(platform, "01M9JBGXB00000000000000000") == name
     assert is_plain_name(name)
 
 
@@ -283,3 +288,56 @@ def test_s3_uploads_only_the_payload_from_its_directory(
         True,
     )
     assert config.profile == "assay"
+
+
+def _carried(
+    node_id: str, role: NodeRole, *, log: Path | None, test_run_id: str | None = None
+) -> GraphNode:
+    return GraphNode(
+        id=node_id,
+        script=f"{node_id}.sh",
+        role=role,
+        stage=Stage.TEST if role is NodeRole.TEST else Stage.BUILD,
+        application="cece",
+        toolchain=None,
+        build=None,
+        session=None,
+        kind=NodeKind.LOCAL,
+        log=log,
+        run_id="01JEARLIER",
+        test_run_id=test_run_id,
+    )
+
+
+def test_a_payload_takes_only_what_the_graph_names_and_the_root_holds(
+    tmp_path: Path,
+) -> None:
+    # A run whose directory is gone (cleaned) contributes nothing of its
+    # own; of what it carried over, only files that exist under the root:
+    # not a log outside it, not a node without a log, not a test run never
+    # started or no longer there. A tests root's history only once.
+    root = tmp_path / "root"
+    earlier = RunLayout(root_dir=root, run_id="01JEARLIER")
+    earlier.logs_dir.mkdir(parents=True)
+    (earlier.logs_dir / "build.log").write_text("built\n")
+    outside = tmp_path / "elsewhere.log"
+    outside.write_text("not the root's\n")
+    (root / "tests" / "cece").mkdir(parents=True)
+    (root / "tests" / "cece" / "benchmarks.csv").write_text("history\n")
+    graph = TaskGraph(
+        run_id="01JGONE",
+        created_at=datetime.now(UTC),
+        previous_nodes={
+            "build": _carried(
+                "build", NodeRole.BUILD, log=earlier.logs_dir / "build.log"
+            ),
+            "elsewhere": _carried("elsewhere", NodeRole.BUILD, log=outside),
+            "silent": _carried("silent", NodeRole.BUILD, log=None),
+            "never": _carried("never", NodeRole.TEST, log=None),
+            "gone": _carried("gone", NodeRole.TEST, log=None, test_run_id="01JGONERUN"),
+        },
+    )
+    assert [str(under) for _path, under in payload_files(root, graph, [root])] == [
+        "runs/01JEARLIER/logs/build.log",
+        "tests/cece/benchmarks.csv",
+    ]

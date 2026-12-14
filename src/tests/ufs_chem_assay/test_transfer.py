@@ -1,12 +1,13 @@
-"""`ufs-chem-assay transfer --config-file FILE`: a root's evidence — logs,
-rendered scripts and records, tests roots, CMake caches, and the report —
-zipped into one payload, <name>.zip (unzipping it gives <name>/), and
+"""`ufs-chem-assay transfer --config-file FILE`: one graph run's evidence —
+its run directory, the tests roots' histories, CMake caches, and the report
+— zipped into one payload, <name>.zip (unzipping it gives <name>/), and
 delivered to each configured destination. The git destination
 (`transfer.git.dir`) pulls, adds, commits and pushes the transfer
 repository. The root and the destinations come from the run config; an
 existing name is refused."""
 
 import logging
+import os
 import re
 import subprocess
 import zipfile
@@ -18,9 +19,11 @@ import yaml
 from pytest_mock import MockerFixture
 
 from cli.main import main
+from cli.sessions import current_layout
 from logs import LOGGER_NAME
 from s3_sync import S3SyncConfig, S3SyncResult
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR, run_config_file
+from tests.ufs_chem_assay.test_tests_watch import _TESTS_ENABLED
 
 _CLI_LOGGER = f"{LOGGER_NAME}.cli"
 
@@ -55,13 +58,15 @@ def _config(
 @pytest.fixture
 def root(tmp_path: Path, mocker: MockerFixture) -> Path:
     """A root a run rendered (its scripts, records and transcript), with a
-    tests root, a CMake cache, and a source file that is not evidence."""
+    tests root's history and a stray file beside it, a CMake cache, and a
+    source file that is not evidence."""
     mocker.patch("cli.commands.run.tick_graph")
     assert main(["run", f"--config-file={_config(tmp_path)}", "--dry-run"]) == 0
     root = tmp_path / "root"
     tests = root / "oneapi" / "tests" / "catchem" / "compute"
     tests.mkdir(parents=True)
-    (tests / "tests.out").write_text("ok\n")
+    (tests / "benchmarks.csv").write_text("history\n")
+    (tests / "stray.out").write_text("not a run's\n")
     build = root / "oneapi" / "CATChem" / "build-compute"
     build.mkdir(parents=True)
     (build / "CMakeCache.txt").write_text("KOKKOS:BOOL=ON\n")
@@ -111,7 +116,8 @@ def test_the_evidence_is_copied_with_the_report(
     # One payload, and nothing else in the transfer directory.
     assert sorted(p.name for p in (tmp_path / "transfer").iterdir()) == ["assay-x.zip"]
     files = _members(archive)
-    assert "graph.json" in files
+    # The pointer is not evidence: the run's own copy of its graph is.
+    assert "graph.json" not in files
     # The run's own directory: its effective config, scripts, transcript and
     # its copy of the graph.
     run = r"runs/[0-9A-Z]{26}"
@@ -122,14 +128,15 @@ def test_the_evidence_is_copied_with_the_report(
         for f in files
     )
     assert any(re.fullmatch(rf"{run}/logs/assay-run\.log", f) for f in files)
-    assert "oneapi/tests/catchem/compute/tests.out" in files
+    assert "oneapi/tests/catchem/compute/benchmarks.csv" in files
+    assert "oneapi/tests/catchem/compute/stray.out" not in files
     assert "cmake/oneapi/CATChem/build-compute/CMakeCache.txt" in files
     assert not any(f.endswith("src.F90") for f in files)
     with zipfile.ZipFile(archive) as zf:
         assert zf.getinfo("assay-x/report.txt").compress_type == zipfile.ZIP_DEFLATED
         assert "[report]" in zf.read("assay-x/report.txt").decode()
-        tests_out = zf.read("assay-x/oneapi/tests/catchem/compute/tests.out")
-    assert tests_out == b"ok\n"
+        history = zf.read("assay-x/oneapi/tests/catchem/compute/benchmarks.csv")
+    assert history == b"history\n"
     assert re.fullmatch(
         rf"transfer: git: delivered {archive} \(\d+\.\d [KMG]?B, \d+\.\d [KMG]?B unzipped\)",
         messages[-1],
@@ -233,14 +240,14 @@ def test_a_root_without_toolchains_is_archived_from_its_own_layout(
     # Without toolchains: the tests roots and checkouts sit directly under
     # the root. An application's own source tests/ directory is not evidence.
     root = tmp_path / "root"
-    config = run_config_file(tmp_path, root_dir=root)
+    config = run_config_file(tmp_path, root_dir=root, overrides=_TESTS_ENABLED)
     data = yaml.safe_load(config.read_text())
     data["transfer"] = {"git": {"dir": str(tmp_path / "transfer")}}
     config.write_text(yaml.safe_dump(data, sort_keys=False))
     mocker.patch("cli.commands.run.tick_graph")
     assert main(["run", f"--config-file={config}", "--dry-run"]) == 0
     (root / "tests" / "cece").mkdir(parents=True)
-    (root / "tests" / "cece" / "tests.yaml").write_text("{}\n")
+    (root / "tests" / "cece" / "benchmarks.csv").write_text("history\n")
     (root / "CECE" / "build").mkdir(parents=True)
     (root / "CECE" / "build" / "CMakeCache.txt").write_text("ESMF:BOOL=ON\n")
     (root / "CECE" / "tests").mkdir()
@@ -250,20 +257,20 @@ def test_a_root_without_toolchains_is_archived_from_its_own_layout(
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert main(["transfer", f"--config-file={config}", "--name=assay-x"]) == 0
     files = _members(tmp_path / "transfer" / "assay-x.zip")
-    assert "tests/cece/tests.yaml" in files
+    assert "tests/cece/benchmarks.csv" in files
     assert "cmake/CECE/build/CMakeCache.txt" in files
     assert not any(f.endswith("unit.cpp") for f in files)
 
 
 @pytest.mark.usefixtures("root")
-def test_the_default_name_is_the_platform_and_the_minute(
-    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+def test_the_default_name_is_the_platform_and_the_graph_run(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture, root: Path
 ) -> None:
     _git(mocker)
     assert _transfer(tmp_path, caplog)[0] == 0
     (archive,) = (tmp_path / "transfer").iterdir()
-    # Layout B: the machine in the name, the same name at every destination.
-    assert re.fullmatch(r"assay-gaea-c7-\d{8}-\d{4}\.zip", archive.name)
+    # The machine in the name, and the run, named as everywhere else.
+    assert archive.name == f"assay-gaea-c7-{current_layout(root).run_id}.zip"
     assert _members(archive)  # its top directory is the name, as checked there
 
 
@@ -295,7 +302,7 @@ def test_the_reports_issues_do_not_fail_the_transfer(
 ) -> None:
     _git(mocker)
 
-    def report_to(_root: Path, path: Path) -> int:
+    def report_to(_root: Path, path: Path, _run_id: str) -> int:
         path.write_text("report: 1 issue; exit 1\n")  # as report_to writes it
         return 1
 
@@ -365,18 +372,8 @@ def test_a_failed_archive_leaves_no_payload(
 def test_a_payload_over_the_git_limit_is_not_delivered(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    import os
-
     git = _git(mocker)
-    big_log = (
-        tmp_path
-        / "root"
-        / "oneapi"
-        / "tests"
-        / "catchem"
-        / "compute"
-        / "runaway-pet.log"
-    )
+    big_log = current_layout(tmp_path / "root").logs_dir / "runaway-pet.log"
     big_log.write_bytes(os.urandom(30_000))
 
     cfg_path = _config(tmp_path)
@@ -402,18 +399,8 @@ def test_a_payload_over_the_git_limit_is_not_delivered(
 def test_a_null_git_limit_disables_the_size_guard(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    import os
-
     git = _git(mocker)
-    big_log = (
-        tmp_path
-        / "root"
-        / "oneapi"
-        / "tests"
-        / "catchem"
-        / "compute"
-        / "runaway-pet.log"
-    )
+    big_log = current_layout(tmp_path / "root").logs_dir / "runaway-pet.log"
     big_log.write_bytes(os.urandom(30_000))
 
     cfg_path = _config(tmp_path)

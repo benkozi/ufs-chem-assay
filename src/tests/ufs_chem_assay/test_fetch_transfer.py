@@ -10,7 +10,7 @@ import fnmatch
 import logging
 import subprocess
 import zipfile
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -91,13 +91,13 @@ class _Bucket:
 
 
 _NAMES = [
-    "assay-logs/assay-ursa-20261210-0900.zip",
-    "assay-logs/assay-gaea-c7-20261211-0800.zip",
-    "assay-logs/assay-ursa-20261211-1049.zip",
+    "assay-logs/assay-ursa-01M9FJWKM00000000000000000.zip",
+    "assay-logs/assay-gaea-c7-01M9J1VF000000000000000000.zip",
+    "assay-logs/assay-ursa-01M9JBGXB00000000000000000.zip",
     "assay-logs/by-hand.zip",
     "assay-logs/notes.txt",
-    "assay-logs/old/assay-ursa-20261201-0000.zip",
-    "assay-output/assay-ursa-20261212-0000.zip",
+    "assay-logs/old/assay-ursa-01M8QEDC000000000000000000.zip",
+    "assay-output/assay-ursa-01M9KRS9000000000000000000.zip",
 ]
 
 
@@ -112,23 +112,32 @@ def bucket(mocker: MockerFixture) -> _Bucket:
 @pytest.mark.parametrize(
     ("text", "platform", "stamp"),
     [
-        ("assay-ursa-20261211-1049", Platform.URSA, datetime(2026, 12, 11, 10, 49)),  # noqa: DTZ001  (a name's stamp is naive),
         (
-            "assay-gaea-c7-20261211-0800.zip",
+            "assay-ursa-01M9JBGXB00000000000000000",
+            Platform.URSA,
+            datetime(2026, 12, 11, 10, 49, tzinfo=UTC),
+        ),
+        (
+            "assay-gaea-c7-01M9J1VF000000000000000000.zip",
             Platform.GAEA_C7,
-            datetime(2026, 12, 11, 8),  # noqa: DTZ001
+            datetime(2026, 12, 11, 8, tzinfo=UTC),
         ),
         ("by-hand", None, None),
-        ("assay-nowhere-20261211-1049", None, None),
-        ("assay-ursa-20261399-1049", None, None),
+        ("assay-nowhere-01M9JBGXB00000000000000000", None, None),
+        # A stamp, as names were before they named the graph run.
+        ("assay-ursa-20261211-1049", None, None),
+        # 26 characters of the ULID alphabet whose time overflows.
+        ("assay-ursa-80000000000000000000000000", None, None),
     ],
 )
-def test_a_payload_name_says_its_platform_and_stamp_when_it_has_them(
+def test_a_payload_name_says_its_platform_and_graph_run_when_it_has_them(
     text: str, platform: Platform | None, stamp: datetime | None
 ) -> None:
     name = PayloadName.parse(text)
     assert name.name == text.removesuffix(".zip")
     assert (name.platform, name.stamp) == (platform, stamp)
+    run_id = text.removesuffix(".zip")[-26:] if platform is not None else None
+    assert name.run_id == run_id
 
 
 @pytest.mark.parametrize("text", ["", "../x", "a/b", ".hidden", "x.zip.zip/"])
@@ -137,19 +146,19 @@ def test_a_payload_name_is_a_plain_file_name(text: str) -> None:
         PayloadName.parse(text)
 
 
-def test_payload_names_sort_newest_first_then_the_unstamped() -> None:
+def test_payload_names_sort_newest_first_then_the_others() -> None:
     names = [
         PayloadName.parse(n)
         for n in (
             "b-by-hand",
-            "assay-ursa-20261210-0900",
+            "assay-ursa-01M9FJWKM00000000000000000",
             "a-by-hand",
-            "assay-ursa-20261211-1049",
+            "assay-ursa-01M9JBGXB00000000000000000",
         )
     ]
     assert [n.name for n in sorted(names, key=PayloadName.newest_first)] == [
-        "assay-ursa-20261211-1049",
-        "assay-ursa-20261210-0900",
+        "assay-ursa-01M9JBGXB00000000000000000",
+        "assay-ursa-01M9FJWKM00000000000000000",
         "a-by-hand",
         "b-by-hand",
     ]
@@ -160,9 +169,9 @@ def test_payload_names_sort_newest_first_then_the_unstamped() -> None:
 
 def test_list_keys_keeps_only_the_prefixs_own_matching_keys(bucket: _Bucket) -> None:
     assert list_keys(_URI, "*.zip", profile=None) == [
-        "assay-gaea-c7-20261211-0800.zip",
-        "assay-ursa-20261210-0900.zip",
-        "assay-ursa-20261211-1049.zip",
+        "assay-gaea-c7-01M9J1VF000000000000000000.zip",
+        "assay-ursa-01M9FJWKM00000000000000000.zip",
+        "assay-ursa-01M9JBGXB00000000000000000.zip",
         "by-hand.zip",
     ]
     (config,) = bucket.calls
@@ -172,16 +181,16 @@ def test_list_keys_keeps_only_the_prefixs_own_matching_keys(bucket: _Bucket) -> 
 def test_list_payloads_is_newest_first_and_filters_by_platform(bucket: _Bucket) -> None:
     every = list_payloads(_URI, profile="assay")
     assert [p.name for p in every] == [
-        "assay-ursa-20261211-1049",
-        "assay-gaea-c7-20261211-0800",
-        "assay-ursa-20261210-0900",
+        "assay-ursa-01M9JBGXB00000000000000000",
+        "assay-gaea-c7-01M9J1VF000000000000000000",
+        "assay-ursa-01M9FJWKM00000000000000000",
         "by-hand",
     ]
     assert bucket.calls[0].profile == "assay"
     ursa = list_payloads(_URI, profile=None, platform=Platform.URSA)
     assert [p.name for p in ursa] == [
-        "assay-ursa-20261211-1049",
-        "assay-ursa-20261210-0900",
+        "assay-ursa-01M9JBGXB00000000000000000",
+        "assay-ursa-01M9FJWKM00000000000000000",
     ]
 
 
@@ -192,14 +201,22 @@ def test_fetch_downloads_one_payload_and_leaves_no_scratch(
     bucket: _Bucket, tmp_path: Path
 ) -> None:
     dest = tmp_path / "fetched"
-    path = fetch_payload(_URI, "assay-ursa-20261211-1049", dest, profile=None)
-    assert path == dest / "assay-ursa-20261211-1049.zip"
-    assert (
-        path.read_bytes() == bucket.objects["assay-logs/assay-ursa-20261211-1049.zip"]
+    path = fetch_payload(
+        _URI, "assay-ursa-01M9JBGXB00000000000000000", dest, profile=None
     )
-    assert sorted(p.name for p in dest.iterdir()) == ["assay-ursa-20261211-1049.zip"]
+    assert path == dest / "assay-ursa-01M9JBGXB00000000000000000.zip"
+    assert (
+        path.read_bytes()
+        == bucket.objects["assay-logs/assay-ursa-01M9JBGXB00000000000000000.zip"]
+    )
+    assert sorted(p.name for p in dest.iterdir()) == [
+        "assay-ursa-01M9JBGXB00000000000000000.zip"
+    ]
     (config,) = bucket.calls
-    assert (config.exclude, config.include) == (["*"], ["assay-ursa-20261211-1049.zip"])
+    assert (config.exclude, config.include) == (
+        ["*"],
+        ["assay-ursa-01M9JBGXB00000000000000000.zip"],
+    )
 
 
 @pytest.mark.usefixtures("bucket")
@@ -208,8 +225,9 @@ def test_fetching_a_missing_payload_names_the_newest(tmp_path: Path) -> None:
         FetchError, match=r"no s3://ufs-chem/assay-logs/nope\.zip"
     ) as caught:
         fetch_payload(_URI, "nope", tmp_path, profile=None)
-    assert "newest: assay-ursa-20261211-1049, assay-gaea-c7-20261211-0800" in str(
-        caught.value
+    assert (
+        "newest: assay-ursa-01M9JBGXB00000000000000000, assay-gaea-c7-01M9J1VF000000000000000000"
+        in str(caught.value)
     )
     assert list(tmp_path.iterdir()) == []
 
@@ -347,7 +365,7 @@ def test_names_are_fetched_and_unzipped(
 ) -> None:
     code, messages = _fetch(
         caplog,
-        "assay-ursa-20261211-1049",
+        "assay-ursa-01M9JBGXB00000000000000000",
         "by-hand.zip",
         f"--uri={_URI}",
         f"--dest={tmp_path}",
@@ -355,7 +373,7 @@ def test_names_are_fetched_and_unzipped(
     )
     assert code == 0
     bucket.reach.assert_called_once_with(_URI)
-    assert (tmp_path / "assay-ursa-20261211-1049" / "report.txt").is_file()
+    assert (tmp_path / "assay-ursa-01M9JBGXB00000000000000000" / "report.txt").is_file()
     assert (tmp_path / "by-hand" / "report.txt").is_file()
     assert any(
         m.startswith(f"fetch-transfer: fetched {tmp_path / 'by-hand.zip'} (")
@@ -372,10 +390,12 @@ def test_latest_is_the_newest_of_a_platform(
         caplog, "--latest", "--platform=gaea-c7", f"--uri={_URI}", f"--dest={tmp_path}"
     )
     assert code == 0
-    assert [p.name for p in tmp_path.iterdir()] == ["assay-gaea-c7-20261211-0800.zip"]
+    assert [p.name for p in tmp_path.iterdir()] == [
+        "assay-gaea-c7-01M9J1VF000000000000000000.zip"
+    ]
     code, _ = _fetch(caplog, "--latest", f"--uri={_URI}", f"--dest={tmp_path}")
     assert code == 0
-    assert (tmp_path / "assay-ursa-20261211-1049.zip").is_file()
+    assert (tmp_path / "assay-ursa-01M9JBGXB00000000000000000.zip").is_file()
 
 
 @pytest.mark.usefixtures("bucket")
@@ -396,10 +416,13 @@ def test_list_names_each_payload_and_downloads_nothing(
     code, messages = _fetch(caplog, "--list", f"--uri={_URI}", f"--dest={tmp_path}")
     assert code == 0
     assert messages == [
-        "fetch-transfer: assay-ursa-20261211-1049 (ursa, 2026-12-11 10:49)",
-        "fetch-transfer: assay-gaea-c7-20261211-0800 (gaea-c7, 2026-12-11 08:00)",
-        "fetch-transfer: assay-ursa-20261210-0900 (ursa, 2026-12-10 09:00)",
-        "fetch-transfer: by-hand (no platform or stamp)",
+        "fetch-transfer: assay-ursa-01M9JBGXB00000000000000000 (ursa, 2026-12-11 10:49 UTC)",
+        (
+            "fetch-transfer: assay-gaea-c7-01M9J1VF000000000000000000 "
+            "(gaea-c7, 2026-12-11 08:00 UTC)"
+        ),
+        "fetch-transfer: assay-ursa-01M9FJWKM00000000000000000 (ursa, 2026-12-10 09:00 UTC)",
+        "fetch-transfer: by-hand (no platform or graph run)",
     ]
     assert list(tmp_path.iterdir()) == []
     code, messages = _fetch(caplog, "--list", "--platform=gaea-c6", f"--uri={_URI}")

@@ -64,3 +64,20 @@ def test_the_skill_is_generic(path: Path) -> None:
     text = path.read_text()
     for needle in ("Benjamin.Koziol", "bkoziol", "/Users/", "benkozi-work", "design/"):
         assert needle not in text, f"{path} contains {needle!r}"
+
+
+def test_the_skill_reads_a_payload_of_one_graph_run() -> None:
+    # A payload is one graph run, named by it; what it carried over is at
+    # its own run's path; the report no longer marks anything as another
+    # run's, and the payload never carries a tests root's other runs.
+    text = _SKILL.read_text()
+    assert "`assay-<platform>-<graph run id>.zip`" in _front_matter(_SKILL)
+    for path in (
+        "`runs/<graph run id>/`",
+        "`runs/<earlier graph run id>/`",
+        "runs/<graph run id>/tests/[<toolchain>/]<application>/<test run id>/tests-<job>.out",
+        "`<root>/runs/<graph run id>/...` there is `runs/<graph run id>/...`",
+    ):
+        assert path in text
+    for gone in ("not this run's", "<stamp>.zip", "probably been replaced"):
+        assert gone not in text

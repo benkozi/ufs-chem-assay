@@ -40,8 +40,8 @@ def reachable(uri: str) -> None:
 def list_payloads(
     uri: str, *, profile: str | None, platform: Platform | None = None
 ) -> list[PayloadName]:
-    """Every `<name>.zip` directly under `uri`, newest first (unstamped names
-    last), only `platform`'s when given."""
+    """Every `<name>.zip` directly under `uri`, newest first (names without
+    a graph run last), only `platform`'s when given."""
     try:
         keys = list_keys(uri, "*.zip", profile=profile)
     except (OSError, subprocess.SubprocessError) as exc:

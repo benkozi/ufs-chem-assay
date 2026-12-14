@@ -23,7 +23,7 @@ from transfer.fetch import list_payloads
 from transfer.s3 import S3Destination, list_keys
 
 _TEST_PREFIX = "s3://ufs-chem/ufs-chem-assay-tests"
-_NAME = "assay-ursa-20261211-1049"
+_NAME = "assay-ursa-01M9JBGXB00000000000000000"  # a default name: platform, graph run
 
 
 @pytest.mark.data_integration

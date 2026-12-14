@@ -368,14 +368,6 @@ class TestsSummary(StrictModel):
             "transfer, where the checkouts are not at hand to look at"
         ),
     )
-    carried_over: bool = Field(
-        default=False,
-        description=(
-            "The report of a transfer: the last run its stage record has did "
-            "not run these tests, so the results are an earlier run's, still on "
-            "the root"
-        ),
-    )
     comparisons: list[WmTestComparisonSummary] = Field(
         default_factory=list,
         description=(
@@ -1242,7 +1234,14 @@ def summarize_tests(
     ]
     rows = _test_rows(root)
     row = next((r for r in rows if r.run_id == ledger.run_id), None)
-    earlier = [r for r in rows if r.run_id != ledger.run_id]
+    # Earlier: evaluated before this run was, so the report of an earlier
+    # graph run (report --run) does not count the runs after it.
+    earlier = [
+        r
+        for r in rows
+        if r.run_id != ledger.run_id
+        and (row is None or r.recorded_at < row.recorded_at)
+    ]
     # A report gone or rewritten since the evaluation is passed over: the
     # counts stand, without the names.
     counts = ledger.tests
@@ -1403,23 +1402,16 @@ def _skipped_lines(summary: TestsSummary, tail: int | None) -> list[str]:
 
 
 def _provenance_lines(summary: TestsSummary) -> list[str]:
-    """In the report of a transfer: what the run ran against, and whether
-    the transferred run ran it at all."""
-    lines: list[str] = []
+    """In the report of a transfer: what the run ran against."""
     ran = summary.provenance
-    if ran is not None:
-        parts = [
-            f"commit {short_commit(ran.application_commit)}",
-            f"harness {short_commit(ran.harness_commit)} ({ran.harness_version})",
-            *(part for part in (ran.build_type, ran.cmake_args) if part),
-        ]
-        lines.append("  ran: " + ", ".join(parts))
-    if summary.carried_over:
-        lines.append(
-            "  not this run's: the last run recorded in the transfer did not run "
-            "these tests (an earlier run's results, still on the root)"
-        )
-    return lines
+    if ran is None:
+        return []
+    parts = [
+        f"commit {short_commit(ran.application_commit)}",
+        f"harness {short_commit(ran.harness_commit)} ({ran.harness_version})",
+        *(part for part in (ran.build_type, ran.cmake_args) if part),
+    ]
+    return ["  ran: " + ", ".join(parts)]
 
 
 def short_commit(commit: str | None) -> str:

@@ -6,6 +6,7 @@ offline."""
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,8 @@ import pytest
 import xarray as xr
 from PIL import Image
 
+from cli.graph import TaskGraph
+from cli.layout import RunLayout
 from models.suite_config import BiasColorScale, Plotting
 from plotting import (
     WmField,
@@ -180,13 +183,16 @@ def test_a_symlog_bias_scale_keeps_the_maximum_and_puts_the_core_decades_below()
 
 
 def test_wm_plots_never_ride_in_the_payload(tmp_path: Path) -> None:
-    tests_root = tmp_path / "root" / "tests" / "ufs-weather-model"
-    (tests_root / "wm-artifacts").mkdir(parents=True)
-    (tests_root / "wm-artifacts" / "wm-summary.yaml").write_text("machine: ursa\n")
-    (tests_root / "wm-plots" / "t").mkdir(parents=True)
-    (tests_root / "wm-plots" / "t" / "a.png").write_bytes(b"png")
-    found = [
-        str(under)
-        for _path, under in payload_files(tmp_path / "root", [tmp_path / "root"])
+    root = tmp_path / "root"
+    run_dir = RunLayout(root_dir=root, run_id="01JRUN1").test_run_dir(
+        None, "ufs-weather-model", None, "01JTESTRUN"
+    )
+    (run_dir / "wm-artifacts").mkdir(parents=True)
+    (run_dir / "wm-artifacts" / "wm-summary.yaml").write_text("machine: ursa\n")
+    (run_dir / "wm-plots" / "t").mkdir(parents=True)
+    (run_dir / "wm-plots" / "t" / "a.png").write_bytes(b"png")
+    graph = TaskGraph(run_id="01JRUN1", created_at=datetime.now(UTC), nodes={})
+    found = [str(under) for _path, under in payload_files(root, graph, [root])]
+    assert found == [
+        "runs/01JRUN1/tests/ufs-weather-model/01JTESTRUN/wm-artifacts/wm-summary.yaml"
     ]
-    assert found == ["tests/ufs-weather-model/wm-artifacts/wm-summary.yaml"]

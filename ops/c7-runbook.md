@@ -86,8 +86,8 @@ The last line is `run: stages exit N, watch exit M`. The transcript is
 `<root>/runs/<run id>/logs/assay-run.log` (the newest run is the last directory under `<root>/runs/`); each stage's own output is in
 its stage log beside it.
 
-Send it to the transfer repo (zips the logs, scripts, records, tests roots,
-CMake caches and `report.txt` into one payload, `transfer/assay-<platform>-<YYYYmmdd-HHMM>.zip`,
+Send it to the transfer repo (zips the run's directory under `runs/`, what it
+carried over, the tests roots' histories, CMake caches and `report.txt` into one payload, `transfer/assay-<platform>-<graph run id>.zip`,
 then pull, add, commit, push; only the zip is committed):
 
 ```bash
@@ -105,10 +105,10 @@ Once the transfer has synced:
 
 ```bash
 cd <your laptop's harness checkout>
-ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<platform>-<YYYYmmdd-HHMM>.zip --dry-run
+ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<platform>-<graph run id>.zip --dry-run
 ```
 
-It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` directory works too). To look at the run, `unzip assay-<platform>-<YYYYmmdd-HHMM>.zip` gives `assay-<platform>-<YYYYmmdd-HHMM>/`, with `report.txt` at its top. Drop `--dry-run` to append, then review `git diff -- 'src/tests/config/*/tests-benchmarks.csv'` and commit. (Plain `uv run ufs-chem-assay ...` works on the laptop too; `ops/assay` keeps its uv apart there as well.)
+It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` directory works too). To look at the run, `unzip assay-<platform>-<graph run id>.zip` gives `assay-<platform>-<graph run id>/`, with `report.txt` at its top. Drop `--dry-run` to append, then review `git diff -- 'src/tests/config/*/tests-benchmarks.csv'` and commit. (Plain `uv run ufs-chem-assay ...` works on the laptop too; `ops/assay` keeps its uv apart there as well.)
 
 ## Other runs
 

@@ -653,14 +653,30 @@ directory under `runs/` (ULIDs sort by time), or the `run_id` in
 id>`, so they read their own run's effective config even after a later
 `run` has moved the pointer; typed by hand without it, they read the
 current run's. A toolchain cannot be named `runs`.
-`ufs-chem-assay transfer --config-file=<file> [--to KIND ...] [--name NAME] [--dry-run]`
-zips the root's run directories (logs, rendered scripts, effective configs, task-graph copies), `<root_dir>/graph.json`, tests
-roots, CMake caches and report into one payload, `<name>.zip`, which
-unzips to `<name>/` (default `assay-<platform>-<YYYYmmdd-HHMM>`, e.g.
-`assay-gaea-c7-20261211-1049`; a plain file name of letters, digits, `.`,
-`_` and `-`; a name already at a destination is refused), and delivers
-that one file to each destination the run config's `transfer:` section
-configures (`--to` picks some of them). Each destination has its own
+`ufs-chem-assay transfer --config-file=<file> [--run GRAPH_RUN_ID] [--to KIND ...] [--name NAME] [--dry-run]`
+zips one graph run — the current one, or the one `--run` names (a run
+with `runs/<id>/graph.json` under the root) — into one payload,
+`<name>.zip`, which unzips to `<name>/`, its paths those under the root:
+
+- the run's directory, `runs/<graph run id>/` (its logs and transcript,
+  rendered scripts, effective config, task-graph copy and test runs), but
+  not its `sessions/` (session output goes to the output store with
+  `upload-output`);
+- what the run carried over from earlier runs: the log file of each
+  node its graph carried over, at its own `runs/<earlier id>/logs/` path,
+  and the test run directory of each carried-over test node (a
+  `--stage build` rerun's test results are an earlier run's);
+- each tested lane's tests root history (`benchmarks.csv`), each build's
+  `CMakeCache.txt` under `cmake/`, and `report.txt`, the run's report
+  (`report --run`) as the root gives it.
+
+Nothing else of another run goes in, and no weather-model bias plots
+(`wm-plots/`) anywhere. The default name is `assay-<platform>-<graph run
+id>`, e.g. `assay-gaea-c7-01M9JBGXB0V7Q2H3R5T6W8Y9ZA` (the ULID carries
+the run's start, so names sort by time and git and S3 name a run alike);
+`--name` takes any plain file name of letters, digits, `.`, `_` and `-`,
+and a name already at a destination is refused. That one file goes to
+each destination the run config's `transfer:` section configures (`--to` picks some of them). Each destination has its own
 location and its own `max_mb` limit, and a destination whose location is
 unset is not one:
 
@@ -1437,6 +1453,9 @@ the session's stage log as its graph node names it: the `06-resume-*` log
 of its resume node, else the `05-harness-*` log of its harness node
 to decorate what the files already say; a skipped comparison is never an
 issue, but it is counted. `--session`/`--application` narrow it,
+`--run GRAPH_RUN_ID` reports an earlier graph run of the root, from its
+own `runs/<id>/graph.json` and effective config, instead of the current
+one (a test run's earlier runs are then those evaluated before it),
 `--output-root PATH` reports one root instead (a downloaded one works;
 no logs), `--write PATH` saves the report as YAML (the `RunReport`
 model), `--quiet` keeps the session lines only. Exit 0 only when every
@@ -1447,14 +1466,15 @@ a root.
 **A transfer, on another machine.** `report --transfer <payload>` is the
 report of a transfer payload where it is: the `.zip` `transfer` wrote
 (read in place) or the directory it unzips to. It is made now, from the
-payload's own task graph (`graph.json`), the test runs its test nodes name and the tests roots, so a payload written by an
-older harness is read with today's report; every path those records
+payload's own task graph (the one `runs/<graph run id>/graph.json` it
+holds), the test runs its test nodes name (its own, and those it carried
+over, at their own runs' paths) and the tests roots, so a payload
+written by an older harness is read with today's report, and it says
+what `report --run <that run>` says on the root; every path those records
 hold is the remote root's, and each file is read by its name where the
 payload keeps it. Under each test run it adds what the run ran against
 (`ran: commit <7>, harness <7> (<version>), <build type>, <configure
-arguments>`: the checkouts are not at hand to look at) and, for a tests
-root the transferred run did not run, `not this run's` (a payload holds
-every tests root of the remote root, whatever the run selected). It has
+arguments>`: the checkouts are not at hand to look at). It has
 no sessions: a transfer carries no output roots, and the payload's own
 `report.txt` has them. `--against <earlier payload>` then says what
 changed since that one:
@@ -1564,8 +1584,8 @@ it `extends:` the shared template and adds your `root_dir`,
 `transfer.git.dir` and `selected_*` keys (gitignored as `config/*.local.yaml`).
 `ops/assay-run.sh <run config>` is the bootstrap (`module reset`, `git
 pull`, then `run --watch`), and `ops/assay-transfer.sh <run config>`
-(`transfer --config-file` on the same file) sends the root's logs, records
-and report to the transfer repo.
+(`transfer --config-file` on the same file) sends the current graph run's
+logs, records and report to the transfer repo.
 `ops/assay` runs any harness command with uv's cache and Pythons in the
 checkout's `.uv/`, for the assay alone; see [ops/](ops/README.md). Reading a
 transfer on another machine (what the run did, why something failed, what
@@ -1909,9 +1929,11 @@ no junit report at hand:
 `ufs-chem-assay record-benchmarks --tests-root=<root_dir>/tests/<application>`
 appends those rows to the committed per-application file,
 `src/tests/config/<application>/tests-benchmarks.csv`, skipping runs
-already there; `record-benchmarks --transfer <payload>` does it for every
-tests root of one transfer `transfer` wrote (its `.zip`, read in place, or
-the directory it unzips to) ([ops/](ops/README.md)). A tests root's file from before a column was added (`build`, then `failed_tests`, then `graph_run_id`) still
+already there; `record-benchmarks --transfer <payload>` appends the row
+of every evaluated test run one transfer holds (each test run's own
+`benchmark.csv`, never a tests root's whole history, so a payload offers
+no other run's rows), from the `.zip` `transfer` wrote, read in place, or
+the directory it unzips to ([ops/](ops/README.md)). A tests root's file from before a column was added (`build`, then `failed_tests`, then `graph_run_id`) still
 reads (the cells empty); the next evaluation there rewrites it with the
 current header, its rows kept, and says so. A row recorded from such a
 file has no names: they are not read back out of the junit reports. A regression shows in the whole-run numbers; the run's

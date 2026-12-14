@@ -245,7 +245,7 @@ git -C $ROOT/ufs-chem-assay diff -- src/tests/config/cece/tests-benchmarks.csv
 The rows are appended to the committed per-application file; review the
 diff and commit it. From a transfer (`ufs-chem-assay transfer`'s zip, or
 the directory it unzips to), `record-benchmarks --transfer <payload>` does
-this for every tests root it holds, on the laptop (see `ops/README.md`).
+this for every evaluated test run it holds, on the laptop (see `ops/README.md`).
 
 ## 8. Gaea C7
 
@@ -294,7 +294,7 @@ For the everyday loop, a personal run config extending
 `config/gaea-c7.yaml` names the root, the selection and the transfer
 directory; `ops/assay-run.sh <run config>` runs it and then `watch`, with a
 transcript in `<root>/runs/<run id>/logs`, and `ops/assay-transfer.sh <run config>`
-sends the root's logs, records and report to the transfer repo
+sends the current graph run's logs, records and report to the transfer repo
 (`ops/assay` keeps uv's cache and Pythons in the checkout's `.uv/`; see
 `ops/README.md` and `ops/c7-runbook.md`).
 The same steps by hand:

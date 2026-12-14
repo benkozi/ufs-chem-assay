@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 from ulid import ULID
 
 from applications.base import Application, Stage
@@ -23,6 +23,7 @@ from cli.graph import (
     TaskGraph,
     graph_path,
     read_graph,
+    read_run_graph,
     write_graph,
 )
 from cli.layout import RunLayout
@@ -490,6 +491,23 @@ def current_layout(root_dir: Path) -> RunLayout:
             "--config-file=... [--dry-run]` writes it (pass the same --root-dir)"
         )
     return RunLayout(root_dir=root_dir, run_id=graph.run_id)
+
+
+def run_graph(root_dir: Path, run_id: str) -> TaskGraph:
+    """Graph run `run_id`'s task graph, from its own copy under
+    <root_dir>/runs/<run id>/; ValueError when the root holds no such run."""
+    try:
+        graph = read_run_graph(root_dir, run_id)
+    except ValidationError:
+        raise ValueError(
+            f"{run_id!r} is not a graph run id (a plain directory name)"
+        ) from None
+    if graph is None:
+        raise ValueError(
+            f"{root_dir} holds no graph run {run_id} (no "
+            f"{CONVENTIONS.runs_dirname}/{run_id}/{CONVENTIONS.task_graph})"
+        )
+    return graph
 
 
 def load_effective(root_dir: Path, run_id: str | None = None) -> RunConfig:

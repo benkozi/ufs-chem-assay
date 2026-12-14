@@ -287,8 +287,8 @@ executable or run anything. The flags can be tried through
 
 ## 6. Sending the results
 
-`ops/assay-transfer.sh <run config>` zips the root's logs, rendered
-scripts, records, CMake caches and report into one payload, for a run
+`ops/assay-transfer.sh <run config>` zips the current graph run's logs,
+rendered scripts, records, test runs, CMake caches and report into one payload, for a run
 config that names a `transfer.git.dir`. A personal file does that without a
 copy of the template:
 

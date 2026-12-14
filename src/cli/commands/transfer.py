@@ -1,24 +1,27 @@
-"""`ufs-chem-assay transfer`: a root's evidence — its logs, rendered scripts
-and records, tests roots, CMake caches, and the report — zipped once into
-<name>.zip (unzipping it gives <name>/) and delivered to each destination
-the run config's `transfer:` section configures (git: the transfer
-repository pulled first, fast-forward only, the payload then added,
-committed and pushed). Each destination has its own size limit; the exit
-status is nonzero unless every selected destination got the payload. The
-pieces are in the `transfer` package."""
+"""`ufs-chem-assay transfer`: one graph run's evidence — its run directory,
+the logs and test runs its graph carried over, the tests roots' histories,
+CMake caches, and the report — zipped once into <name>.zip (unzipping it
+gives <name>/) and delivered to each destination the run config's
+`transfer:` section configures (git: the transfer repository pulled first,
+fast-forward only, the payload then added, committed and pushed). The run
+is the current one (the run <root_dir>/graph.json names) or the one --run
+names. Each destination has its own size limit; the exit status is nonzero
+unless every selected destination got the payload. The pieces are in the
+`transfer` package."""
 
 from __future__ import annotations
 
 import argparse
 import tempfile
-from datetime import datetime
 from pathlib import Path
 
 from applications.registry import get_application
 from cli.commands import Subparsers
 from cli.commands.report import report_to
+from cli.graph import TaskGraph, read_graph
+from cli.layout import RunLayout
 from cli.run_config import RunConfig
-from cli.sessions import current_layout
+from cli.sessions import run_graph
 from logs import get_logger
 from models.conventions import CONVENTIONS
 from transfer.destinations import DeliveryError, DeliveryOutcome, Destination
@@ -41,8 +44,9 @@ def register(subparsers: Subparsers, name: str) -> None:
     transfer = subparsers.add_parser(
         name,
         help=(
-            "zip a root's logs, rendered scripts and records, tests roots, CMake "
-            "caches and report into <name>.zip (unzipping to <name>/) and deliver "
+            "zip one graph run's evidence (its runs/<id>/ directory, the logs and "
+            "test runs it carried over, the tests roots' histories, CMake caches "
+            "and the report) into <name>.zip (unzipping to <name>/) and deliver "
             "it to each destination in the run config's transfer: section (git: "
             "pull, add, commit and push the transfer repository)"
         ),
@@ -52,6 +56,15 @@ def register(subparsers: Subparsers, name: str) -> None:
         required=True,
         type=Path,
         help="the run config whose root_dir is archived and whose transfer: section names the destinations",
+    )
+    transfer.add_argument(
+        "--run",
+        default=None,
+        metavar="GRAPH_RUN_ID",
+        help=(
+            "the graph run to transfer, one with runs/<id>/graph.json under the "
+            "root (default: the current one, which <root_dir>/graph.json names)"
+        ),
     )
     transfer.add_argument(
         "--to",
@@ -69,7 +82,7 @@ def register(subparsers: Subparsers, name: str) -> None:
         default=None,
         help=(
             "the payload's name, <name>.zip holding <name>/ (default: "
-            "assay-<platform>-<YYYYmmdd-HHMM>): a plain file name (letters, "
+            "assay-<platform>-<graph run id>): a plain file name (letters, "
             "digits, `.`, `_`, `-`) not already at any selected destination"
         ),
     )
@@ -141,22 +154,12 @@ def handler(args: argparse.Namespace) -> int:
     if destinations is None:
         return 1
     root = config.root_dir
-    try:
-        effective = current_layout(root).effective_config
-    except ValueError:
-        effective = None
-    if effective is None or not effective.is_file():
-        logger.error(
-            "transfer: nothing to transfer: %s holds no run (no %s naming a "
-            "run with its %s)",
-            root,
-            CONVENTIONS.task_graph,
-            CONVENTIONS.effective_config,
-        )
+    graph = _graph(root, args.run)
+    if graph is None:
         return 1
     name = args.name
     if name is None:
-        name = default_payload_name(config.platform, datetime.now().astimezone())
+        name = default_payload_name(config.platform, graph.run_id)
     if not is_plain_name(name):
         logger.error(
             "transfer: --name %r is not a plain file name (letters, digits, "
@@ -191,7 +194,7 @@ def handler(args: argparse.Namespace) -> int:
         return 1
     destinations = ready
 
-    files = payload_files(root, build_roots(root, list(config.toolchains)))
+    files = payload_files(root, graph, build_roots(root, list(config.toolchains)))
     if args.dry_run:
         for path, under in files:
             logger.info(
@@ -204,11 +207,11 @@ def handler(args: argparse.Namespace) -> int:
         logger.info("transfer: dry run; nothing archived or delivered")
         return _missed(outcomes)
 
-    logger.info("transfer: %s as %s.zip", root, name)
+    logger.info("transfer: graph run %s of %s as %s.zip", graph.run_id, root, name)
     with tempfile.TemporaryDirectory() as scratch:
-        # The report on the live root; its issues are still the report.
+        # The run's report on the live root; its issues are still the report.
         report = Path(scratch) / REPORT
-        status = report_to(root, report)
+        status = report_to(root, report, graph.run_id)
         logger.info("transfer: report exit %s", status)
         payload = Path(scratch) / f"{name}.zip"
         try:
@@ -219,6 +222,34 @@ def handler(args: argparse.Namespace) -> int:
         unzipped = sum(path.stat().st_size for path, _ in files) + report.stat().st_size
         outcomes += [_deliver(d, payload, unzipped) for d in destinations]
     return _missed(outcomes)
+
+
+def _graph(root: Path, run_id: str | None) -> TaskGraph | None:
+    """The graph run to transfer — `run_id`'s, else the current one — when
+    the root holds it with its effective config; None, logged, otherwise.
+    One run is the payload: nothing of another run goes in unless this
+    run's graph names it."""
+    try:
+        graph = read_graph(root) if run_id is None else run_graph(root, run_id)
+    except ValueError as exc:
+        what = "transfer" if run_id is None else f"transfer: --run {run_id}"
+        logger.error("%s: %s", what, exc)
+        return None
+    effective = (
+        None
+        if graph is None
+        else RunLayout(root_dir=root, run_id=graph.run_id).effective_config
+    )
+    if effective is None or not effective.is_file():
+        logger.error(
+            "transfer: nothing to transfer: %s holds no run (no %s naming a "
+            "run with its %s)",
+            root,
+            CONVENTIONS.task_graph,
+            CONVENTIONS.effective_config,
+        )
+        return None
+    return graph
 
 
 def _missed(outcomes: list[DeliveryOutcome]) -> int:

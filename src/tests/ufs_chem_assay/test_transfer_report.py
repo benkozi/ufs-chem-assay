@@ -23,6 +23,7 @@ from cli.graph import (
     NodeState,
     TaskGraph,
     read_graph,
+    read_run_graph,
     write_graph,
 )
 from cli.layout import RunLayout
@@ -44,6 +45,7 @@ from tests.ufs_chem_assay.test_tests_watch import (
     _render,
     _submitted,
 )
+from transfer.payload import build_roots, payload_files
 from transfer.read import runs
 
 _T0 = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
@@ -177,8 +179,7 @@ def _lane_copy(payload: Path, application: str, test_run_id: str) -> Path:
     """Another lane in a payload: a copy of cece's test run as
     `application`'s run `test_run_id`, its test node naming it; the copied
     run's ledger is returned."""
-    graph = read_graph(payload)
-    assert graph is not None
+    graph = _graph(payload)
     cece = lane_test_run_dir(payload, graph, None, "cece", None)
     assert cece is not None
     run_dir = cece.parent.parent / application / test_run_id
@@ -191,18 +192,34 @@ def _lane_copy(payload: Path, application: str, test_run_id: str) -> Path:
             "test_run_id": test_run_id,
         }
     )
-    write_graph(payload, graph)
+    _write_graph(payload, graph)
     return run_dir / CONVENTIONS.test_ledger
 
 
+def _graph(payload: Path) -> TaskGraph:
+    """The task graph of the one graph run a payload holds."""
+    (copy,) = payload.glob(f"runs/*/{CONVENTIONS.task_graph}")
+    graph = read_run_graph(payload, copy.parent.name)
+    assert graph is not None
+    return graph
+
+
+def _write_graph(payload: Path, graph: TaskGraph) -> None:
+    """`graph` as the payload's run's own copy; a payload has no pointer."""
+    write_graph(payload, graph)
+    (payload / CONVENTIONS.task_graph).unlink()
+
+
 def _payload(root: Path, name: str, *, zipped: bool = False) -> Path:
-    """What `transfer` copies of a root, as <name>/ beside it; the root is
-    removed, so nothing can be read where the records say it is."""
+    """What `transfer` copies of a root's current run (payload_files), as
+    <name>/ beside it; the root is removed, so nothing can be read where
+    the records say it is."""
+    graph = read_graph(root)
+    assert graph is not None
     payload = root.parent / name
-    for part in ("runs", "tests"):
-        shutil.copytree(root / part, payload / part)
-    if (root / "graph.json").is_file():
-        shutil.copy2(root / "graph.json", payload / "graph.json")
+    for path, under in payload_files(root, graph, build_roots(root, [])):
+        (payload / under).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, payload / under)
     shutil.rmtree(root)
     if not zipped:
         return payload
@@ -268,7 +285,6 @@ def test_a_failed_payload_is_reported_where_it_is(
     assert messages[-2].startswith("report: 1 issue(s) in 1 of 0 session(s)")
     (tests,) = yaml.safe_load(written.read_text())["tests"]
     assert tests["provenance"]["harness_commit"] == "abc123"
-    assert not tests["carried_over"]
 
 
 def test_a_failed_stages_log_is_read_from_the_payload(
@@ -293,14 +309,13 @@ def test_a_failed_stages_log_is_read_from_the_payload(
     assert any(m.startswith("  [stage-failed] 02-build-cece.sh") for m in messages)
     assert "      | error: no ESMF" in messages
     assert f"    see: {payload}/runs/01JRUN2/logs/02-build-cece-2.log" in messages
-    # The test run on the root is the run before's: the last run recorded
-    # there (the failed build's) did not run the tests.
+    # The test run the failed build's run carried over, from the run before,
+    # in the payload at its own run's path.
     line = next(i for i, m in enumerate(messages) if m.startswith("tests cece  run"))
     assert messages[line + 1].startswith("  ran: commit 36da92e")
-    assert messages[line + 2] == (
-        "  not this run's: the last run recorded in the transfer did not run "
-        "these tests (an earlier run's results, still on the root)"
-    )
+    assert (payload / "runs/01JRUN1/tests/cece/01JTESTRUNTESTRUNTESTRUNTE").is_dir()
+    # Of the run before, only what the graph carried over: no scripts.
+    assert not (payload / "runs/01JRUN1/scripts").exists()
 
 
 def test_capture_pulls_lines_out_of_a_payloads_junit_reports(
@@ -357,12 +372,19 @@ def test_what_is_not_a_transfer_is_refused(
     empty.mkdir()
     garbled = tmp_path / "garbled"
     garbled.mkdir()
-    (garbled / "graph.json").write_text("not json")
+    (garbled / "runs" / "01JRUN1").mkdir(parents=True)
+    (garbled / "runs" / "01JRUN1" / "graph.json").write_text("not json")
+    # Two runs' graphs: not one payload.
+    two_runs = tmp_path / "two-runs"
+    shutil.copytree(payload, two_runs)
+    shutil.copytree(two_runs / "runs" / "01JRUN1", two_runs / "runs" / "01JRUN2")
+    said_no_run = "is not a transfer directory (no runs/<graph run id>/graph.json"
     for path, said in (
-        (garbled, "is not a transfer directory (no graph.json"),
+        (garbled, said_no_run),
+        (two_runs, said_no_run),
         (not_zip, "is not a zip file"),
         (two_tops, "is not a transfer payload: it must hold one top directory"),
-        (empty, "is not a transfer directory (no graph.json"),
+        (empty, said_no_run),
         (tmp_path / "nowhere.zip", "does not exist"),
     ):
         assert said in "\n".join(_report(caplog, f"--transfer={path}", expect=1))
@@ -373,6 +395,7 @@ def test_what_is_not_a_transfer_is_refused(
             "--transfer reports the whole",
         ),
         ((f"--transfer={payload}", "--only=tests"), "--transfer reports the whole"),
+        ((f"--transfer={payload}", "--run=01JRUN1"), "--transfer reports the whole"),
         ((f"--against={payload}",), "--against compares with --transfer"),
         (
             (f"--transfer={payload}", f"--against={empty}"),
@@ -426,7 +449,7 @@ _AFTER = (
 
 def _edit_config(payload: Path, **tests: object) -> None:
     """Change the payload's effective config as another run would have had it."""
-    path = current_layout(payload).effective_config
+    path = RunLayout(root_dir=payload, run_id=_graph(payload).run_id).effective_config
     raw = yaml.safe_load(path.read_text())
     raw["applications"]["cece"]["ref"] = "feature/x"
     raw["applications"]["cece"]["tests"].update(tests)
@@ -591,19 +614,20 @@ def test_a_lane_whose_test_node_names_no_run_has_nothing_to_compare(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     payload = _payload(_root(tmp_path, mocker, "a", _PASSING, failed=False), "p")
-    graph = read_graph(payload)
-    assert graph is not None
+    graph = _graph(payload)
     node = graph.nodes["04-test-cece"]
     graph.nodes["04-test-idle"] = node.model_copy(
         update={"id": "04-test-idle", "application": "idle", "test_run_id": None}
     )
-    write_graph(payload, graph)
+    _write_graph(payload, graph)
     assert [run.ledger.application for run in runs(payload).values()] == ["cece"]
 
 
-def test_against_flags_an_earlier_payload_that_did_not_run_the_root(
+def test_against_compares_a_test_run_the_earlier_payload_carried_over(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
+    # The earlier payload's run rebuilt and carried the test node over: its
+    # test run, at its own run's path in that payload, is compared as any.
     old_root = _root(
         tmp_path, mocker, "old", _PASSING, failed=False, run_id="01JOLD", job_id="4100"
     )
@@ -617,6 +641,8 @@ def test_against_flags_an_earlier_payload_that_did_not_run_the_root(
         replace_graph_run=True,
     )
     old = _payload(old_root, "old-payload")
+    assert _graph(old).run_id == "01JRUN2"
+    assert (old / "runs/01JRUN1/tests/cece/01JOLD/tests.yaml").is_file()
     new = _payload(
         _root(tmp_path, mocker, "new", _PASSING, failed=False), "new-payload"
     )
@@ -627,10 +653,6 @@ def test_against_flags_an_earlier_payload_that_did_not_run_the_root(
         (
             "  tests cece: 2 passed / 0 failed / 1 skipped -> 2 passed / 0 failed / "
             "1 skipped"
-        ),
-        (
-            "    the earlier transfer's own run did not run these tests: its numbers "
-            "are job 4100's, from a run before it"
         ),
         "    no change in commits, arguments, results or durations",
     ]
@@ -668,9 +690,8 @@ def test_payloads_that_lack_things_are_still_read_and_compared(
     # which other stages ran), a run twice as long with twice the memory (its
     # own row, in its directory), and a second lane whose ledger cannot be
     # read.
-    graph = read_graph(new)
-    assert graph is not None
-    write_graph(
+    graph = _graph(new)
+    _write_graph(
         new,
         graph.model_copy(
             update={
@@ -679,7 +700,7 @@ def test_payloads_that_lack_things_are_still_read_and_compared(
             }
         ),
     )
-    run_dir = lane_test_run_dir(new, read_graph(new), None, "cece", None)
+    run_dir = lane_test_run_dir(new, _graph(new), None, "cece", None)
     assert run_dir is not None
     rows = run_dir / CONVENTIONS.test_run_benchmark
     rows.write_text(

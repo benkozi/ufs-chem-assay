@@ -223,7 +223,18 @@ def read_graph(root_dir: Path) -> TaskGraph | None:
     Raises ValueError naming the path when the file contains invalid JSON or
     fails TaskGraph validation.
     """
-    path = graph_path(root_dir)
+    return _read_graph_file(graph_path(root_dir))
+
+
+def read_run_graph(root_dir: Path, run_id: str) -> TaskGraph | None:
+    """Read and validate graph run `run_id`'s own copy of its task graph,
+    `<root_dir>/runs/<run id>/graph.json`, as the run left it; None if
+    absent. ValueError for a run id that is not a plain directory name or a
+    file that is not a task graph."""
+    return _read_graph_file(RunLayout(root_dir=root_dir, run_id=run_id).graph_copy)
+
+
+def _read_graph_file(path: Path) -> TaskGraph | None:
     if not path.is_file():
         return None
     try:

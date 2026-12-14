@@ -1,38 +1,33 @@
-"""The payload: a root's evidence — its logs, rendered scripts and records,
-tests roots, CMake caches, and the report — zipped into <name>.zip, which
-unzips to <name>/. The same file goes to every destination."""
+"""The payload: one graph run's evidence — its run directory, what its graph
+carried over from earlier runs, the tests roots' histories, CMake caches,
+and the report — zipped into <name>.zip, which unzips to <name>/. The same
+file goes to every destination."""
 
 from __future__ import annotations
 
 import os
 import re
 import zipfile
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import Field
+from ulid import ULID
 
 from applications.ufs_weather_model.summary import WM_PLOTS_DIRNAME
+from cli.graph import NodeRole, TaskGraph
+from cli.layout import RunLayout
+from cli.sessions import test_run_dir
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from platforms import Platform
 
-# What is archived, as <name>/<prefix>/<the match's path under the root>: the
-# evidence a run leaves, and nothing it checked out or built. COPIES are
-# globs under the root; BUILD_COPIES are globs under each build root — the
-# root itself, or each toolchain's directory under it (build_roots) — named
-# from the run config, never by a wildcard: without toolchains a checkout
-# sits directly under the root, and `*/tests` would be its source tree's.
-COPIES: tuple[tuple[str, str], ...] = (
-    # every graph run's directory: its transcript and stage logs, rendered
-    # scripts, effective run config and task-graph copy
-    (CONVENTIONS.runs_dirname, "."),
-    ("graph.json", "."),  # the pointer: the current run's task graph
-)
-BUILD_COPIES: tuple[tuple[str, str], ...] = (
-    (CONVENTIONS.tests_dirname, "."),  # the tests roots
-    ("*/build*/CMakeCache.txt", "cmake"),  # each build's configured options
-)
+# Each build's configured options, under each build root — the root itself,
+# or each toolchain's directory under it (build_roots) — named from the run
+# config, never by a wildcard: without toolchains a checkout sits directly
+# under the root. Archived as cmake/<path under the root>.
+CMAKE_CACHES = "*/build*/CMakeCache.txt"
+CMAKE_PREFIX = "cmake"
 # Directories never archived wherever they sit: the weather-model bias
 # plots, which go to the output store with the comparison instead.
 EXCLUDED_DIRS = frozenset({WM_PLOTS_DIRNAME})
@@ -40,24 +35,31 @@ REPORT = "report.txt"
 # A payload's name: a plain file name. It is a path at every destination,
 # the top directory in the zip and an argument to git.
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-# The default name's shape; the platform part may itself hold `-` (gaea-c7).
-_DEFAULT = re.compile(r"assay-(?P<platform>[a-z0-9-]+)-(?P<stamp>\d{8}-\d{4})")
-_STAMP = "%Y%m%d-%H%M"
+# The default name's shape; the platform part may itself hold `-` (gaea-c7),
+# the graph run id is a ULID (Crockford base32, 26 characters).
+_DEFAULT = re.compile(r"assay-(?P<platform>[a-z0-9-]+)-(?P<run>[0-9A-HJKMNP-TV-Z]{26})")
 TOP_LARGEST = 10
 
 
 class PayloadName(StrictModel):
     """A payload's name, and what a default name says: the machine it came
-    from and the minute it was made (the machine's local time). A name given
-    with --name is valid but says neither."""
+    from and the graph run it holds, whose ULID carries the run's start. A
+    name given with --name is valid but says neither."""
 
     name: str = Field(description="The plain file name, without `.zip`")
     platform: Platform | None = Field(
         default=None, description="The platform a default name carries; None otherwise"
     )
+    run_id: str | None = Field(
+        default=None,
+        description="The graph run id a default name carries; None otherwise",
+    )
     stamp: datetime | None = Field(
         default=None,
-        description="The minute a default name carries (naive, the machine's local time); None otherwise",
+        description=(
+            "When that graph run started, from its ULID (UTC, to the "
+            "millisecond); None without a run id"
+        ),
     )
 
     @classmethod
@@ -69,30 +71,35 @@ class PayloadName(StrictModel):
         match = _DEFAULT.fullmatch(name)
         if match is None:
             return cls(name=name)
+        run_id = match["run"]
         try:
             platform = Platform(match["platform"])
-            stamp = datetime.strptime(match["stamp"], _STAMP)  # noqa: DTZ007
-        except ValueError:
+            stamp = ULID.from_str(run_id).datetime
+        except ValueError:  # another platform, or 26 characters but no ULID
             return cls(name=name)
-        return cls(name=name, platform=platform, stamp=stamp)
+        return cls(name=name, platform=platform, run_id=run_id, stamp=stamp)
 
     def newest_first(self) -> tuple[bool, float, str]:
-        """Sort key: stamped names newest first, then the rest by name."""
+        """Sort key: named runs newest first, then the rest by name."""
         if self.stamp is None:
             return (True, 0.0, self.name)
         return (False, -self.stamp.timestamp(), self.name)
 
     def describe(self) -> str:
-        """`<name> (<platform>, <YYYY-mm-dd HH:MM>)`, for listings."""
+        """`<name> (<platform>, <YYYY-mm-dd HH:MM> UTC)`, for listings."""
         if self.platform is None or self.stamp is None:
-            return f"{self.name} (no platform or stamp)"
-        return f"{self.name} ({self.platform.value}, {self.stamp:%Y-%m-%d %H:%M})"
+            return f"{self.name} (no platform or graph run)"
+        return (
+            f"{self.name} ({self.platform.value}, "
+            f"{self.stamp.astimezone(UTC):%Y-%m-%d %H:%M} UTC)"
+        )
 
 
-def default_payload_name(platform: Platform, now: datetime) -> str:
-    """assay-<platform>-<YYYYmmdd-HHMM>: the machine in the name, so payloads
-    from several machines can share one destination."""
-    return f"assay-{platform.value}-{now.strftime(_STAMP)}"
+def default_payload_name(platform: Platform, run_id: str) -> str:
+    """assay-<platform>-<graph run id>: the machine in the name, so payloads
+    from several machines can share one destination, and the run it holds,
+    named as everywhere else."""
+    return f"assay-{platform.value}-{run_id}"
 
 
 def is_plain_name(name: str) -> bool:
@@ -106,22 +113,69 @@ def build_roots(root: Path, toolchains: list[str]) -> list[Path]:
     return [root / name for name in toolchains] or [root]
 
 
-def payload_files(root: Path, roots: list[Path]) -> list[tuple[Path, Path]]:
-    """(file, path under the payload's top directory) for every file COPIES
-    names under the root and BUILD_COPIES names under each build root, a
-    matched directory contributing every file under it except those under
-    an EXCLUDED_DIRS directory."""
-    found: list[tuple[Path, Path]] = []
-    globs = [(root, COPIES), *((build_root, BUILD_COPIES) for build_root in roots)]
-    for base, copies in globs:
-        for pattern, prefix in copies:
-            for source in sorted(base.glob(pattern)):
-                sources = sorted(p for p in source.rglob("*") if p.is_file())
-                for path in sources if source.is_dir() else [source]:
-                    if EXCLUDED_DIRS.intersection(path.relative_to(base).parts):
-                        continue
-                    found.append((path, Path(prefix) / path.relative_to(root)))
-    return found
+def _files_under(base: Path) -> list[Path]:
+    """Every file under `base`, sorted, except those under an EXCLUDED_DIRS
+    directory below it."""
+    return sorted(
+        path
+        for path in base.rglob("*")
+        if path.is_file()
+        and not EXCLUDED_DIRS.intersection(path.relative_to(base).parts)
+    )
+
+
+def _tests_root(
+    root: Path, toolchain: str | None, application: str, build: str | None
+) -> Path:
+    """A lane's tests root: [<toolchain>/]tests/<application>[/<build>]."""
+    path = root
+    for part in (toolchain, CONVENTIONS.tests_dirname, application, build):
+        if part is not None:
+            path = path / part
+    return path
+
+
+def payload_files(
+    root: Path, graph: TaskGraph, roots: list[Path]
+) -> list[tuple[Path, Path]]:
+    """(file, path under the payload's top directory) for one graph run's
+    evidence, each at its path under the root:
+
+    - the run's directory, runs/<graph run id>/, but its sessions/ (session
+      output goes to the output store);
+    - the log of every node the graph carried over, that file only, at its
+      own runs/<earlier id>/logs/ path, and the test run of every carried-over
+      test node;
+    - the history (benchmarks.csv) of each tests root a test node names;
+    - each build's CMakeCache.txt under each build root, as cmake/<path>.
+
+    Files under an EXCLUDED_DIRS directory are never archived."""
+    found: dict[Path, Path] = {}
+
+    def add(path: Path, prefix: Path = Path()) -> None:
+        if path.is_file() and path.is_relative_to(root):
+            found.setdefault(path, prefix / path.relative_to(root))
+
+    run_dir = RunLayout(root_dir=root, run_id=graph.run_id).run_dir
+    if run_dir.is_dir():
+        for path in _files_under(run_dir):
+            if path.relative_to(run_dir).parts[0] != CONVENTIONS.sessions_dirname:
+                add(path)
+    for node in graph.previous_nodes.values():
+        if node.log is not None:
+            add(node.log)
+        carried = test_run_dir(root, node) if node.role is NodeRole.TEST else None
+        if carried is not None and carried.is_dir():
+            for path in _files_under(carried):
+                add(path)
+    for node in [*graph.nodes.values(), *graph.previous_nodes.values()]:
+        if node.role is NodeRole.TEST and node.application is not None:
+            history = _tests_root(root, node.toolchain, node.application, node.build)
+            add(history / CONVENTIONS.benchmarks)
+    for build_root in roots:
+        for path in sorted(build_root.glob(CMAKE_CACHES)):
+            add(path, Path(CMAKE_PREFIX))
+    return sorted(found.items(), key=lambda item: item[1])
 
 
 def write_payload(archive: Path, files: list[tuple[Path, Path]], report: Path) -> None:

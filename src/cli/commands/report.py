@@ -37,6 +37,7 @@ from cli.sessions import (
     lane_outcomes,
     lane_test_run_dir,
     load_effective,
+    run_graph,
     session_log,
     session_started,
     stage_summaries,
@@ -67,6 +68,16 @@ def register(subparsers: Subparsers, name: str) -> None:
         help=(
             "the run root `run` used: its effective config names the sessions, its "
             "runs/<run id>/logs/ supply the details (default: the harness checkout's parent)"
+        ),
+    )
+    report_parser.add_argument(
+        "--run",
+        default=None,
+        metavar="GRAPH_RUN_ID",
+        help=(
+            "with --root-dir: report this graph run, from its own copy of its "
+            "task graph and its effective config under runs/<id>/, instead of "
+            "the current one (the run <root_dir>/graph.json names)"
         ),
     )
     roots.add_argument(
@@ -200,10 +211,12 @@ def handler(args: argparse.Namespace) -> int:
             or args.only
             or args.toolchain
             or args.build
+            or args.run
         ):
             logger.error(
                 "--output-root takes one root; --application/--session/--only/"
-                "--toolchain/--build select from the effective config (use --root-dir)"
+                "--toolchain/--build/--run select from the effective config "
+                "(use --root-dir)"
             )
             return 1
         root = args.output_root.resolve()
@@ -222,12 +235,18 @@ def handler(args: argparse.Namespace) -> int:
     else:
         root_dir = args.root_dir or HARNESS_ROOT.parent
         try:
-            config = load_effective(root_dir)
+            # The current run, or the one --run names (its graph first: it
+            # says whether the root holds the run at all).
+            graph = (
+                read_graph(root_dir)
+                if args.run is None
+                else run_graph(root_dir, args.run)
+            )
+            config = load_effective(root_dir, args.run)
             applications = selected_applications(config, args.application)
             sessions = selected_sessions(config, args.session)
             builds = toolchain_configs(config, args.toolchain)
             check_builds(config, applications, args.build)
-            graph = read_graph(root_dir)
             nodes = all_nodes(graph)
             dry_run = graph.dry_run if graph is not None else False
             stages = stage_summaries(
@@ -322,10 +341,18 @@ def _report_transfer(args: argparse.Namespace) -> int:
     if args.transfer is None:
         logger.error("--against compares with --transfer: name the payload to report")
         return 1
-    if args.application or args.session or args.only or args.toolchain or args.build:
+    if (
+        args.application
+        or args.session
+        or args.only
+        or args.toolchain
+        or args.build
+        or args.run
+    ):
         logger.error(
             "--transfer reports the whole payload; --application/--session/--only/"
-            "--toolchain/--build select from a root's effective config (--root-dir)"
+            "--toolchain/--build/--run select from a root's effective config "
+            "(--root-dir)"
         )
         return 1
     try:
@@ -357,12 +384,12 @@ def _report_transfer(args: argparse.Namespace) -> int:
     return status
 
 
-def report_to(root_dir: Path, path: Path) -> int:
-    """`report` with its defaults over one root, under its own command tag,
-    its lines also written to `path`: what `transfer` writes as report.txt.
-    Returns report's exit status."""
+def report_to(root_dir: Path, path: Path, run_id: str) -> int:
+    """`report` with its defaults over graph run `run_id` of one root, under
+    its own command tag, its lines also written to `path`: what `transfer`
+    writes as report.txt. Returns report's exit status."""
     parser = argparse.ArgumentParser(prog="report")
     register(parser.add_subparsers(), "report")
-    args = parser.parse_args(["report", f"--root-dir={root_dir}"])
+    args = parser.parse_args(["report", f"--root-dir={root_dir}", f"--run={run_id}"])
     with as_command("report"), log_to_file(path):
         return handler(args)

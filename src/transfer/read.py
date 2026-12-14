@@ -1,12 +1,14 @@
 """A transfer payload read on another machine than the one that ran: what
 `ufs-chem-assay transfer` wrote — <name>.zip, or the directory it unzips to
-— opened where it is, its tests roots found, and its report made from its
+— opened where it is, its test runs found, and its report made from its
 own records (`report --transfer`).
 
-Every path a payload's records hold is the remote root's: a stage's log, a
-test run's output and junit report. Each is read by its name where the
-payload keeps it (runs/<run id>/logs/, the tests root), never where the
-record says.
+A payload holds one graph run: runs/<graph run id>/ with its own copy of
+its task graph, and of the earlier runs only what that graph carried over
+(node logs, test runs), each at its own runs/<earlier id>/ path. Every
+path a payload's records hold is the remote root's: a stage's log, a test
+run's output and junit report. Each is read by its name where the payload
+keeps it, never where the record says.
 The payload's run config is read as plain YAML and never validated: a
 payload outlives the harness version that wrote it.
 """
@@ -25,7 +27,7 @@ from pydantic import Field
 
 from apptests import JunitCase, captured_lines, junit_details
 from benchmarks import TestBenchmarkRow, read_test_benchmarks_csv
-from cli.graph import GraphNode, NodeRole, TaskGraph, read_graph
+from cli.graph import GraphNode, NodeRole, TaskGraph, read_run_graph
 from cli.layout import RunLayout
 from cli.run_report import (
     Issue,
@@ -80,39 +82,48 @@ def opened(payload: Path) -> Iterator[tuple[Path, str]]:
 def _checked(transfer: Path, label: str) -> tuple[Path, str]:
     if _effective_config(transfer) is None:
         raise ValueError(
-            f"{label} is not a transfer directory (no {CONVENTIONS.task_graph} "
-            f"naming a run with its {CONVENTIONS.effective_config}): pass the "
+            f"{label} is not a transfer directory (no "
+            f"{CONVENTIONS.runs_dirname}/<graph run id>/{CONVENTIONS.task_graph} "
+            f"of one run with its {CONVENTIONS.effective_config}): pass the "
             "payload `ufs-chem-assay transfer` wrote, or the directory it unzips to"
         )
     return transfer, label
 
 
-def _effective_config(transfer: Path) -> Path | None:
-    """The effective config of the run the payload's graph.json names; None
-    without a readable graph or that run's config."""
+def _graph(transfer: Path) -> TaskGraph | None:
+    """The task graph of the one graph run the payload holds: the one copy
+    of a run's graph under runs/; None without exactly one readable copy."""
+    copies = sorted(
+        transfer.glob(f"{CONVENTIONS.runs_dirname}/*/{CONVENTIONS.task_graph}")
+    )
+    if len(copies) != 1:
+        return None
     try:
-        graph = read_graph(transfer)
+        return read_run_graph(transfer, copies[0].parent.name)
     except ValueError:
         return None
+
+
+def _effective_config(transfer: Path) -> Path | None:
+    """The effective config of the run the payload holds; None without its
+    graph or that run's config."""
+    graph = _graph(transfer)
     if graph is None:
         return None
     path = RunLayout(root_dir=transfer, run_id=graph.run_id).effective_config
     return path if path.is_file() else None
 
 
-def roots_with_tests(transfer: Path) -> list[Path]:
-    """Every tests root of a transfer that has benchmark rows, sorted:
-    [<toolchain>/]tests/<application>[/<build>], a root without toolchains
-    and one with."""
+def test_runs(transfer: Path) -> list[Path]:
+    """Every test run directory a payload holds, sorted: the directory of
+    each runs/<graph run id>/tests/[<toolchain>/]<application>[/<build>]/
+    <test run id>/tests.yaml."""
     return sorted(
-        rows.parent
-        for pattern in (
-            "tests/*/" + CONVENTIONS.benchmarks,
-            "tests/*/*/" + CONVENTIONS.benchmarks,
-            "*/tests/*/" + CONVENTIONS.benchmarks,
-            "*/tests/*/*/" + CONVENTIONS.benchmarks,
+        ledger.parent
+        for ledger in transfer.glob(
+            f"{CONVENTIONS.runs_dirname}/*/{CONVENTIONS.tests_dirname}/**/"
+            f"{CONVENTIONS.test_ledger}"
         )
-        for rows in transfer.glob(pattern)
     )
 
 
@@ -159,15 +170,17 @@ def run_config(transfer: Path) -> dict[str, object]:
 
 
 def _remap_log(transfer: Path, log: Path | None) -> Path | None:
+    """A remote root's <root>/runs/<run id>/logs/<…> as the same path in
+    the payload; any other path as it is."""
     if log is None:
         return None
-    # <root>/runs/<run id>/logs/<name> on the remote machine.
-    runs = log.parent.parent.parent
-    if (
-        log.parent.name == CONVENTIONS.logs_dirname
-        and runs.name == CONVENTIONS.runs_dirname
-    ):
-        return transfer / log.relative_to(runs.parent)
+    parts = log.parts
+    for index in range(len(parts) - 3):
+        if (
+            parts[index] == CONVENTIONS.runs_dirname
+            and parts[index + 2] == CONVENTIONS.logs_dirname
+        ):
+            return transfer.joinpath(*parts[index:])
     return log
 
 
@@ -181,7 +194,7 @@ def _remap_nodes(transfer: Path, nodes: dict[str, GraphNode]) -> dict[str, Graph
 def task_graph(transfer: Path) -> TaskGraph:
     """The payload's task graph with each log under a run's logs/ remapped
     into the payload."""
-    graph = read_graph(transfer)
+    graph = _graph(transfer)
     assert graph is not None, "a checked transfer has its task graph"
     return graph.model_copy(
         update={
@@ -191,41 +204,31 @@ def task_graph(transfer: Path) -> TaskGraph:
     )
 
 
-def _last_run(graph: TaskGraph) -> str | None:
-    """The run id of the transfer's own run; None without an active task graph."""
-    return graph.run_id if graph.nodes else None
-
-
 def summaries_of_tests(
     transfer: Path, graph: TaskGraph, *, tail: int, capture: Sequence[str] = ()
 ) -> list[TestsSummary]:
     """One summary per lane whose test node the payload's graph holds, each
     from the test run its node names (the ledger and the files beside it,
-    under the run's graph run) and the lane's tests root. A lane whose test
-    stage the graph's last run did not run is marked carried over."""
-    last = _last_run(graph)
+    under the run's graph run) and the lane's tests root."""
     nodes = all_nodes(graph)
     summaries: list[TestsSummary] = []
     for tests in tested_lanes(transfer, graph):
         tested = tests.node
         assert tested.application is not None, "tested_lanes keeps named nodes"
         lane = lane_outcomes(graph, tested.toolchain, tested.application, tested.build)
-        summary = summarize_tests(
-            tests.root,
-            run_dir=tests.run_dir,
-            application=tested.application,
-            toolchain=tested.toolchain,
-            build=tested.build,
-            tail=tail,
-            lane=lane,
-            all_nodes=nodes,
-            dry_run=graph.dry_run,
-            relocated=True,
-            capture=capture,
-        )
         summaries.append(
-            summary.model_copy(
-                update={"carried_over": last is not None and tested.run_id != last}
+            summarize_tests(
+                tests.root,
+                run_dir=tests.run_dir,
+                application=tested.application,
+                toolchain=tested.toolchain,
+                build=tested.build,
+                tail=tail,
+                lane=lane,
+                all_nodes=nodes,
+                dry_run=graph.dry_run,
+                relocated=True,
+                capture=capture,
             )
         )
     return summaries
@@ -304,7 +307,7 @@ _TEST_FACTOR = 1.5
 
 
 class TransferRun(StrictModel):
-    """One tests root of a payload, as much of it as two payloads are
+    """One lane's test run in a payload, as much of it as two payloads are
     compared by."""
 
     ledger: TestLedger = Field(description="The run's ledger, its paths in the payload")
@@ -312,9 +315,6 @@ class TransferRun(StrictModel):
         description="The run's benchmark row; None when the root's rows lack it"
     )
     cases: list[JunitCase] = Field(description="Every test of the run's junit reports")
-    carried_over: bool = Field(
-        description="The payload's last run did not run these tests"
-    )
 
 
 def _label(ledger: TestLedger) -> str:
@@ -328,7 +328,6 @@ def runs(transfer: Path) -> dict[str, TransferRun]:
     cannot be read has nothing to compare and is left out (the report says
     what is wrong with it)."""
     graph = task_graph(transfer)
-    last = _last_run(graph)
     found: dict[str, TransferRun] = {}
     for tests in tested_lanes(transfer, graph):
         if tests.run_dir is None:
@@ -350,7 +349,6 @@ def runs(transfer: Path) -> dict[str, TransferRun]:
             ledger=ledger,
             row=next((r for r in rows if r.run_id == ledger.run_id), None),
             cases=junit_details(ledger).cases,
-            carried_over=last is not None and tests.node.run_id != last,
         )
     return found
 
@@ -427,20 +425,8 @@ def _run_changes(
     and went, changed result or took much longer or shorter, and what the
     capture patterns kept. Both runs are read with the same patterns, the
     newer run's own and then `capture`: one question, asked of both."""
-    notes: list[str] = []
-    if before.carried_over:
-        job = before.ledger.job
-        which = (
-            f"job {job.job_id}'s"
-            if job is not None
-            else f"run {before.ledger.run_id}'s"
-        )
-        notes.append(
-            "the earlier transfer's own run did not run these tests: its numbers "
-            f"are {which}, from a run before it"
-        )
     if run.ledger.run_id == before.ledger.run_id:
-        return [*notes, "the same run in both transfers: nothing to compare"]
+        return ["the same run in both transfers: nothing to compare"]
     found: list[str] = []
     ran, had = run.ledger.provenance, before.ledger.provenance
     for what, was, now in (
@@ -498,10 +484,7 @@ def _run_changes(
             found.append(
                 f"captured {captured.test}: {earlier[index]} -> {captured.line}"
             )
-    return [
-        *notes,
-        *(found or ["no change in commits, arguments, results or durations"]),
-    ]
+    return found or ["no change in commits, arguments, results or durations"]
 
 
 def changes(

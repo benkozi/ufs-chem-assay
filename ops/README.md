@@ -10,9 +10,9 @@ file `extends:` the shared template, so it holds only what is yours, and
 | `ops/assay <arguments>` | The harness (`ufs-chem-assay <arguments>`), with uv's cache and managed Pythons in this checkout's `.uv/` (gitignored) and nowhere else: set for that process only, never in your shell, so other uv projects keep their own. Use it for every harness command on a machine, from the checkout (relative paths and `.env` are read from the current directory). |
 | `ops/assay-run.sh <run config>` | The bootstrap: `module reset` and `git pull --ff-only`, which only a shell can do before the harness starts, then `ops/assay run --watch --config-file <run config>`. One argument, nothing else. |
 | `ops/assay-transfer.sh <run config>` | The daily loop's second step, read like the first: `ops/assay transfer --config-file <run config>` (no module reset or git pull). One argument; for `--name` or `--dry-run` call `ops/assay transfer` itself. |
-| `ops/assay transfer --config-file <run config>` | Zips the root's logs, rendered scripts and records, tests roots, CMake caches and report into one payload, `<name>.zip` (unzipping to `<name>/`, default `assay-<platform>-<YYYYmmdd-HHMM>`), and delivers it to each destination in the run config's `transfer:` section. Git (`transfer.git.dir`): `git pull --ff-only` in the transfer repo first (a pull that fails leaves nothing behind), then the zip, then `add`, `commit` and `push`; only the zip is committed, and a payload over `transfer.git.max_mb` is not. S3 (`transfer.s3.uri`, e.g. `s3://ufs-chem/assay-logs`): a reachability check, a check that `<uri>/<name>.zip` is not there yet, then `aws s3 sync` of the zip alone, within `transfer.s3.max_mb` (default 1024). Exit nonzero unless every destination got it. `--to KIND` picks destinations; `--name` is a plain file name. |
+| `ops/assay transfer --config-file <run config>` | Zips one graph run (the current one, or `--run <graph run id>`) into one payload: its `runs/<graph run id>/` directory (logs, rendered scripts and records, test runs; not its session output), the logs and test runs it carried over from earlier runs, the tests roots' histories, CMake caches and its report, as `<name>.zip` (unzipping to `<name>/`, default `assay-<platform>-<graph run id>`), and delivers it to each destination in the run config's `transfer:` section. Git (`transfer.git.dir`): `git pull --ff-only` in the transfer repo first (a pull that fails leaves nothing behind), then the zip, then `add`, `commit` and `push`; only the zip is committed, and a payload over `transfer.git.max_mb` is not. S3 (`transfer.s3.uri`, e.g. `s3://ufs-chem/assay-logs`): a reachability check, a check that `<uri>/<name>.zip` is not there yet, then `aws s3 sync` of the zip alone, within `transfer.s3.max_mb` (default 1024). Exit nonzero unless every destination got it. `--to KIND` picks destinations; `--name` is a plain file name. |
 | `ops/assay fetch-transfer <name> \| --latest \| --list [--platform P] --dest .transfers` | On the laptop: payloads back from S3 (`--uri`, a run config's `transfer.s3.uri`, or `ASSAY_TRANSFER_S3_URI`) into the gitignored `.transfers/`; `--unzip` extracts too. |
-| `ops/assay record-benchmarks --transfer <payload>` | On the laptop: appends every test run a transfer holds (its `.zip`, read in place, or the directory it unzips to) to this checkout's committed `src/tests/config/<application>/tests-benchmarks.csv`. |
+| `ops/assay record-benchmarks --transfer <payload>` | On the laptop: appends the row of every evaluated test run a transfer holds (its `.zip`, read in place, or the directory it unzips to) to this checkout's committed `src/tests/config/<application>/tests-benchmarks.csv`; a tests root's history in the payload is not read, so no other run's rows come with it. |
 | `ops/assay report --transfer <payload> [--against <earlier payload>]` | On the laptop: the report of a transfer (its `.zip`, read in place, or the directory it unzips to), made now from the payload's own records: its stages, its test runs with what each ran against, why each failed test failed, the skipped tests, the lines `tests.capture` kept; with `--against`, what changed since the earlier payload. `--capture <regex>` pulls more lines out of the junit reports, the earlier payload's too. |
 | `.agents/skills/read-assay-transfer/SKILL.md` | The procedure around that command, for a person or a coding agent: [SKILL.md](../.agents/skills/read-assay-transfer/SKILL.md) (which payload to compare with, where each kind of failure keeps its evidence, what to ask the machine for, how to report it). |
 
@@ -58,8 +58,8 @@ Then, on the laptop, once the transfer is synced:
 
 ```bash
 cd <your laptop's harness checkout>
-ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<platform>-<YYYYmmdd-HHMM>.zip --dry-run
-ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<platform>-<YYYYmmdd-HHMM>.zip
+ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<platform>-<graph run id>.zip --dry-run
+ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<platform>-<graph run id>.zip
 ```
 
 Runs already recorded are skipped; review `git diff -- 'src/tests/config/*/tests-benchmarks.csv'` and commit.
@@ -68,7 +68,7 @@ To read what a transfer holds before recording anything (did it pass, what
 failed and why, what changed since the last one):
 
 ```bash
-ops/assay report --transfer <the synced transfer directory>/assay-<platform>-<YYYYmmdd-HHMM>.zip --against <the synced transfer directory>/<the payload before it>.zip
+ops/assay report --transfer <the synced transfer directory>/assay-<platform>-<graph run id>.zip --against <the synced transfer directory>/<the payload before it>.zip
 ```
 
 The procedure around that command is
