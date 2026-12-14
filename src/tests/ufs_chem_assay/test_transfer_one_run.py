@@ -201,6 +201,7 @@ def test_the_payload_holds_the_current_run_and_what_it_carried_over(
             f"{t2}/benchmark.csv",
             f"{t2}/tests.out",
             f"{t2}/tests.yaml",
+            "manifest.json",
             "oneapi/tests/cece/benchmarks.csv",
             "report.txt",
         ]
@@ -239,8 +240,9 @@ def test_run_names_an_earlier_graph_run(
     archive = tmp_path / "transfer" / f"assay-gaea-c7-{runs.first}.zip"
     files = _members(archive)
     # The first run carried nothing over: its own directory, the tests
-    # root's history and the report.
+    # root's history, the manifest and the report.
     assert [f for f in files if not f.startswith(f"runs/{runs.first}/")] == [
+        "manifest.json",
         "oneapi/tests/cece/benchmarks.csv",
         "report.txt",
     ]

@@ -199,11 +199,18 @@ def handler(args: argparse.Namespace) -> int:
     or the one root --output-root names (application from its run.yaml, the
     directory name as the session, no logs). Exit 0 when every session is
     evaluated, exited 0 and has no issue; 1 otherwise."""
+    if args.transfer is not None or args.against is not None:
+        return _report_transfer(args)
+    report = build_report(args)
+    return 1 if report is None else _emit(report, args)
+
+
+def build_report(args: argparse.Namespace) -> RunReport | None:
+    """The run report `handler` renders for --root-dir or --output-root;
+    None, logged, when the arguments or the root do not allow one."""
     tests: list[TestsSummary] = []
     summaries: list[SessionSummary] = []
     stages: list[StageSummary] = []
-    if args.transfer is not None or args.against is not None:
-        return _report_transfer(args)
     if args.output_root is not None:
         if (
             args.application
@@ -218,7 +225,7 @@ def handler(args: argparse.Namespace) -> int:
                 "--toolchain/--build/--run select from the effective config "
                 "(use --root-dir)"
             )
-            return 1
+            return None
         root = args.output_root.resolve()
         manifest = root / CONVENTIONS.run_manifest
         application = "unknown"
@@ -272,7 +279,7 @@ def handler(args: argparse.Namespace) -> int:
             )
         except ValueError as exc:
             logger.error("%s", exc)
-            return 1
+            return None
         if args.only != "tests":
             summaries = [
                 summarize_session(
@@ -311,15 +318,14 @@ def handler(args: argparse.Namespace) -> int:
             ]
         except ValueError as exc:  # a --capture that is not a pattern
             logger.error("%s", exc)
-            return 1
-    report = RunReport(
+            return None
+    return RunReport(
         root_dir=root_dir,
         generated_at=datetime.now(UTC),
         sessions=summaries,
         tests=tests,
         stages=stages,
     )
-    return _emit(report, args)
 
 
 def _emit(report: RunReport, args: argparse.Namespace) -> int:
@@ -384,12 +390,14 @@ def _report_transfer(args: argparse.Namespace) -> int:
     return status
 
 
-def report_to(root_dir: Path, path: Path, run_id: str) -> int:
+def report_to(root_dir: Path, path: Path, run_id: str) -> tuple[int, RunReport | None]:
     """`report` with its defaults over graph run `run_id` of one root, under
     its own command tag, its lines also written to `path`: what `transfer`
-    writes as report.txt. Returns report's exit status."""
+    writes as report.txt. Returns report's exit status and the report it
+    rendered (None when it could not build one), for the run's manifest."""
     parser = argparse.ArgumentParser(prog="report")
     register(parser.add_subparsers(), "report")
     args = parser.parse_args(["report", f"--root-dir={root_dir}", f"--run={run_id}"])
     with as_command("report"), log_to_file(path):
-        return handler(args)
+        report = build_report(args)
+        return (1 if report is None else _emit(report, args)), report

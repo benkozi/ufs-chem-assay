@@ -15,6 +15,7 @@ from typing import ClassVar, Literal
 from pydantic import Field
 
 from models.base import StrictModel
+from transfer.manifest import RunManifest
 
 
 class DeliveryError(RuntimeError):
@@ -35,6 +36,13 @@ class Payload(StrictModel):
     unzipped: int = Field(description="The size of its files, unzipped")
     shared: list[tuple[Path, Path]] = Field(
         description="The root's shared files (root.yaml, the tests roots' histories) and their paths under the root"
+    )
+    manifest: RunManifest | None = Field(
+        default=None,
+        description=(
+            "The run's manifest, also in the zip as <name>/manifest.json; "
+            "None for a dry run, whose zip has none"
+        ),
     )
 
 

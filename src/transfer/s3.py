@@ -20,6 +20,7 @@ from s3_sync import LISTED_KEY, S3SyncConfig, sync
 from transfer import store
 from transfer.config import S3DestinationConfig
 from transfer.destinations import Delivered, DeliveryError, Destination, Payload
+from transfer.manifest import manifest_key, stored_manifest
 
 
 def list_keys(uri: str, pattern: str, *, profile: str | None) -> list[str]:
@@ -117,8 +118,10 @@ class S3Destination(Destination):
             )
         )
         shared = store.join(self._store, store.shared_key(payload.root_id))
+        manifest = store.join(self._store, manifest_key(self._key(payload)))
         return [
             upload,
+            *([] if held is not None else [f"would upload its manifest as {manifest}"]),
             f"would copy {len(payload.shared)} shared file(s) of the root to {shared}",
             self.limit_line(),
         ]
@@ -129,6 +132,21 @@ class S3Destination(Destination):
         try:
             if held is None:
                 with tempfile.TemporaryDirectory() as staging:
+                    # The manifest first: a zip in the store then always
+                    # has its manifest beside it.
+                    if payload.manifest is not None:
+                        key = manifest_key(self._key(payload))
+                        listed = Path(staging) / PurePosixPath(key).name
+                        listed.write_text(
+                            stored_manifest(
+                                payload.manifest,
+                                digest=payload.digest,
+                                key=self._key(payload),
+                                archive=payload.archive,
+                            ).model_dump_json(indent=2)
+                            + "\n"
+                        )
+                        store.put(self._store, key, listed, profile=self._profile)
                     named = Path(staging) / PurePosixPath(self._key(payload)).name
                     shutil.copyfile(payload.archive, named)
                     location = store.put(

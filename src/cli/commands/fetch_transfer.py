@@ -44,7 +44,10 @@ def register(subparsers: Subparsers, name: str) -> None:
     command.add_argument(
         "--list",
         action="store_true",
-        help="log the runs there (each run's newest zip), newest first, and fetch nothing",
+        help=(
+            "log the runs there (each run's newest zip), newest first, each with "
+            "its manifest's one-line summary, and fetch no zip"
+        ),
     )
     command.add_argument(
         "--platform",
@@ -189,7 +192,11 @@ def handler(args: argparse.Namespace) -> int:
         level("fetch-transfer: no %sruns under %s", which, store_join(where, "runs"))
         return 0 if args.list else 1
     if args.list:
+        # Each run's manifest says what it holds and how it went; a zip
+        # without one is listed as such.
         for stored in runs:
-            logger.info("fetch-transfer: %s", stored.describe())
+            manifest = fetch.read_manifest(where, stored, profile=profile)
+            said = manifest if isinstance(manifest, str) else manifest.summary()
+            logger.info("fetch-transfer: %s: %s", stored.describe(), said)
         return 0
     return 0 if _one(args, where, profile, runs[0]) else 1

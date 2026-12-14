@@ -668,7 +668,18 @@ with `runs/<id>/graph.json` under the root) — into one payload,
   `--stage build` rerun's test results are an earlier run's);
 - each tested lane's tests root history (`benchmarks.csv`), each build's
   `CMakeCache.txt` under `cmake/`, and `report.txt`, the run's report
-  (`report --run`) as the root gives it.
+  (`report --run`) as the root gives it;
+- `manifest.json`, the run's manifest, built from the same report: the
+  graph run and root ids, platform, start (the ULID) and end (the last
+  node to finish), whether the report found anything wrong, each node's
+  stage, state and exit status (carried-over ones marked, with their run),
+  each lane's test counts (passed, failed, skipped; a junit error counts
+  as failed, as everywhere in the harness) and issue kinds, each driver
+  session's counts and comparisons, and each weather-model test's
+  comparison (identical or not, members compared and differing, distinct
+  variables among the differing members' largest differences). It records
+  nothing about when it was written and nothing from outside the run's
+  files, so an unchanged run gets the same manifest.
 
 Nothing else of another run goes in. The default name is
 `assay-<platform>-<graph run id>`, e.g.
@@ -710,7 +721,14 @@ key there with the digest means nothing is uploaded. A run whose files
 changed (a later stage, a rerun's logs) gets a second zip beside the
 first, which stays. What the runs on a root share goes as it is to
 `<store>/roots/<root id>/`: `root.yaml` and each tests root's
-`benchmarks.csv`, replaced there, never deleted. `<root>/root.yaml` holds
+`benchmarks.csv`, replaced there, never deleted. Beside each run zip goes
+its manifest, `runs/<graph run id>/<name>.<digest>.manifest.json`,
+uncompressed: the zip's `manifest.json` plus what is known only once the
+zip exists (the digest, the zip's key and size, and every member's path,
+size and compressed size). It is uploaded just before its zip and only
+with it, so an unchanged run uploads nothing and a stored zip always has
+its manifest (zips stored before manifests existed have none).
+`<root>/root.yaml` holds
 the root's id (a ULID), platform, path and creation time; the first `run`
 (or `transfer`) on a root writes it, and each run's `graph.json` names the
 root by its `root_id`. An S3 store is reached with one TCP connection
@@ -730,7 +748,7 @@ the digest, whether the store holds it, and the zip's size. The command
 says what happened at each destination and exits nonzero unless every
 selected one got the payload (one that already held it counts). The code
 is the `src/transfer/` package (`config`, `payload`, `destinations`,
-`git`, `s3`, `store`, `registry`, `fetch`, and `read` for
+`git`, `s3`, `store`, `manifest`, `registry`, `fetch`, and `read` for
 `report --transfer`).
 
 `ufs-chem-assay fetch-transfer [RUN ... | --latest | --list] [--platform P] [--store STORE | --config-file FILE] [--dest DIR] [--unzip] [--force] [--dry-run]`
@@ -740,7 +758,11 @@ brings run zips back from the output store to read them
 deeper under a run), and of each run its newest zip: by graph run id or
 payload name (with or without `.zip`), the newest run (`--latest`, of
 `--platform` when given), or a listing of the runs, newest first by the
-graph run id, that fetches nothing (`--list`). The store is `--store`,
+graph run id, that fetches no zip (`--list`): each line is the run's
+newest zip and its manifest's one-line summary, e.g.
+`report ok; nodes 4 passed; tests 40 passed, 2 skipped; wm 5 of 6 compared identical`,
+or `no manifest` / `manifest unreadable: <why>` (not an error). Each
+manifest is one small download. The store is `--store`,
 else `--config-file`'s `outputs.store` (and its `transfer.s3.profile`),
 else `ASSAY_OUTPUT_STORE`. Each zip lands as `<dest>/<name>.zip`, the
 digest dropped (default `--dest` the current directory; `.transfers/` in

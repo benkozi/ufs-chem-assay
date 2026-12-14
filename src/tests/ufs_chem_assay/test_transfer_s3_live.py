@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -17,11 +18,13 @@ from ulid import ULID
 
 from cli.main import main
 from logs import LOGGER_NAME
+from platforms import Platform
 from s3_sync import S3ListConfig, S3SyncConfig, ls, sync
 from s3_sync import logger as s3_logger
 from transfer.config import S3DestinationConfig
 from transfer.destinations import Payload
-from transfer.fetch import list_runs
+from transfer.fetch import list_runs, read_manifest
+from transfer.manifest import RunManifest, StoredManifest
 from transfer.s3 import S3Destination
 
 _TEST_PREFIX = "s3://ufs-chem/ufs-chem-assay-tests"
@@ -52,10 +55,24 @@ def test_a_run_zip_goes_to_the_store_once_and_comes_back(
         digest=_DIGEST,
         unzipped=1,
         shared=[(history, Path("oneapi/tests/a/benchmarks.csv"))],
+        manifest=RunManifest(
+            graph_run_id=_RUN,
+            root_id=root_id,
+            platform=Platform.URSA,
+            dry_run=False,
+            started_at=datetime(2026, 12, 14, tzinfo=UTC),
+            ended_at=None,
+            report_ok=True,
+            nodes=[],
+            tests=[],
+            sessions=[],
+            comparisons=[],
+        ),
     )
     empty = tmp_path / "empty"
     empty.mkdir()
     key = f"{store}/runs/{_RUN}/{_NAME}.{_DIGEST}.zip"
+    manifest_key = f"{store}/runs/{_RUN}/{_NAME}.{_DIGEST}.manifest.json"
     body_passed = False
     try:
         destination = S3Destination(S3DestinationConfig(enabled=True), store)
@@ -68,9 +85,21 @@ def test_a_run_zip_goes_to_the_store_once_and_comes_back(
         assert not again.deliver(payload).uploaded
         assert sorted(o.uri for o in ls(S3ListConfig(uri=store))) == [
             f"{store}/roots/{root_id}/oneapi/tests/a/benchmarks.csv",
+            manifest_key,
             key,
         ]
-        assert [z.location for z in list_runs(store, profile=None)] == [key]
+        (stored,) = list_runs(store, profile=None)
+        assert stored.location == key
+        manifest = read_manifest(store, stored, profile=None)
+        assert isinstance(manifest, StoredManifest)
+        assert (manifest.digest, manifest.zip_key) == (_DIGEST, stored.key)
+        assert manifest.members[0].path == f"{_NAME}/report.txt"
+        with caplog.at_level(logging.INFO, logger=f"{LOGGER_NAME}.cli"):
+            assert main(["fetch-transfer", "--list", f"--store={store}"]) == 0
+        assert any(
+            r.getMessage().endswith(": report ok; no nodes; no tests")
+            for r in caplog.records
+        )
 
         dest = tmp_path / ".transfers"
         with caplog.at_level(logging.INFO, logger=f"{LOGGER_NAME}.cli"):

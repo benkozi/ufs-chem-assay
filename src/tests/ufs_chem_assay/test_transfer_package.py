@@ -280,6 +280,7 @@ def test_s3_plans_the_digest_the_upload_and_the_shared_files(
             f"digest 0123456789ab: would upload assay-x.zip (3 B) as {_URI}/{_KEY} "
             "(aws profile assay)"
         ),
+        f"would upload its manifest as {_URI}/{_KEY.removesuffix('.zip')}.manifest.json",
         f"would copy 0 shared file(s) of the root to {_URI}/roots/{_ROOT}",
         "transfer.s3.max_mb limit: 1024.0 MiB",
     ]

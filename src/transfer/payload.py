@@ -33,6 +33,8 @@ CMAKE_PREFIX = "cmake"
 # the weather-model bias plots. The output store's run zip has them.
 EXCLUDED_DIRS = frozenset({WM_PLOTS_DIRNAME})
 REPORT = "report.txt"
+# The run's manifest in the zip (transfer/manifest.py).
+MANIFEST = "manifest.json"
 # A payload's name: a plain file name. It is a path at every destination,
 # the top directory in the zip and an argument to git.
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -197,13 +199,18 @@ def shared_files(root: Path, roots: list[Path]) -> list[tuple[Path, Path]]:
 
 
 def write_payload(
-    archive: Path, files: list[tuple[Path, Path]], report: Path, top: str | None = None
+    archive: Path,
+    files: list[tuple[Path, Path]],
+    report: Path,
+    top: str | None = None,
+    manifest: Path | None = None,
 ) -> None:
     """<archive>, its top directory `top` (default: the archive's stem),
     written beside its name and renamed once complete, so a failed write
     never leaves something that looks finished (OSError propagates).
     Already compressed members (zips.STORED_SUFFIXES) are stored, the rest
-    deflated."""
+    deflated. The report goes in as <top>/report.txt and a `manifest` as
+    <top>/manifest.json."""
     name = top or archive.stem
     partial = archive.with_name(f".{archive.name}.partial")
     try:
@@ -211,6 +218,8 @@ def write_payload(
             for path, under in files:
                 zf.write(path, f"{name}/{under.as_posix()}", compress_type(under))
             zf.write(report, f"{name}/{REPORT}")
+            if manifest is not None:
+                zf.write(manifest, f"{name}/{MANIFEST}")
         os.replace(partial, archive)
     finally:
         partial.unlink(missing_ok=True)

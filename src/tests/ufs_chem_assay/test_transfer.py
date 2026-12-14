@@ -25,6 +25,7 @@ from logs import LOGGER_NAME
 from s3_sync import S3ListConfig, S3Object, S3SyncConfig, S3SyncResult
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR, run_config_file
 from tests.ufs_chem_assay.test_tests_watch import _TESTS_ENABLED
+from transfer.manifest import RunManifest
 
 _CLI_LOGGER = f"{LOGGER_NAME}.cli"
 
@@ -305,9 +306,9 @@ def test_the_reports_issues_do_not_fail_the_transfer(
 ) -> None:
     _git(mocker)
 
-    def report_to(_root: Path, path: Path, _run_id: str) -> int:
+    def report_to(_root: Path, path: Path, _run_id: str) -> tuple[int, None]:
         path.write_text("report: 1 issue; exit 1\n")  # as report_to writes it
-        return 1
+        return 1, None
 
     mocker.patch("cli.commands.transfer.report_to", side_effect=report_to)
     assert _transfer(tmp_path, caplog, "--name=assay-x")[0] == 0
@@ -518,6 +519,14 @@ def test_transfer_packages_wm_artifacts_and_report_reads_them_off_cluster(
     assert f"{own}/tests.yaml" in members
     assert f"{own}/benchmark.csv" in members
 
+    # Its manifest says how the comparison went, as the report does.
+    with zipfile.ZipFile(archive) as zf:
+        manifest = RunManifest.model_validate_json(zf.read("wm-run-1/manifest.json"))
+    (lane,) = manifest.tests
+    assert (lane.test_run_id, lane.passed, lane.failed) == (run_dir.name, 2, 0)
+    (comparison,) = manifest.comparisons
+    assert (comparison.test, comparison.status) == ("catchem_control_oneapi", "error")
+
     # Off-cluster report --transfer reads the packaged WM root cleanly
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
@@ -605,7 +614,9 @@ class _Bucket:
 
     def run_zips(self) -> list[str]:
         return sorted(
-            k for k in self.objects if k.count("/") == 2 and k.startswith("runs/")
+            k
+            for k in self.objects
+            if k.count("/") == 2 and k.startswith("runs/") and k.endswith(".zip")
         )
 
 

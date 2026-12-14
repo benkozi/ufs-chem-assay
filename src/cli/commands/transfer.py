@@ -26,7 +26,9 @@ from logs import get_logger
 from models.conventions import CONVENTIONS
 from settings import Settings
 from transfer.destinations import DeliveryError, DeliveryOutcome, Destination, Payload
+from transfer.manifest import RunManifest, build_manifest, write_manifest
 from transfer.payload import (
+    MANIFEST,
     REPORT,
     build_roots,
     default_payload_name,
@@ -245,6 +247,9 @@ def handler(args: argparse.Namespace) -> int:
                 only,
             )
         logger.info("dry run: would archive the report as %s/%s", name, REPORT)
+        logger.info(
+            "dry run: would archive the run's manifest as %s/%s", name, MANIFEST
+        )
     else:
         logger.info("transfer: graph run %s of %s as %s.zip", graph.run_id, root, name)
     with tempfile.TemporaryDirectory() as scratch:
@@ -252,18 +257,24 @@ def handler(args: argparse.Namespace) -> int:
         # report. A dry run writes the zips in scratch too, for their sizes
         # and digests, with no report.
         report = Path(scratch) / REPORT
+        manifest: RunManifest | None = None
+        manifest_file: Path | None = None
         if args.dry_run:
             report.write_text("dry run: no report\n")
         else:
-            logger.info(
-                "transfer: report exit %s", report_to(root, report, graph.run_id)
-            )
+            status, rendered = report_to(root, report, graph.run_id)
+            logger.info("transfer: report exit %s", status)
+            # The run's content, from the report just rendered; the same
+            # for an unchanged run (transfer/manifest.py).
+            manifest = build_manifest(graph, root_id, config.platform, rendered)
+            manifest_file = Path(scratch) / "manifest.json"
+            write_manifest(manifest, manifest_file)
         payloads: dict[bool, Payload] = {}
         for plots, files in variants.items():
             archive = Path(scratch) / ("store" if plots else "slim") / f"{name}.zip"
             archive.parent.mkdir()
             try:
-                write_payload(archive, files, report)
+                write_payload(archive, files, report, manifest=manifest_file)
             except OSError as exc:
                 logger.error(
                     "transfer: cannot write the payload: %s", exc.strerror or exc
@@ -278,6 +289,7 @@ def handler(args: argparse.Namespace) -> int:
                 unzipped=sum(path.stat().st_size for path, _ in files)
                 + report.stat().st_size,
                 shared=shared,
+                manifest=manifest,
             )
         if args.dry_run:
             for destination in destinations:

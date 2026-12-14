@@ -16,8 +16,11 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from pydantic import ValidationError
+
 from platforms import Platform
 from transfer import store
+from transfer.manifest import StoredManifest, manifest_key
 from transfer.payload import PayloadName
 from transfer.s3 import why
 from transfer.store import StoredZip
@@ -76,6 +79,27 @@ def find_run(where: str, runs: list[StoredZip], wanted: PayloadName) -> StoredZi
     under = store.join(where, "runs")
     offered = f"; newest: {', '.join(newest)}" if newest else f"; {under} holds none"
     raise FetchError(f"no run zip of {wanted.name} under {under}{offered}")
+
+
+def read_manifest(
+    where: str, stored: StoredZip, *, profile: str | None
+) -> StoredManifest | str:
+    """The manifest beside the run zip `stored` (one small download, never
+    the zip), or why there is none to read: `no manifest` (a zip from before
+    manifests) or `manifest unreadable: <why>`."""
+    with tempfile.TemporaryDirectory() as scratch:
+        target = Path(scratch) / "manifest.json"
+        try:
+            store.get(where, manifest_key(stored.key), target, profile=profile)
+        except FileNotFoundError:
+            return "no manifest"
+        except (OSError, subprocess.SubprocessError) as exc:
+            return f"manifest unreadable: {why(exc)}"
+        try:
+            return StoredManifest.model_validate_json(target.read_text())
+        except (ValidationError, ValueError) as exc:
+            first = str(exc).splitlines()[0]
+            return f"manifest unreadable: {first}"
 
 
 def _refuse_existing(path: Path, force: bool) -> None:
