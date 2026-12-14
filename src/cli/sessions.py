@@ -70,13 +70,12 @@ class WatchedSession(StrictModel):
 def session_root(config: RunConfig, app: Application, session: ResolvedSession) -> Path:
     """The session's output root as the pytest session resolves its
     --combo-output-root: relative paths under the application checkout."""
-    host, _driver = resolve_output_roots(
+    return resolve_output_roots(
         config.session_output_root(app, session),
         config.checkout_dir(app),
         session.harness.effective_runtime(config.runtime),
         container_workdir=app.container_workdir,
-    )
-    return host
+    ).host
 
 
 def configured_sessions(

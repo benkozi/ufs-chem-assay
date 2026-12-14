@@ -456,14 +456,14 @@ def test_run_driver_refuses_the_slurm_runtime(tmp_path: Path) -> None:
 
 
 def test_slurm_roots_are_host_roots() -> None:
-    host, driver = resolve_output_roots(
+    roots = resolve_output_roots(
         "runs",
         Path("/host/cece"),
         Runtime.SLURM,
         container_workdir=CeceSettings.container_workdir,
     )
-    assert host == Path("/host/cece/runs")
-    assert driver == PurePosixPath("/host/cece/runs")
+    assert roots.host == Path("/host/cece/runs")
+    assert roots.driver == PurePosixPath("/host/cece/runs")
 
 
 def test_docker_and_native_paths_unchanged_by_the_new_runtime() -> None:

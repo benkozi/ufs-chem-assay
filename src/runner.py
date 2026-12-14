@@ -37,9 +37,16 @@ from jobs import (
     wait_for_job,
 )
 from lmod import module_lines as lmod_lines
+from logs import get_logger
 from models.conventions import CONVENTIONS
 from platforms import Runtime, module_init
 from settings import Settings
+
+logger = get_logger("runner")
+
+# What `docker run` prints when Docker Desktop does not share a bind
+# mount's host path (Settings > Resources > File sharing).
+_MOUNTS_DENIED = b"mounts denied"
 
 # The slurm job-script template: one rendered `<combo_id>.sbatch` per driver
 # call, written beside the combo's yaml and out so a job is reproducible by
@@ -260,8 +267,9 @@ def docker_prefix(
         f"{app_settings.root_dir}:{workdir}",  # bind mount: <host path>:<container path>
     ]
     if output_mount is not None:
-        # Output root outside the checkout mount (the pytest tmp default)
-        # needs its own bind mount so artifacts survive --rm.
+        # An output root outside the checkout mount (under `run` a session's
+        # root, else the pytest tmp default) needs its own bind mount so
+        # artifacts survive --rm.
         host_root, container_root = output_mount
         command += ["-v", f"{host_root}:{container_root}"]
     command += [
@@ -370,6 +378,20 @@ def run_driver(
         captured = tic + (exc.output or b"")
         out_path.write_bytes(captured)
         _print_output(out_path, captured)
+        if (
+            settings.runtime is Runtime.DOCKER
+            and _MOUNTS_DENIED in (exc.output or b"").lower()
+        ):
+            mounted = (
+                output_mount[0] if output_mount is not None else app_settings.root_dir
+            )
+            logger.error(
+                "docker cannot mount %s: Docker Desktop does not share it; add it "
+                "(or a directory above it) under Settings > Resources > File sharing, "
+                "or use a root under a shared directory (/Users, /Volumes, /private, "
+                "/tmp, /var/folders by default)",
+                mounted,
+            )
         raise
     captured = tic + output + _clock_line("toc")
     out_path.write_bytes(captured)

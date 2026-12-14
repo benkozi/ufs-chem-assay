@@ -92,9 +92,10 @@ class HarnessSection(StrictModel):
     output_root: str = Field(
         default="ufs-chem-assay-output",
         description=(
-            "--combo-output-root: relative paths land under the application "
-            "checkout; absolute paths are written anywhere the runtime can "
-            "(docker: under the checkout mount only). With several applications "
+            "--combo-output-root, a host path: relative paths land under the "
+            "application checkout; absolute paths anywhere (docker: one outside "
+            "the checkout is bind-mounted at /combo_runs, which the driver sees). "
+            "With several applications "
             "configured each session gets <output_root>/<application>. "
             "clean_root only ever removes a previous harness root (one with run.yaml)"
         ),

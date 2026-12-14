@@ -1,6 +1,7 @@
 """The docker runtime through the generic runner, with CECE as the concrete
 adapter: the command shape and the .out capture (process call mocked)."""
 
+import logging
 import subprocess
 from pathlib import Path, PurePosixPath
 
@@ -9,7 +10,9 @@ from pytest_mock import MockerFixture
 
 from applications.cece.settings import CeceSettings
 from applications.registry import get_application
+from logs import LOGGER_NAME
 from platforms import Platform
+from resolution import resolve_output_roots
 from runner import build_command, run_driver
 from settings import Settings
 
@@ -223,3 +226,107 @@ def test_build_command_uses_application_driver_arguments_in_docker_and_native(
         "./build/cece_standalone_driver load aeronet --config /host/out/x/x.yaml"
         in script.read_text()
     )
+
+
+# ── an output root outside the checkout ─────────────────────────────────────
+
+
+def _mounts(command: list[str]) -> list[str]:
+    return [command[i + 1] for i, word in enumerate(command) if word == "-v"]
+
+
+def test_only_an_output_root_outside_the_checkout_gets_a_second_mount() -> None:
+    def command(option: str) -> list[str]:
+        roots = resolve_output_roots(
+            option, Path("/host/cece"), container_workdir=_APP.container_workdir
+        )
+        return build_command(
+            _settings(),
+            _APP,
+            _app_settings(),
+            roots.driver / "x" / "x.yaml",
+            output_mount=roots.output_mount,
+        )
+
+    for inside in ("runs", "/host/cece/runs"):
+        assert _mounts(command(inside)) == ["/host/cece:/work"]
+        assert command(inside)[-1] == "/work/runs/x/x.yaml"
+    outside = command("/Users/me/assay/runs/01J/sessions/simple-maccity")
+    assert _mounts(outside) == [
+        "/host/cece:/work",
+        "/Users/me/assay/runs/01J/sessions/simple-maccity:/combo_runs",
+    ]
+    assert outside[-1] == "/combo_runs/x/x.yaml"
+
+
+_DENIED = (
+    b"docker: Error response from daemon: Mounts denied: \n"
+    b"The path /opt/assay/runs is not shared from the host and is not known to "
+    b"Docker.\nYou can configure shared paths from Docker -> Preferences... -> "
+    b"Resources -> File Sharing.\n"
+)
+
+
+def test_a_mount_docker_desktop_does_not_share_is_one_error(
+    mocker: MockerFixture, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    error = subprocess.CalledProcessError(125, ["docker"], output=_DENIED)
+    mocker.patch("runner.subprocess.check_output", side_effect=error)
+    with (
+        caplog.at_level(logging.ERROR, logger=LOGGER_NAME),
+        pytest.raises(subprocess.CalledProcessError),
+    ):
+        run_driver(
+            _settings(),
+            _APP,
+            _app_settings(),
+            driver_yaml=PurePosixPath("/combo_runs/x/x.yaml"),
+            out_path=tmp_path / "x.out",
+            timeout_s=7,
+            output_mount=(Path("/opt/assay/runs"), PurePosixPath("/combo_runs")),
+        )
+    (record,) = [r for r in caplog.records if r.levelno == logging.ERROR]
+    message = record.getMessage()
+    assert message.startswith(
+        "docker cannot mount /opt/assay/runs: Docker Desktop does not share it"
+    )
+    assert "Resources > File sharing" in message
+    # Any other failure is the driver's: no such line.
+    caplog.clear()
+    mocker.patch(
+        "runner.subprocess.check_output",
+        side_effect=subprocess.CalledProcessError(1, ["docker"], output=b"boom\n"),
+    )
+    with (
+        caplog.at_level(logging.ERROR, logger=LOGGER_NAME),
+        pytest.raises(subprocess.CalledProcessError),
+    ):
+        run_driver(
+            _settings(),
+            _APP,
+            _app_settings(),
+            driver_yaml=PurePosixPath("/work/x.yaml"),
+            out_path=tmp_path / "x.out",
+            timeout_s=7,
+        )
+    assert not [r for r in caplog.records if r.levelno == logging.ERROR]
+
+
+def test_a_denied_checkout_mount_names_the_checkout(
+    mocker: MockerFixture, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    error = subprocess.CalledProcessError(125, ["docker"], output=_DENIED)
+    mocker.patch("runner.subprocess.check_output", side_effect=error)
+    with (
+        caplog.at_level(logging.ERROR, logger=LOGGER_NAME),
+        pytest.raises(subprocess.CalledProcessError),
+    ):
+        run_driver(
+            _settings(),
+            _APP,
+            _app_settings(),
+            driver_yaml=PurePosixPath("/work/x.yaml"),
+            out_path=tmp_path / "x.out",
+            timeout_s=7,
+        )
+    assert "docker cannot mount /host/cece: " in caplog.text

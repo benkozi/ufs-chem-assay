@@ -269,11 +269,18 @@ Options:
   required — use it to validate a suite (notably the exhaustive one) before
   paying for containers. With the default output root it also needs no
   `CECE_ROOT_DIR`.
-- `--combo-output-root=PATH` — root artifact directory; relative paths
-  resolve against the application checkout (`CECE_ROOT_DIR`, mounted at
-  `/work` under docker), so results persist there. Under docker an
-  absolute path must lie under the checkout mount; natively any absolute
-  host path works. Default: a pytest-managed temporary directory (nothing
+- `--combo-output-root=PATH` — root artifact directory, always a host
+  path; relative paths resolve against the application checkout
+  (`CECE_ROOT_DIR`, mounted at `/work` under docker), so results persist
+  there. Any absolute host path works on every runtime. Under docker a
+  root inside the checkout is seen under `/work`; any other is
+  bind-mounted read-write at `/combo_runs`, and the driver YAMLs name
+  `/combo_runs/…` (one extra `-v <root>:/combo_runs` on `docker run`).
+  Docker Desktop mounts only shared directories (by default `/Users`,
+  `/Volumes`, `/private`, `/tmp`, `/var/folders`); a root elsewhere fails
+  at `docker run` with one ERROR naming it and Settings > Resources >
+  File sharing. The container writes as root; Docker Desktop for macOS
+  shows the files as the user's. Default: a pytest-managed temporary directory (nothing
   is written to the checkout). The checkout root is required to execute
   the driver and to resolve an explicit output root; a missing or
   nonexistent path fails immediately, before any test runs.

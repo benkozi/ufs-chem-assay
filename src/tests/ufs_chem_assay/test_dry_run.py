@@ -643,3 +643,63 @@ def test_shipped_templates_dry_run_graph_matches_rendered_scripts(
     assert {p.stem for p in current_layout(root).scripts_dir.glob("*.sh")} == set(
         graph.nodes
     )
+
+
+def test_a_docker_output_root_outside_the_checkout_is_seen_at_combo_runs(
+    tmp_path: Path,
+) -> None:
+    # An absolute host root outside the CECE checkout: a docker session takes
+    # it (no refusal), writes there, and the driver YAMLs name the container
+    # path it is mounted at.
+    checkout = tmp_path / "CECE"
+    checkout.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CECE_", "ASSAY_"))}
+    env["CECE_ROOT_DIR"] = str(checkout)
+    env["ASSAY_PLATFORM"] = "local"
+    subprocess.run(["git", "init", "-q"], cwd=checkout, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "fabricated",
+        ],
+        cwd=checkout,
+        check=True,
+    )
+    root = tmp_path / "elsewhere" / "runs" / "01JRUN" / "sessions" / "simple-maccity"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(_RUNNER_ROOT / "src" / "tests" / "test_driver_combos.py"),
+            "--application=cece",
+            "--dry-run",
+            f"--combo-output-root={root}",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+        ],
+        check=False,
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (root / "run.yaml").is_file()
+    yamls = [p for p in root.glob("*/*.yaml") if p.stem == p.parent.name]
+    assert len(yamls) == 2
+    for path in yamls:
+        text = path.read_text()
+        assert f"/combo_runs/{path.parent.name}/" in text
+        assert str(tmp_path) not in text
+        assert "/work/" not in text

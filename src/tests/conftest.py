@@ -50,7 +50,7 @@ from outputs import upload_output
 from platforms import ACCOUNTING, Accounting, Runtime
 from plotting import render_all_bias_plots, render_all_plots, use_cartopy_data_dir
 from report import TestReportRow, worst_result, write_test_report_csv
-from resolution import resolve_output_roots
+from resolution import CONTAINER_OUTPUT_ROOT, ComboRoots, resolve_output_roots
 from runner import (
     DriverExecution,
     DriverRunResult,
@@ -68,26 +68,6 @@ if TYPE_CHECKING:
     from dask.distributed import Client
 
 logger = get_logger("conftest")
-
-# Container-side mount point for the default (pytest tmp) output root, which
-# lives outside the application's checkout mount (docker runtime only).
-_CONTAINER_TMP_ROOT = PurePosixPath("/combo_runs")
-
-
-class ComboRoots(BaseModel):
-    """The output root as the harness sees it (host) and as the driver sees
-    it (driver): the container path under docker, the same host path
-    natively."""
-
-    model_config = ConfigDict(frozen=True)
-
-    host: Path
-    driver: PurePosixPath
-    needs_mount: bool  # docker only: the host root is outside the checkout mount
-
-    @property
-    def output_mount(self) -> tuple[Path, PurePosixPath] | None:
-        return (self.host, self.driver) if self.needs_mount else None
 
 
 class GeneratedCombo(BaseModel):
@@ -424,15 +404,15 @@ def pytest_sessionstart(session: pytest.Session) -> None:
                 "--combo-output-root resolves against the application checkout; "
                 + _root_dir_source(app)
             )
-        try:
-            host_root, driver_root = resolve_output_roots(
-                option,
-                app_settings.root_dir,
-                settings.runtime,
-                container_workdir=app.container_workdir,
-            )
-        except ValueError as exc:
-            raise pytest.UsageError(str(exc)) from exc
+        # A host path; under docker one outside the checkout is mounted at
+        # CONTAINER_OUTPUT_ROOT.
+        resolved_roots = resolve_output_roots(
+            option,
+            app_settings.root_dir,
+            settings.runtime,
+            container_workdir=app.container_workdir,
+        )
+        host_root = resolved_roots.host
         if resume:
             resumed, ledger = _reopen_root(host_root, contexts)
         elif host_root.exists():
@@ -451,7 +431,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
                 )
             _refuse_a_live_root(host_root)
             shutil.rmtree(host_root)
-        roots = ComboRoots(host=host_root, driver=driver_root, needs_mount=False)
+        roots = resolved_roots
 
     # One ULID per test run, generated at runtime only — never configuration;
     # a resumed session is the submit session's run and keeps its id.
@@ -1049,7 +1029,9 @@ def combo_roots(
         # directly by the driver natively.
         host = tmp_path_factory.mktemp("combo_runs")
         if request.config.stash[_SETTINGS].runtime is Runtime.DOCKER:
-            roots = ComboRoots(host=host, driver=_CONTAINER_TMP_ROOT, needs_mount=True)
+            roots = ComboRoots(
+                host=host, driver=CONTAINER_OUTPUT_ROOT, needs_mount=True
+            )
         else:  # native / slurm: the driver sees the host filesystem
             roots = ComboRoots(host=host, driver=PurePosixPath(host), needs_mount=False)
     # Stash the realized roots for pytest_sessionfinish (hooks cannot request

@@ -7,7 +7,35 @@ converts errors to pytest.UsageError at the boundary.
 import re
 from pathlib import Path, PurePosixPath
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from platforms import Runtime
+
+# The container path an output root outside the application's checkout is
+# bind-mounted at (docker only): one fixed path, wherever the host root is.
+CONTAINER_OUTPUT_ROOT = PurePosixPath("/combo_runs")
+
+
+class ComboRoots(BaseModel):
+    """The output root as the harness sees it (host) and as the driver sees
+    it (driver): under docker the container path, natively the same host
+    path."""
+
+    model_config = ConfigDict(frozen=True)
+
+    host: Path = Field(description="The output root on the host")
+    driver: PurePosixPath = Field(description="The output root as the driver sees it")
+    needs_mount: bool = Field(
+        description=(
+            "docker only: the host root is outside the checkout mount, so it is "
+            "bind-mounted at CONTAINER_OUTPUT_ROOT"
+        )
+    )
+
+    @property
+    def output_mount(self) -> tuple[Path, PurePosixPath] | None:
+        """(host, container) of the extra bind mount; None without one."""
+        return (self.host, self.driver) if self.needs_mount else None
 
 
 def resolve_output_roots(
@@ -16,30 +44,26 @@ def resolve_output_roots(
     runtime: Runtime = Runtime.DOCKER,
     *,
     container_workdir: PurePosixPath,
-) -> tuple[Path, PurePosixPath]:
-    """Map an explicit --combo-output-root to (host path, driver-side path).
+) -> ComboRoots:
+    """Map an explicit --combo-output-root, a host path, to its ComboRoots.
 
-    docker: relative paths resolve against the application's container
-    workdir (host: under root_dir, the checkout); absolute paths must lie
-    under that workdir (ValueError otherwise), and the driver-side path is
-    the container one.
-    native / slurm: relative paths resolve against the checkout too — the
-    same host location on every platform — and any absolute host path is
-    accepted; the driver sees host paths, so both sides are the same path.
+    A relative path resolves against the checkout (root_dir) on every
+    runtime. native / slurm: the driver sees host paths, so both sides are
+    the same path. docker: a root inside the checkout (judged on the
+    resolved paths) is seen under the application's container workdir with
+    no extra mount; any other is bind-mounted read-write at
+    CONTAINER_OUTPUT_ROOT.
     """
-    given = PurePosixPath(option)
+    host = Path(option) if Path(option).is_absolute() else root_dir / option
     if runtime is not Runtime.DOCKER:
-        host = Path(option) if given.is_absolute() else root_dir / option
-        return host, PurePosixPath(host)
-    if given.is_absolute():
-        if not given.is_relative_to(container_workdir):
-            raise ValueError(
-                f"--combo-output-root must be relative or under {container_workdir}, got {option!r}"
-            )
-        relative = given.relative_to(container_workdir)
-    else:
-        relative = given
-    return root_dir / relative, container_workdir / relative
+        return ComboRoots(host=host, driver=PurePosixPath(host), needs_mount=False)
+    resolved, checkout = host.resolve(), root_dir.resolve()
+    if resolved.is_relative_to(checkout):
+        relative = PurePosixPath(resolved.relative_to(checkout).as_posix())
+        return ComboRoots(
+            host=host, driver=container_workdir / relative, needs_mount=False
+        )
+    return ComboRoots(host=host, driver=CONTAINER_OUTPUT_ROOT, needs_mount=True)
 
 
 # The suite naming rule: suite X lives in X-suite.yaml. Discovery globs it, so
