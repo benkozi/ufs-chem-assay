@@ -36,7 +36,11 @@ from cli.sessions import current_layout
 from jobs import TestProvenance
 from logs import LOGGER_NAME
 from platforms import Platform, Runtime
-from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR, run_config_file
+from tests.ufs_chem_assay.run_configs import (
+    TEMPLATES_DIR,
+    make_test_run,
+    run_config_file,
+)
 
 _CLI_LOGGER = f"{LOGGER_NAME}.cli"
 _T0 = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
@@ -332,6 +336,7 @@ def test_summarize_tests_missing_ledger_names_blocked_and_upstream_causes(
     )
     summary = summarize_tests(
         tmp_path / "tests" / "cece",
+        run_dir=None,
         application="cece",
         toolchain="oneapi",
         lane={NodeRole.BUILD: build, NodeRole.TEST: test_blocked},
@@ -353,6 +358,7 @@ def test_summarize_tests_missing_ledger_names_blocked_and_upstream_causes(
     )
     summary_mod = summarize_tests(
         tmp_path / "tests" / "cece",
+        run_dir=None,
         application="cece",
         toolchain="oneapi",
         lane={NodeRole.MODULEFILES: mod_pending},
@@ -367,13 +373,13 @@ def test_summarize_tests_stale_checks_build_finish_and_respects_dry_run(
 ) -> None:
     tests_root = tmp_path / "tests" / "cece"
     apptests.record_local(
-        tests_root,
+        make_test_run(tests_root),
         application="cece",
         toolchain="oneapi",
         provenance=_PROVENANCE,
     )
     (tests_root / "tests.out").write_text("tic: x\ntoc: y\n")
-    apptests.evaluate(tests_root, exit_status=0)
+    apptests.evaluate(tests_root, tests_root, exit_status=0)
 
     later = datetime.now(UTC) + timedelta(hours=1)
     finish = _node(
@@ -385,6 +391,7 @@ def test_summarize_tests_stale_checks_build_finish_and_respects_dry_run(
     )
     stale = summarize_tests(
         tests_root,
+        run_dir=tests_root,
         application="cece",
         toolchain="oneapi",
         lane={NodeRole.BUILD_FINISH: finish},
@@ -404,6 +411,7 @@ def test_summarize_tests_stale_checks_build_finish_and_respects_dry_run(
     )
     stale_test = summarize_tests(
         tests_root,
+        run_dir=tests_root,
         application="cece",
         toolchain="oneapi",
         lane={NodeRole.TEST: failed_test},
@@ -414,6 +422,7 @@ def test_summarize_tests_stale_checks_build_finish_and_respects_dry_run(
     # dry_run=True suppresses TESTS_STALE.
     not_stale_dry = summarize_tests(
         tests_root,
+        run_dir=tests_root,
         application="cece",
         toolchain="oneapi",
         lane={NodeRole.BUILD_FINISH: finish},
@@ -433,6 +442,7 @@ def test_summarize_tests_stale_checks_build_finish_and_respects_dry_run(
     )
     not_stale_pending = summarize_tests(
         tests_root,
+        run_dir=tests_root,
         application="cece",
         toolchain="oneapi",
         lane={NodeRole.BUILD: pending_build},

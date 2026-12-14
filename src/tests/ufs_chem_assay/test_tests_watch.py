@@ -16,6 +16,7 @@ from pytest_mock import MockerFixture
 from apptests import JunitFailure, evaluate
 from benchmarks import SlurmAccounting, read_test_benchmarks_csv
 from cli.graph import NodeRole, NodeState, read_graph, write_graph
+from cli.layout import RunLayout
 from cli.main import main
 from cli.run_report import (
     FailureReason,
@@ -94,6 +95,8 @@ def _activate_test_node(
         elif node.role is NodeRole.TEST:
             node.state = test_state
             node.job_id = job_id
+            if job_id is not None:
+                node.test_run_id = node.test_run_id or _TEST_RUN
             node.cluster = cluster
             node.started_at = now
             if test_state is NodeState.PASSED:
@@ -117,12 +120,55 @@ def _tests_root(root: Path) -> Path:
     return root / "tests" / "cece"
 
 
+_TEST_RUN = "01JTESTRUNTESTRUNTESTRUNTE"
+
+
+def _point_test_node(root: Path, test_run_id: str = _TEST_RUN) -> None:
+    """The graph live, its test lane passed and its test node naming the
+    test run `test_run_id`: what the scheduler records when it starts the
+    node (_activate_test_node sets another state)."""
+    graph = read_graph(root)
+    assert graph is not None
+    if graph.dry_run:
+        graph.dry_run = False
+        now = datetime.now(UTC)
+        for node in graph.nodes.values():
+            if node.role in (
+                NodeRole.SOURCE,
+                NodeRole.BUILD,
+                NodeRole.DATA,
+                NodeRole.TEST,
+            ):
+                node.state = NodeState.PASSED
+                node.exit_status = 0
+                node.started_at = now
+                node.finished_at = now
+    graph.nodes["04-test-cece"].test_run_id = test_run_id
+    write_graph(root, graph)
+
+
+def _run_dir(root: Path, test_run_id: str | None = None) -> Path:
+    """A test run's directory under the root's graph run: `test_run_id`'s,
+    else the one the graph's test node names (else the default run's)."""
+    graph = read_graph(root)
+    assert graph is not None
+    named = graph.nodes["04-test-cece"].test_run_id
+    return RunLayout(root_dir=root, run_id=graph.run_id).test_run_dir(
+        None, "cece", None, test_run_id or named or _TEST_RUN
+    )
+
+
 def _submitted(root: Path, job_id: str = "4242", **overrides: object) -> TestLedger:
-    """The ledger `submit-tests` leaves."""
-    tests_root = _tests_root(root)
-    tests_root.mkdir(parents=True, exist_ok=True)
+    """The ledger `submit-tests` leaves, in its test run's directory, the
+    graph's test node naming the run."""
+    test_run_id = str(overrides.get("run_id", _TEST_RUN))
+    run_dir = _run_dir(root, test_run_id)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    graph = read_graph(root)
+    assert graph is not None
     values: dict[str, object] = {
-        "run_id": "01JTESTRUNTESTRUNTESTRUNTE",
+        "run_id": test_run_id,
+        "graph_run_id": graph.run_id,
         "application": "cece",
         "submitted_by": "me@ufe01",
         "provenance": TestProvenance(
@@ -142,24 +188,25 @@ def _submitted(root: Path, job_id: str = "4242", **overrides: object) -> TestLed
             queue_wait_s=3600,
             submitted_at=_SUBMITTED,
         ),
-        "out_path": tests_root / f"tests-{job_id}.out",
-        "junit_path": tests_root / f"tests-{job_id}.xml",
+        "out_path": run_dir / f"tests-{job_id}.out",
+        "junit_path": run_dir / f"tests-{job_id}.xml",
     }
     values.update(overrides)
     ledger = TestLedger.model_validate(values)
-    write_test_ledger(ledger, tests_root)
+    write_test_ledger(ledger, run_dir)
+    _point_test_node(root, test_run_id)
     return ledger
 
 
 def _finish(root: Path, junit: str | None = _PASSING, job_id: str = "4242") -> None:
-    tests_root = _tests_root(root)
-    (tests_root / f"tests-{job_id}.out").write_text(
+    run_dir = _run_dir(root)
+    (run_dir / f"tests-{job_id}.out").write_text(
         "tic: 2026-11-16T12:00:00Z\n"
         + "".join(f"line {i}\n" for i in range(30))
         + "toc: 2026-11-16T12:01:00Z\n"
     )
     if junit is not None:
-        (tests_root / f"tests-{job_id}.xml").write_text(junit)
+        (run_dir / f"tests-{job_id}.xml").write_text(junit)
 
 
 def _accounting(
@@ -230,7 +277,7 @@ def test_watch_waits_for_the_test_job_then_evaluates_it_in_process(
         messages[-1]
         == "report: no issue in 0 session(s) and 1 test run(s) and 2 stage(s); exit 0"
     )
-    ledger = read_test_ledger(_tests_root(rendered))
+    ledger = read_test_ledger(_run_dir(rendered))
     assert ledger.exit_status == 0
     (row,) = read_test_benchmarks_csv(_tests_root(rendered) / CONVENTIONS.benchmarks)
     assert (row.wall_s, row.elapsed_s) == (60.0, 62.0)
@@ -328,7 +375,7 @@ def test_watch_polls_each_cluster_once(rendered: Path, mocker: MockerFixture) ->
         ledger.model_copy(
             update={"job": ledger.job.model_copy(update={"cluster": "c7"})}
         ),
-        _tests_root(rendered),
+        _run_dir(rendered),
     )
     _activate_test_node(rendered, cluster="c7", harness_running=True)
     mocker.patch("cli.scheduler.scancel")
@@ -382,7 +429,7 @@ def test_watch_reports_an_evaluation_that_failed(
 def test_watch_reports_an_unreadable_ledger_instead_of_raising(
     rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    root = _tests_root(rendered)
+    root = _run_dir(rendered)
     root.mkdir(parents=True)
     (root / CONVENTIONS.test_ledger).write_text("jobs: [\n")
     _activate_test_node(rendered)
@@ -397,10 +444,11 @@ def test_watch_reports_an_unreadable_ledger_instead_of_raising(
 
 
 def test_report_survives_an_unreadable_ledger(rendered: Path) -> None:
-    root = _tests_root(rendered)
+    _point_test_node(rendered)
+    root = _run_dir(rendered)
     root.mkdir(parents=True)
     (root / CONVENTIONS.test_ledger).write_text("jobs: []\n")
-    summary = summarize_tests(root, application="cece")
+    summary = summarize_tests(_tests_root(rendered), run_dir=root, application="cece")
     assert summary.state is SessionState.NOT_EVALUATED
     assert (summary.run_id, summary.exit_status, summary.job_id) == (None, None, None)
     (issue,) = summary.issues
@@ -431,7 +479,7 @@ def test_watch_gives_up_on_a_test_job_queued_past_its_deadline(
     _accounting(mocker, state="CANCELLED by 1234")
     assert _watch(rendered, "--only", "tests") == 1
     scancel.assert_called_once_with(["4242"], clusters=None)
-    assert read_test_ledger(_tests_root(rendered)).exit_status == 1
+    assert read_test_ledger(_run_dir(rendered)).exit_status == 1
 
 
 def test_watch_clean_errors_for_tests(
@@ -454,13 +502,14 @@ def test_summarize_tests_reads_the_roots_files(
     rendered: Path, mocker: MockerFixture
 ) -> None:
     root = _tests_root(rendered)
-    none = summarize_tests(root, application="cece")
+    none = summarize_tests(root, run_dir=None, application="cece")
     assert none.state is SessionState.NOT_SUBMITTED
     assert [issue.kind for issue in none.issues] == [IssueKind.NOT_SUBMITTED]
     assert not none.ok
 
     _submitted(rendered)
-    waiting = summarize_tests(root, application="cece")
+    run_dir = _run_dir(rendered)
+    waiting = summarize_tests(root, run_dir=run_dir, application="cece")
     assert waiting.state is SessionState.NOT_EVALUATED
     assert waiting.job_id == "4242"
     assert [issue.kind for issue in waiting.issues] == [IssueKind.NOT_EVALUATED]
@@ -470,15 +519,16 @@ def test_summarize_tests_reads_the_roots_files(
     _accounting(mocker)
     mocker.patch("apptests.queue_states", return_value={})
     assert main(["evaluate-tests", f"--root-dir={rendered}", "--application=cece"]) == 0
-    done = summarize_tests(root, application="cece")
+    done = summarize_tests(root, run_dir=run_dir, application="cece")
     assert done.state is SessionState.EVALUATED
     assert done.ok
     assert done.issues == []
     assert done.tests is not None
     assert (done.tests.passed, done.tests.failed, done.tests.skipped) == (2, 0, 1)
     assert done.wall_s == 60.0
-    assert done.out == root / "tests-4242.out"
-    assert done.junit == root / "tests-4242.xml"
+    assert done.out == run_dir / "tests-4242.out"
+    assert done.junit == run_dir / "tests-4242.xml"
+    assert done.run_dir == run_dir
     assert done.label == "tests cece"
 
 
@@ -501,9 +551,9 @@ def test_report_names_the_failed_tests_and_tails_the_output(
             == 1
         )
     messages = _messages(caplog)
-    root = _tests_root(rendered)
+    root = _run_dir(rendered)
     assert messages[0].startswith(
-        f"report: 0 session(s), 1 test run(s) under {rendered}"
+        f"report: 0 session(s), 1 test run(s), 3 stage(s) under {rendered}"
     )
     assert (
         "tests cece  run 01JTESTRUNTESTRUNTESTRUNTE  evaluated (exit 8)  "
@@ -515,7 +565,8 @@ def test_report_names_the_failed_tests_and_tails_the_output(
     assert "      | toc: 2026-11-16T12:01:00Z" in messages
     assert f"    see: {root}/tests-4242.out, {root}/tests-4242.xml" in messages
     assert messages[-2] == (
-        "report: 1 issue(s) in 1 of 0 session(s) and 1 test run(s); exit 1"
+        "report: 1 issue(s) in 1 of 0 session(s) and 1 test run(s) and 3 stage(s); "
+        "exit 1"
     )
     dumped = yaml.safe_load(written.read_text())
     assert dumped["sessions"] == []
@@ -531,7 +582,7 @@ def test_report_names_the_failed_tests_of_every_report(
     # Two runners, two reports: the failed names of both, and both paths.
     _submitted(rendered, junit_parts=["pytest"])
     _finish(rendered, _FAILING)
-    root = _tests_root(rendered)
+    root = _run_dir(rendered)
     (root / "tests-4242.pytest.xml").write_text(
         '<testsuites><testsuite><testcase name="test_b"><failure/></testcase>'
         '<testcase name="test_a" time="1"/></testsuite></testsuites>'
@@ -668,7 +719,9 @@ def test_report_names_a_failed_test_without_a_reason_only_once(
     messages = _messages(caplog)
     start = messages.index("    failed (1): CeceIo.Write")
     assert messages[start + 1] == "    .out tail (15):"
-    (issue,) = summarize_tests(_tests_root(rendered), application="cece").issues
+    (issue,) = summarize_tests(
+        _tests_root(rendered), run_dir=_run_dir(rendered), application="cece"
+    ).issues
     assert issue.reasons == []
 
 
@@ -684,7 +737,9 @@ def test_report_names_the_skipped_tests(
         ),
         failed=False,
     )
-    summary = summarize_tests(_tests_root(rendered), application="cece")
+    summary = summarize_tests(
+        _tests_root(rendered), run_dir=_run_dir(rendered), application="cece"
+    )
     assert summary.ok
     assert summary.skipped_tests == ["CeceMpi.Four", "CeceMpi.Six"]
     # The renderer's own cap, over what the summary kept.
@@ -703,9 +758,12 @@ def test_report_names_the_skipped_tests(
         assert _report(rendered, "--only", "tests", "--tail", "1") == 0
     assert "  skipped (2): CeceMpi.Four, and 1 more" in _messages(caplog)
     # A report gone since the evaluation: the count stands, without names.
-    (_tests_root(rendered) / "tests-4242.xml").unlink()
+    (_run_dir(rendered) / "tests-4242.xml").unlink()
     assert (
-        summarize_tests(_tests_root(rendered), application="cece").skipped_tests == []
+        summarize_tests(
+            _tests_root(rendered), run_dir=_run_dir(rendered), application="cece"
+        ).skipped_tests
+        == []
     )
 
 
@@ -767,7 +825,9 @@ def test_report_shows_what_the_capture_patterns_kept(
         with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
             assert _report(rendered, "--only", "tests", *flag) == 0
         assert not any("captured" in m for m in _messages(caplog))
-    summary = summarize_tests(_tests_root(rendered), application="cece")
+    summary = summarize_tests(
+        _tests_root(rendered), run_dir=_run_dir(rendered), application="cece"
+    )
     assert render_tests(summary, tail=1)[1:3] == [
         "  captured (2), the first 1:",
         "    log_c48: -- log_check: below 2000000: largest value 839160 in 6 match(es)",
@@ -782,7 +842,9 @@ def test_report_says_when_the_tests_root_has_earlier_runs(
     # in one line, with the run before this one.
     mocker.patch("apptests.queue_states", return_value={})
     _evaluated(rendered, mocker, _FAILING)
-    summary = summarize_tests(_tests_root(rendered), application="cece")
+    summary = summarize_tests(
+        _tests_root(rendered), run_dir=_run_dir(rendered), application="cece"
+    )
     assert (summary.earlier_runs, summary.previous_run) == (0, None)
     assert not any("earlier run" in line for line in render_tests(summary, tail=15))
     # A second run, in place this time (no job); then a third, green.
@@ -802,13 +864,15 @@ def test_report_says_when_the_tests_root_has_earlier_runs(
         _finish(rendered, _PASSING, job_id or "0")
         _accounting(mocker)
         if job is None:
-            evaluate(_tests_root(rendered), exit_status=0)
+            evaluate(_run_dir(rendered), _tests_root(rendered), exit_status=0)
         else:
             assert (
                 main(["evaluate-tests", f"--root-dir={rendered}", "--application=cece"])
                 == 0
             )
-    summary = summarize_tests(_tests_root(rendered), application="cece")
+    summary = summarize_tests(
+        _tests_root(rendered), run_dir=_run_dir(rendered), application="cece"
+    )
     assert summary.ok  # a note, not an issue
     assert summary.earlier_runs == 2
     assert summary.previous_run is not None
@@ -832,7 +896,9 @@ def test_report_says_when_the_tests_root_has_earlier_runs(
     assert len(read_test_benchmarks_csv(rows_file)) == 3
     header, first, _second, third = rows_file.read_text().splitlines()
     rows_file.write_text(f"{header}\n{first}\n{third}" + "\n")
-    summary = summarize_tests(_tests_root(rendered), application="cece")
+    summary = summarize_tests(
+        _tests_root(rendered), run_dir=_run_dir(rendered), application="cece"
+    )
     line = render_tests(summary, tail=None)[2]
     assert line.startswith(
         "  earlier runs on this root: 1, the last one job 4242 exit 8, 1 of 3 passed "
@@ -843,11 +909,15 @@ def test_report_says_when_the_tests_root_has_earlier_runs(
         "\n".join([header, re.sub(r",3,1,1,1,[0-9.]+,[^,]*,", ",,,,,,,", first), third])
         + "\n"
     )
-    summary = summarize_tests(_tests_root(rendered), application="cece")
+    summary = summarize_tests(
+        _tests_root(rendered), run_dir=_run_dir(rendered), application="cece"
+    )
     assert "exit 8, no junit report, evaluated" in render_tests(summary, tail=None)[2]
     # A root whose rows cannot be read says nothing.
     (_tests_root(rendered) / CONVENTIONS.benchmarks).write_text("not,the,columns\n")
-    summary = summarize_tests(_tests_root(rendered), application="cece")
+    summary = summarize_tests(
+        _tests_root(rendered), run_dir=_run_dir(rendered), application="cece"
+    )
     assert (summary.earlier_runs, summary.previous_run, summary.wall_s) == (
         0,
         None,
@@ -911,7 +981,9 @@ def test_report_tells_a_dead_job_from_failing_tests(
         "no junit report  60 s"
     ) in messages
     assert not any(m.startswith("  [") for m in messages)  # --quiet
-    summary = summarize_tests(_tests_root(rendered), application="cece")
+    summary = summarize_tests(
+        _tests_root(rendered), run_dir=_run_dir(rendered), application="cece"
+    )
     (issue,) = summary.issues
     assert issue.kind is IssueKind.TESTS_JOB_FAILED
     assert issue.detail == "the test job ended TIMEOUT (exit 1) with no junit report"
@@ -932,8 +1004,8 @@ def test_report_survives_files_changed_since_the_evaluation(
     assert main(["evaluate-tests", f"--root-dir={rendered}", "--application=cece"]) == 0
     root = _tests_root(rendered)
     (root / CONVENTIONS.benchmarks).write_text("not,the,columns\n")
-    (root / "tests-4242.xml").write_text("<testsuite><testcase")
-    summary = summarize_tests(root, application="cece")
+    (_run_dir(rendered) / "tests-4242.xml").write_text("<testsuite><testcase")
+    summary = summarize_tests(root, run_dir=_run_dir(rendered), application="cece")
     (issue,) = summary.issues
     assert issue.kind is IssueKind.TESTS_FAILED
     assert issue.detail == "1 of 3 tests failed"
@@ -967,41 +1039,41 @@ def test_report_covers_sessions_and_tests_by_default(
 def test_cancel_scancels_a_queued_test_job(
     rendered: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    root = _tests_root(rendered)
     _submitted(rendered)
+    root = _run_dir(rendered)
     mocker.patch("apptests.queue_states", return_value={"4242": "PENDING"})
     scancel = mocker.patch("apptests.scancel")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        assert main(["cancel", f"--tests-root={root}", "--dry-run"]) == 0
+        assert main(["cancel", f"--test-run={root}", "--dry-run"]) == 0
     scancel.assert_not_called()
     assert "dry run: would cancel 1 job(s): 4242" in _messages(caplog)[-1]
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        assert main(["cancel", f"--tests-root={root}"]) == 0
+        assert main(["cancel", f"--test-run={root}"]) == 0
     scancel.assert_called_once_with(["4242"], clusters=None)
     assert "cancelled 1 job(s): 4242" in _messages(caplog)[-1]
     mocker.patch("apptests.queue_states", return_value={})
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        assert main(["cancel", f"--tests-root={root}"]) == 0
+        assert main(["cancel", f"--test-run={root}"]) == 0
     assert "no job in the queue" in _messages(caplog)[-1]
 
 
 def test_cancel_of_a_root_without_a_readable_ledger_is_a_no_op(
     rendered: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    root = _tests_root(rendered)
+    root = _run_dir(rendered)
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        assert main(["cancel", f"--tests-root={root}"]) == 0  # no ledger at all
+        assert main(["cancel", f"--test-run={root}"]) == 0  # no ledger at all
     assert "no job in the queue" in _messages(caplog)[-1]
     root.mkdir(parents=True)
     (root / CONVENTIONS.test_ledger).write_text("jobs: []\n")
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        assert main(["cancel", f"--tests-root={root}"]) == 0
+        assert main(["cancel", f"--test-run={root}"]) == 0
     assert "not a test ledger" in _messages(caplog)[-1]
     assert "nothing to cancel" in _messages(caplog)[-1]
 
 
 def test_cancel_takes_one_kind_of_root() -> None:
-    for argv in (["cancel"], ["cancel", "--output-root=a", "--tests-root=b"]):
+    for argv in (["cancel"], ["cancel", "--output-root=a", "--test-run=b"]):
         with pytest.raises(SystemExit) as usage:
             main(argv)
         assert usage.value.code == 2

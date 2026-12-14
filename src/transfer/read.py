@@ -34,7 +34,13 @@ from cli.run_report import (
     short_commit,
     summarize_tests,
 )
-from cli.sessions import all_nodes, lane_outcomes, stage_summaries
+from cli.sessions import (
+    all_nodes,
+    lane_outcomes,
+    lane_test_node,
+    stage_summaries,
+    test_run_dir,
+)
 from jobs import CapturedLine, TestLedger, read_test_ledger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
@@ -95,20 +101,51 @@ def _effective_config(transfer: Path) -> Path | None:
 
 
 def roots_with_tests(transfer: Path) -> list[Path]:
-    """Every tests root of a transfer that has a ledger and rows, sorted:
+    """Every tests root of a transfer that has benchmark rows, sorted:
     [<toolchain>/]tests/<application>[/<build>], a root without toolchains
     and one with."""
     return sorted(
-        ledger.parent
+        rows.parent
         for pattern in (
-            "tests/*/" + CONVENTIONS.test_ledger,
-            "tests/*/*/" + CONVENTIONS.test_ledger,
-            "*/tests/*/" + CONVENTIONS.test_ledger,
-            "*/tests/*/*/" + CONVENTIONS.test_ledger,
+            "tests/*/" + CONVENTIONS.benchmarks,
+            "tests/*/*/" + CONVENTIONS.benchmarks,
+            "*/tests/*/" + CONVENTIONS.benchmarks,
+            "*/tests/*/*/" + CONVENTIONS.benchmarks,
         )
-        for ledger in transfer.glob(pattern)
-        if (ledger.parent / CONVENTIONS.benchmarks).is_file()
+        for rows in transfer.glob(pattern)
     )
+
+
+class LaneTests(StrictModel):
+    """One lane's latest test node in a transfer and where its files are."""
+
+    node: GraphNode = Field(description="The lane's latest test node")
+    root: Path = Field(description="The lane's tests root in the payload")
+    run_dir: Path | None = Field(
+        description="The node's test run directory in the payload; None if it names none"
+    )
+
+
+def tested_lanes(transfer: Path, graph: TaskGraph) -> list[LaneTests]:
+    """Every lane whose test node the payload's graph holds (its own run's,
+    a dry run's too, or carried over), each with its tests root and the
+    directory of the test run the node names (lane_test_node), in node
+    order."""
+    lanes: dict[tuple[str | None, str, str | None], GraphNode] = {}
+    for node in [*graph.previous_nodes.values(), *graph.nodes.values()]:
+        if node.role is NodeRole.TEST and node.application is not None:
+            key = (node.toolchain, node.application, node.build)
+            lanes[key] = lane_test_node(graph, *key) or node
+    found: list[LaneTests] = []
+    for (toolchain, application, build), node in lanes.items():
+        root = transfer
+        for part in (toolchain, CONVENTIONS.tests_dirname, application, build):
+            if part is not None:
+                root = root / part
+        found.append(
+            LaneTests(node=node, root=root, run_dir=test_run_dir(transfer, node))
+        )
+    return found
 
 
 def run_config(transfer: Path) -> dict[str, object]:
@@ -162,33 +199,23 @@ def _last_run(graph: TaskGraph) -> str | None:
 def summaries_of_tests(
     transfer: Path, graph: TaskGraph, *, tail: int, capture: Sequence[str] = ()
 ) -> list[TestsSummary]:
-    """One summary per tests root of the payload, each from its own ledger
-    (which names the application, toolchain and build) and the files beside
-    it. A root whose test stage the graph's last run did not run is marked
-    carried over: the payload holds every tests root of the remote root,
-    whatever the run that was transferred selected."""
+    """One summary per lane whose test node the payload's graph holds, each
+    from the test run its node names (the ledger and the files beside it,
+    under the run's graph run) and the lane's tests root. A lane whose test
+    stage the graph's last run did not run is marked carried over."""
     last = _last_run(graph)
     nodes = all_nodes(graph)
     summaries: list[TestsSummary] = []
-    for root in roots_with_tests(transfer):
-        try:
-            ledger = read_test_ledger(root)
-        except ValueError:
-            # summarize_tests reports it as not evaluated, with the reason.
-            application, toolchain, build = root.name, None, None
-        else:
-            application, toolchain, build = (
-                ledger.application,
-                ledger.toolchain,
-                ledger.build,
-            )
-        lane = lane_outcomes(graph, toolchain, application, build)
-        tested = lane.get(NodeRole.TEST)
+    for tests in tested_lanes(transfer, graph):
+        tested = tests.node
+        assert tested.application is not None, "tested_lanes keeps named nodes"
+        lane = lane_outcomes(graph, tested.toolchain, tested.application, tested.build)
         summary = summarize_tests(
-            root,
-            application=application,
-            toolchain=toolchain,
-            build=build,
+            tests.root,
+            run_dir=tests.run_dir,
+            application=tested.application,
+            toolchain=tested.toolchain,
+            build=tested.build,
             tail=tail,
             lane=lane,
             all_nodes=nodes,
@@ -198,11 +225,7 @@ def summaries_of_tests(
         )
         summaries.append(
             summary.model_copy(
-                update={
-                    "carried_over": tested is not None
-                    and last is not None
-                    and tested.run_id != last
-                }
+                update={"carried_over": last is not None and tested.run_id != last}
             )
         )
     return summaries
@@ -300,34 +323,34 @@ def _label(ledger: TestLedger) -> str:
 
 
 def runs(transfer: Path) -> dict[str, TransferRun]:
-    """The payload's test runs by the label the report gives them. A root
-    whose ledger cannot be read has nothing to compare and is left out (the
-    report says what is wrong with it)."""
+    """The payload's test runs by the label the report gives them: each
+    lane's latest, the one its test node names. A run whose ledger or rows
+    cannot be read has nothing to compare and is left out (the report says
+    what is wrong with it)."""
     graph = task_graph(transfer)
     last = _last_run(graph)
     found: dict[str, TransferRun] = {}
-    for root in roots_with_tests(transfer):
+    for tests in tested_lanes(transfer, graph):
+        if tests.run_dir is None:
+            continue
         try:
-            ledger = read_test_ledger(root)
-            rows = read_test_benchmarks_csv(root / CONVENTIONS.benchmarks)
+            ledger = read_test_ledger(tests.run_dir)
+            rows = read_test_benchmarks_csv(
+                tests.run_dir / CONVENTIONS.test_run_benchmark
+            )
         except ValueError:
             continue
         ledger = ledger.model_copy(
             update={
-                "out_path": root / ledger.out_path.name,
-                "junit_path": root / ledger.junit_path.name,
+                "out_path": tests.run_dir / ledger.out_path.name,
+                "junit_path": tests.run_dir / ledger.junit_path.name,
             }
         )
-        tested = lane_outcomes(
-            graph, ledger.toolchain, ledger.application, ledger.build
-        ).get(NodeRole.TEST)
         found[_label(ledger)] = TransferRun(
             ledger=ledger,
             row=next((r for r in rows if r.run_id == ledger.run_id), None),
             cases=junit_details(ledger).cases,
-            carried_over=tested is not None
-            and last is not None
-            and tested.run_id != last,
+            carried_over=last is not None and tests.node.run_id != last,
         )
     return found
 

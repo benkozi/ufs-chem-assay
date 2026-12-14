@@ -35,8 +35,9 @@ class UfsWeatherModelApplication(NoDriverApplication):
         section: ApplicationRunSection,
         *,
         tests_root: Path,
-        out: Path,
+        out: str,
         selection: str,
+        test_run: str,
         account: str | None,
         harness_command: Callable[[str], list[str]],
     ) -> list[str]:
@@ -46,6 +47,7 @@ class UfsWeatherModelApplication(NoDriverApplication):
             tests_root=tests_root,
             out=out,
             selection=selection,
+            test_run=test_run,
             account=account,
             harness_command=harness_command,
         )

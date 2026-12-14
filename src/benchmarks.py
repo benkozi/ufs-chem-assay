@@ -342,7 +342,7 @@ BENCHMARK_COLUMNS = list(BenchmarkRow.model_fields)
 # later one too.
 _ADDED_COLUMNS: dict[str, tuple[tuple[str, ...], ...]] = {
     "BenchmarkRow": (("build_type",),),
-    "TestBenchmarkRow": (("build",), ("failed_tests",)),
+    "TestBenchmarkRow": (("build",), ("failed_tests",), ("graph_run_id",)),
 }
 _MIGRATED_ON_APPEND = frozenset({"TestBenchmarkRow"})
 
@@ -356,6 +356,13 @@ class TestBenchmarkRow(StrictModel):
 
     recorded_at: datetime = Field(description="When the run was evaluated (UTC, aware)")
     run_id: str = Field(description="The test run's ULID (the test ledger's)")
+    graph_run_id: str | None = Field(
+        description=(
+            "The graph run the test run belongs to (its directory is "
+            "runs/<graph_run_id>/tests/…/<run_id>/); null in rows from before "
+            "the column"
+        )
+    )
     application: str = Field(description="Registry name of the application")
     toolchain: str | None = Field(
         description="The run config's toolchain the build used; null without one"
@@ -423,7 +430,10 @@ class TestBenchmarkRow(StrictModel):
         )
     )
     tests_root: Path = Field(
-        description="The tests root the run's output and junit report are under"
+        description=(
+            "The tests root whose benchmarks.csv holds the row (the run's own "
+            "files are in its test run directory)"
+        )
     )
 
 

@@ -678,6 +678,7 @@ def _test_row(**overrides: object) -> TestBenchmarkRow:
     values: dict[str, object] = {
         "recorded_at": _RECORDED,
         "run_id": "01JTESTRUNTESTRUNTESTRUNTE",
+        "graph_run_id": None,
         "application": "cece",
         "toolchain": None,
         "build": None,
@@ -710,9 +711,10 @@ def _test_row(**overrides: object) -> TestBenchmarkRow:
 
 def test_test_benchmark_columns_are_described_and_ordered() -> None:
     assert list(TestBenchmarkRow.model_fields) == TEST_BENCHMARK_COLUMNS
-    assert TEST_BENCHMARK_COLUMNS[:5] == [
+    assert TEST_BENCHMARK_COLUMNS[:6] == [
         "recorded_at",
         "run_id",
+        "graph_run_id",  # the test run's graph run (2026-12-14); empty before
         "application",
         "toolchain",
         "build",  # the build variant (2026-11-20); empty for the unnamed build
@@ -763,7 +765,10 @@ def test_a_tests_root_file_older_than_build_reads_and_is_migrated_on_append(
     append_test_benchmarks(current, [_test_row()])
     header, line = current.read_text().splitlines()
     # As such a file was written: without build, and without what came later.
-    later = {TEST_BENCHMARK_COLUMNS.index(name) for name in ("build", "failed_tests")}
+    later = {
+        TEST_BENCHMARK_COLUMNS.index(name)
+        for name in ("build", "failed_tests", "graph_run_id")
+    }
     legacy = tmp_path / "tests" / "cece" / "benchmarks.csv"
     legacy.parent.mkdir(parents=True)
     legacy.write_text(
@@ -778,8 +783,9 @@ def test_a_tests_root_file_older_than_build_reads_and_is_migrated_on_append(
     newer = _test_row(run_id="01JTESTRUNTESTRUNTESTRUN02", build="musica")
     with caplog.at_level(logging.WARNING):
         assert append_test_benchmarks(legacy, [newer]).appended == 1
-    # Such a file is two columns behind: failed_tests came after build.
-    assert "added the build, failed_tests columns" in caplog.text
+    # Such a file is three columns behind: failed_tests came after build,
+    # graph_run_id after both.
+    assert "added the graph_run_id, build, failed_tests columns" in caplog.text
     assert legacy.read_text().splitlines()[0].split(",") == TEST_BENCHMARK_COLUMNS
     assert read_test_benchmarks_csv(legacy) == [_test_row(), newer]
 
@@ -794,13 +800,17 @@ def test_a_tests_root_file_older_than_failed_tests_reads_and_is_migrated(
     failed = _test_row(exit_code=8, tests_passed=575, tests_failed=2)
     append_test_benchmarks(current, [failed])
     header, line = current.read_text().splitlines()
-    position = TEST_BENCHMARK_COLUMNS.index("failed_tests")
-    assert position == TEST_BENCHMARK_COLUMNS.index("tests_root") - 1
+    later = {
+        TEST_BENCHMARK_COLUMNS.index(name) for name in ("failed_tests", "graph_run_id")
+    }
+    assert TEST_BENCHMARK_COLUMNS.index("failed_tests") == (
+        TEST_BENCHMARK_COLUMNS.index("tests_root") - 1
+    )
     legacy = tmp_path / "tests" / "cece" / "benchmarks.csv"
     legacy.parent.mkdir(parents=True)
     legacy.write_text(
         "\n".join(
-            ",".join(cell for i, cell in enumerate(text.split(",")) if i != position)
+            ",".join(cell for i, cell in enumerate(text.split(",")) if i not in later)
             for text in (header, line)
         )
         + "\n"
@@ -815,9 +825,30 @@ def test_a_tests_root_file_older_than_failed_tests_reads_and_is_migrated(
     )
     with caplog.at_level(logging.WARNING):
         assert append_test_benchmarks(legacy, [newer]).appended == 1
-    assert "added the failed_tests column to its 1 row(s)" in caplog.text
+    assert "added the graph_run_id, failed_tests columns to its 1 row(s)" in caplog.text
     assert legacy.read_text().splitlines()[0].split(",") == TEST_BENCHMARK_COLUMNS
     assert read_test_benchmarks_csv(legacy) == [failed, newer]
+    # A file older only than graph_run_id (every tests root before the test
+    # run directories) reads with it null and gains it on the next append.
+    before = tmp_path / "before.csv"
+    gone = TEST_BENCHMARK_COLUMNS.index("graph_run_id")
+    header, line = current.read_text().splitlines()[:2]
+    before.write_text(
+        "\n".join(
+            ",".join(cell for i, cell in enumerate(text.split(",")) if i != gone)
+            for text in (header, line)
+        )
+        + "\n"
+    )
+    assert read_test_benchmarks_csv(before) == [failed]
+    caplog.clear()
+    linked = _test_row(
+        run_id="01JTESTRUNTESTRUNTESTRUN03", graph_run_id="01JGRAPHRUNGRAPHRUNGRAPHRU"
+    )
+    with caplog.at_level(logging.WARNING):
+        assert append_test_benchmarks(before, [linked]).appended == 1
+    assert "added the graph_run_id column to its 1 row(s)" in caplog.text
+    assert read_test_benchmarks_csv(before) == [failed, linked]
     # A header that is no generation of the columns is still refused: build
     # without what came before it never existed.
     odd = tmp_path / "odd.csv"

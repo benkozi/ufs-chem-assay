@@ -598,12 +598,29 @@ class RunConfig(StrictModel):
         return section.clone_dir or self._build_root / app.checkout_dirname
 
     def tests_root(self, app: Application) -> Path:
-        """Where the application's own test runs leave their files: the
-        output, the junit report, the test ledger, the benchmark rows —
-        <root_dir>[/<toolchain>]/tests/<application>[/<variant>]."""
+        """What the application's test runs keep across graph runs: the
+        benchmark history (benchmarks.csv) —
+        <root_dir>[/<toolchain>]/tests/<application>[/<variant>]. Each run's
+        own files are in its test run directory (test_run_dir)."""
         root = self._build_root / CONVENTIONS.tests_dirname / app.name
         variant = self.applications[app.name].build_name
         return root if variant is None else root / variant
+
+    def tests_lane_dir(self, app: Application) -> Path:
+        """This graph run's directory of the application's test runs (this
+        toolchain, this build): runs/<run id>/tests/[<toolchain>/]<app>[/<build>]."""
+        return self.layout.tests_lane_dir(
+            self.toolchain, app.name, self.applications[app.name].build_name
+        )
+
+    def test_run_dir(self, app: Application, test_run_id: str) -> Path:
+        """One test run's directory under this graph run (tests_lane_dir)."""
+        return self.layout.test_run_dir(
+            self.toolchain,
+            app.name,
+            self.applications[app.name].build_name,
+            test_run_id,
+        )
 
     # ── sessions ─────────────────────────────────────────────────────────
 

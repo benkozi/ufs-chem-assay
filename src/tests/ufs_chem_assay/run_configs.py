@@ -8,8 +8,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
+from ulid import ULID
 
 from applications.registry import get_application
+from apptests import TestRun
 from cli.graph import TaskGraph, read_graph, write_graph
 from cli.layout import RunLayout
 from cli.run_config import RunConfig
@@ -136,3 +138,17 @@ def write_effective(root: Path, config: RunConfig) -> RunLayout:
             ),
         )
     return layout
+
+
+GRAPH_RUN_ID = "01JGRAPHRUNGRAPHRUNGRAPHRU"
+
+
+def make_test_run(run_dir: Path, test_run_id: str | None = None) -> TestRun:
+    """A test run whose directory is `run_dir` (a new id unless named), of
+    the graph run GRAPH_RUN_ID: for a test that keeps a run's files where it
+    likes."""
+    return TestRun(
+        test_run_id=test_run_id or str(ULID()),
+        graph_run_id=GRAPH_RUN_ID,
+        run_dir=run_dir,
+    )

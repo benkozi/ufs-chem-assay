@@ -61,6 +61,9 @@ _FETCHES = [
     "--resolution C96 --out data/C96_realistic --profile realistic --grid-factor 5",
 ]
 
+# The test job's run: the id submit-tests exports to it.
+_TEST_RUN = '"${ASSAY_TEST_RUN_ID:?set by submit-tests}"'
+
 
 @pytest.fixture
 def app() -> Application:
@@ -439,9 +442,15 @@ def test_test_stage_is_one_job_for_both_runners(
     # One simple command (it works behind a launcher too): the script, then
     # the junit report the stage asks for as its argument.
     command = _test_command(config, app)
-    words = shlex.split(command.replace('"$SLURM_JOB_ID"', "JOB"))
+    words = shlex.split(
+        command.replace('"$SLURM_JOB_ID"', "JOB").replace(_TEST_RUN, "TESTRUN")
+    )
     assert words[:2] == ["bash", "-c"]
-    assert words[3:] == ["assay-tests", f"{_ROOT}/tests/{_NAME}/tests-JOB.xml"]
+    # The report in the test run's directory, under the graph run.
+    assert words[3:] == [
+        "assay-tests",
+        f"{_ROOT}/runs/RUN1/tests/{_NAME}/TESTRUN/tests-JOB.xml",
+    ]
     assert words[2].split("; ") == [
         "rc=0",
         _UV_ON_PATH,
@@ -495,7 +504,8 @@ def test_the_test_command_runs_both_runners_whatever_the_first_says(
         tool.chmod(0o755)
     junit = tmp_path / "tests-77.xml"
     here = command.replace(
-        f'{_ROOT}/tests/{_NAME}/tests-"$SLURM_JOB_ID".xml', str(junit)
+        f'{_ROOT}/runs/RUN1/tests/{_NAME}/{_TEST_RUN}/tests-"$SLURM_JOB_ID".xml',
+        str(junit),
     )
     done = _bash(
         [f"{here} || status=$?", 'exit "${status:-0}"'],
@@ -649,9 +659,9 @@ def test_the_gaea_c7_template_builds_and_tests_the_prototypes(
     # The prototypes at C48 and C96, by label; the Python suite before them.
     assert "-L '\"'\"'^(ci|c96)$'\"'\"' ||" in command
     assert "pytest tools/tests" in command
+    lane = current_layout(root).run_dir / "tests" / "oneapi" / _NAME
     assert command.endswith(
-        f'assay-tests {root}/oneapi/tests/{_NAME}/tests-"$SLURM_JOB_ID".xml '
-        "|| status=$?"
+        f'assay-tests {lane}/{_TEST_RUN}/tests-"$SLURM_JOB_ID".xml || status=$?'
     )
     # What the memory-per-PET checks measured is kept at the evaluation: the
     # effective config the run wrote carries the pattern to submit-tests.

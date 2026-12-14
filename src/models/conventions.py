@@ -83,23 +83,32 @@ class Conventions(StrictModel):
     test_ledger: str = Field(
         "tests.yaml",
         description=(
-            "The test ledger at a tests root: the latest run of an application's "
-            "own tests — its Slurm job when there is one, its provenance, and, "
-            "once evaluated, the verdict and the counts"
+            "The test ledger in a test run's directory "
+            "(runs/<graph run id>/tests/…/<test run id>/): the run of an "
+            "application's own tests — its graph run, its Slurm job when there "
+            "is one, its provenance, and, once evaluated, the verdict and the counts"
+        ),
+    )
+    test_run_benchmark: str = Field(
+        "benchmark.csv",
+        description=(
+            "A test run's own benchmark row, in its directory beside the ledger "
+            "(the tests root's benchmarks.csv keeps every run's)"
         ),
     )
     tests_dirname: str = Field(
         "tests",
         description=(
-            "Under the run root: one directory per application holding what its "
-            "own test runs leave (<root_dir>/tests/<application>/) — the output, "
-            "the junit report, the test ledger, the benchmark rows"
+            "One directory per application's own tests: under the run root "
+            "([<toolchain>/]tests/<application>/, the tests root: the benchmark "
+            "history) and under a graph run (runs/<id>/tests/…/<test run id>/: "
+            "each test run's files)"
         ),
     )
     tests_stem: str = Field(
         "tests",
         description=(
-            "Stem of a test run's output and junit report in a tests root: "
+            "Stem of a test run's output and junit report in its directory: "
             "tests.out / tests.xml in place, tests-<job id>.out / .xml for a Slurm job"
         ),
     )

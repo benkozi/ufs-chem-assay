@@ -637,7 +637,7 @@ and exits with watch's status; every `run` writes its transcript to
 `<root_dir>/runs/<run id>/logs/assay-run.log`. The newest run is the last
 directory under `runs/` (ULIDs sort by time), or the `run_id` in
 `<root_dir>/graph.json`. Harness commands that a stage script calls
-(`submit-tests`, `evaluate-tests`, `prepare-wm-rt`) carry `--run-id <run
+(`submit-tests`, `begin-tests`, `evaluate-tests`, `prepare-wm-rt`) carry `--run-id <run
 id>`, so they read their own run's effective config even after a later
 `run` has moved the pointer; typed by hand without it, they read the
 current run's. A toolchain cannot be named `runs`.
@@ -745,17 +745,38 @@ each MPI test starts its own ranks — writing a junit report, bracketed
 by `tic`/`toc` and followed by `report-mem` like a driver job. The stage
 script submits it with `ufs-chem-assay submit-tests` and returns at once:
 nothing waits on the queue, and the data and harness stages go on while
-the tests run. `submit-tests` records the job in the tests root,
-`<root_dir>/tests/<application>/tests.yaml` (the test ledger: the job,
-who submitted it, what build it ran against, and later the verdict),
-refuses a second submission while one is queued (`--resubmit` cancels
+the tests run.
+
+**Each test run has its own directory**, under the graph run that
+started it:
+`<root_dir>/runs/<graph run id>/tests/[<toolchain>/]<application>[/<build>]/<test run id>/`.
+It holds the test ledger `tests.yaml` (the job, who submitted it, what
+build it ran against, the graph run, and later the verdict), the
+output and junit report (`tests-<job id>.out` and `.xml` for a Slurm
+job, `tests.out` and `tests.xml` for a run in place) and the run's own
+benchmark row (`benchmark.csv`). A new run never overwrites an earlier
+one. The tests root `<root_dir>[/<toolchain>]/tests/<application>[/<build>]`
+keeps the history of every run's rows, `benchmarks.csv`. The graph's
+test node names the run its latest start made (`test_run_id` in
+`graph.json`); `watch`, `report`, `evaluate-tests` and `transfer` find
+the run from it, a test node carried over from an earlier graph run
+included.
+
+`submit-tests` mints the test run id, submits the job with its output
+in the run's directory and the id exported to it (`ASSAY_TEST_RUN_ID`,
+with `ASSAY_GRAPH_RUN_ID`), writes the ledger, refuses a second
+submission while the lane's latest run is queued (`--resubmit` cancels
 and submits again), and evaluates a finished run nobody evaluated before
-replacing it. The job's files carry its id (`tests-<job id>.out`,
-`tests-<job id>.xml`), so a resubmission overwrites nothing. Under
-**native** and **docker** the stage runs the command in place — behind
-`harness.launcher` natively, in the application's image under docker —
-tees it to `tests.out`, then calls `ufs-chem-assay evaluate-tests` and
-exits with the tests' status. `tests.labels`, `tests.filter` and
+starting the next. Under **native** and **docker** the stage first calls
+`ufs-chem-assay begin-tests`, which starts the test run (the scheduler
+has minted its id and exported it; by hand a new one is minted and
+named on the graph's test node) and prints its directory. The stage
+then runs the command in place — behind `harness.launcher` natively, in
+the application's image under docker (the lane's directory mounted at
+`/assay-tests`) — tees it to the run's `tests.out`, then calls
+`ufs-chem-assay evaluate-tests --test-run-id <id>` and exits with the
+tests' status. By hand, `evaluate-tests` without `--test-run-id`
+evaluates the run the lane's test node names. `tests.labels`, `tests.filter` and
 `tests.parallel` are `ctest -L` (a regex over the tests' labels, e.g.
 `'^(ci|c96)$'`), `ctest -R` and `ctest -j`. For CECE the tests need a Debug build with
 ESMF and `all` among the targets (above); `config/ursa.yaml` ships with
@@ -812,8 +833,9 @@ an evaluated run other than this one: the root was not fresh, so
 whatever an earlier run left in the checkout and the build tree (run
 directories, logs a program appends to) was there for this one too.
 
-`cancel --tests-root
-<root_dir>/tests/<application>` scancels a queued test job.
+`cancel --test-run
+<root_dir>/runs/<graph run id>/tests/<application>/<test run id>` scancels
+a queued test job.
 
 An application whose test command runs more than one test runner writes
 one junit report per runner, the further ones beside the first as
@@ -942,7 +964,8 @@ builds under the docker runtime.
   and temporary untracked `tests/tests/__assay_*` wrappers for `test_vars`
   overrides such as `THRD`), evaluates `RegressionTests_<platform>.log` and
   `sacct` (routing Gaea C7 compile/test jobs to `-M es` and `-M c7`) into
-  standard `tests.xml`, `tests.yaml`, and `benchmarks.csv`, and stages curated
+  standard `tests.xml`, `tests.yaml` and `benchmark.csv` in the test run's
+  directory (and a row in the tests root's `benchmarks.csv`), and stages curated
   text artifacts under `<tests_root>/wm-artifacts/` for `ufs-chem-assay
   transfer`. Supports sweepable variants via `builds:` (`compile_args`,
   `test_vars`, `test_env`, `keep_rundir` / `-k`, `create_baseline` / `-c`,
@@ -1296,7 +1319,8 @@ applications:
 | | No `builds:` | Variant `<v>` |
 |---|---|---|
 | Build directory | `<checkout>/build` | `<checkout>/build-<v>` |
-| Tests root | `<root>[/<toolchain>]/tests/<app>` | `<root>[/<toolchain>]/tests/<app>/<v>` |
+| Tests root (`benchmarks.csv`) | `<root>[/<toolchain>]/tests/<app>` | `<root>[/<toolchain>]/tests/<app>/<v>` |
+| Test runs | `<root>/runs/<id>/tests/[<toolchain>/]<app>/<test run>` | `<root>/runs/<id>/tests/[<toolchain>/]<app>/<v>/<test run>` |
 | Build and test scripts | `02-build-<app>[-<toolchain>].sh` | `02-build-<app>[-<toolchain>]-<v>.sh`, the same for `04-test-…` |
 | Labels | `tests <app>[/<toolchain>]` | `tests <app>[/<toolchain>]/<v>` |
 
@@ -1307,7 +1331,7 @@ order. `--build NAME [NAME ...]` (or `all`) on `run`, `watch` and
 without `builds:` keeps its one build either way, and a name no selected
 application has is an error on all three. `run` records the selection
 (`selected_builds`, empty for every variant) for `watch` and `report`;
-`submit-tests` and `evaluate-tests` take `--build` the way they take
+`submit-tests`, `begin-tests` and `evaluate-tests` take `--build` the way they take
 `--toolchain`. An application with variants takes no data or harness
 stage yet: a driver session runs against one build, and a run config
 cannot name which. Without `builds:` nothing about a run changes.
@@ -1358,7 +1382,7 @@ is a convenience for watching, not a requirement. `ufs-chem-assay cancel
 --root-dir=<root>` cancels every live Slurm job and same-host local
 worker tracked in `graph.json`; `ufs-chem-assay cancel
 --output-root=<session root>` scancels a session's jobs still in the
-queue, `cancel --tests-root=<tests root>` cancels a queued test job, and
+queue, `cancel --test-run=<test run directory>` cancels a queued test job, and
 `clean_root` refuses to remove a root whose ledger lists queued jobs,
 naming that command.
 
@@ -1401,7 +1425,7 @@ a root.
 **A transfer, on another machine.** `report --transfer <payload>` is the
 report of a transfer payload where it is: the `.zip` `transfer` wrote
 (read in place) or the directory it unzips to. It is made now, from the
-payload's own task graph (`graph.json`) and tests roots, so a payload written by an
+payload's own task graph (`graph.json`), the test runs its test nodes name and the tests roots, so a payload written by an
 older harness is read with today's report; every path those records
 hold is the remote root's, and each file is read by its name where the
 payload keeps it. Under each test run it adds what the run ran against
@@ -1837,8 +1861,10 @@ mount's `flock` option). Review the diff and commit it, as with baseline
 ULIDs and input digests.
 
 An application's own test runs are benchmarked as whole runs: every
-evaluated run appends one row to `<root_dir>/tests/<application>/benchmarks.csv`
-(a `TestBenchmarkRow`: the run's id, `application`, `toolchain`,
+evaluated run appends one row to `<root_dir>/tests/<application>/benchmarks.csv`,
+and the same row to its own directory's `benchmark.csv`
+(a `TestBenchmarkRow`: the run's id, `graph_run_id` (the graph run that
+started it), `application`, `toolchain`,
 `build` (the build variant; empty for an application without `builds:`),
 `platform`, `runtime`, `modulefile`, `build_type`, `cmake_args`,
 `application_commit`, the harness's identity, the Slurm job and its
@@ -1855,11 +1881,11 @@ appends those rows to the committed per-application file,
 `src/tests/config/<application>/tests-benchmarks.csv`, skipping runs
 already there; `record-benchmarks --transfer <payload>` does it for every
 tests root of one transfer `transfer` wrote (its `.zip`, read in place, or
-the directory it unzips to) ([ops/](ops/README.md)). A tests root's file from before a column was added (`build`, then `failed_tests`) still
+the directory it unzips to) ([ops/](ops/README.md)). A tests root's file from before a column was added (`build`, then `failed_tests`, then `graph_run_id`) still
 reads (the cells empty); the next evaluation there rewrites it with the
 current header, its rows kept, and says so. A row recorded from such a
 file has no names: they are not read back out of the junit reports. A regression shows in the whole-run numbers; the run's
-junit report in the tests root has the individual tests.
+junit report in its directory has the individual tests.
 
 ## Environment variables
 

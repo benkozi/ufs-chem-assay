@@ -450,11 +450,12 @@ def test_transfer_packages_wm_artifacts_and_report_reads_them_off_cluster(
     from applications.ufs_weather_model.evaluate import evaluate_wm_run
     from tests.ufs_chem_assay.applications.test_ufs_weather_model_evaluate import (
         _acct,
+        _begun,
         _populate_wm_tree,
     )
 
     root_dir = tmp_path / "root"
-    _populate_wm_tree(root_dir)
+    _checkout, tests_root, _ = _populate_wm_tree(root_dir)
     (tmp_path / "transfer").mkdir()
 
     cfg_data: dict[str, object] = {
@@ -486,6 +487,10 @@ def test_transfer_packages_wm_artifacts_and_report_reads_them_off_cluster(
         "applications.ufs_weather_model.evaluate.slurm_accounting",
         side_effect=fake_acct,
     )
+    # By hand after `run --dry-run`: the run begin-tests starts is named on
+    # the dry-run graph's test node, which is how evaluate-tests and the
+    # report find it.
+    run_dir = _begun(root_dir, tests_root)
     assert (
         main(
             [
@@ -521,9 +526,19 @@ def test_transfer_packages_wm_artifacts_and_report_reads_them_off_cluster(
         in members
     )
     assert not any(m.endswith(".nc") for m in members)
+    # The test run's own directory, under its graph run.
+    own = run_dir.relative_to(root_dir).as_posix()
+    assert f"{own}/tests.yaml" in members
+    assert f"{own}/benchmark.csv" in members
 
     # Off-cluster report --transfer reads the packaged WM root cleanly
-    assert main(["report", "--transfer", str(archive)]) == 0
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert main(["report", "--transfer", str(archive)]) == 0
+    assert any(
+        m.startswith(f"tests ufs-weather-model/oneapi  run {run_dir.name} ")
+        for m in (r.getMessage() for r in caplog.records)
+    )
 
 
 @pytest.mark.usefixtures("root")

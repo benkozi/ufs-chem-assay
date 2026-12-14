@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from applications.base import Stage
 from applications.registry import get_application
 from platforms import Runtime
-from tests.ufs_chem_assay.run_configs import write_effective
+from tests.ufs_chem_assay.run_configs import load_run_config, write_effective
 
 SAMPLE_RT_CONF = """\
 # Sample rt.conf excerpt
@@ -224,7 +224,6 @@ def _wm_run_config(tmp_path: Path, **wm_overrides: object) -> Path:
 def test_self_scheduled_test_stage_renders_local_rt_sh_under_slurm(
     tmp_path: Path,
 ) -> None:
-    from cli.run_config import RunConfig
     from cli.selectors import toolchain_configs
     from cli.stages import render_stage
 
@@ -237,7 +236,7 @@ def test_self_scheduled_test_stage_renders_local_rt_sh_under_slurm(
         test_vars={"THRD": "2"},
         rundir_root=str(tmp_path / "rundirs"),
     )
-    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    config = load_run_config(cfg_path)
     (oneapi,) = toolchain_configs(config, ["oneapi"])
     app = get_application("ufs-weather-model")
 
@@ -265,11 +264,20 @@ def test_self_scheduled_test_stage_renders_local_rt_sh_under_slurm(
     )
     rt_idx = next(i for i, line in enumerate(lines) if "./rt.sh" in line)
     assert rm_idx < rt_idx
+    # The test run starts before rt.sh (begin-tests: its directory under the
+    # graph run), rt.sh's output is teed there, and evaluate-tests names it.
+    begin = next(i for i, line in enumerate(lines) if "begin-tests " in line)
+    assert lines[begin].startswith('TEST_RUN_DIR="$(uv run --no-sync ufs-chem-assay ')
+    assert begin < rt_idx
+    assert lines[rt_idx].endswith('| tee -a "$TEST_RUN_DIR"/tests.out || status=$?')
+    assert any(
+        "evaluate-tests " in line and '--test-run-id "$TEST_RUN_ID"' in line
+        for line in lines[rt_idx:]
+    )
 
 
 def test_prepare_wm_rt_subcommand_writes_rt_conf_and_wrappers(tmp_path: Path) -> None:
     from cli.main import main
-    from cli.run_config import RunConfig
 
     cfg_path = _wm_run_config(
         tmp_path,
@@ -280,7 +288,7 @@ def test_prepare_wm_rt_subcommand_writes_rt_conf_and_wrappers(tmp_path: Path) ->
             }
         },
     )
-    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    config = load_run_config(cfg_path)
     write_effective(tmp_path, config)
 
     checkout = tmp_path / "oneapi" / "ufs-weather-model"
@@ -316,7 +324,6 @@ def test_graph_marks_self_scheduled_test_local_and_chains_variants(
     tmp_path: Path,
 ) -> None:
     from cli.graph import NodeKind, build_task_graph
-    from cli.run_config import RunConfig
     from cli.selectors import toolchain_configs
 
     cfg_path = _wm_run_config(
@@ -329,7 +336,7 @@ def test_graph_marks_self_scheduled_test_local_and_chains_variants(
             },
         },
     )
-    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    config = load_run_config(cfg_path)
     builds = toolchain_configs(config, ["oneapi"])
     app = get_application("ufs-weather-model")
 
@@ -361,7 +368,6 @@ def test_graph_marks_self_scheduled_test_local_and_chains_variants(
 
 def test_baseline_and_keep_rundir_flags_validate_and_render(tmp_path: Path) -> None:
     from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
-    from cli.run_config import RunConfig
     from cli.selectors import toolchain_configs
     from cli.stages import render_stage
 
@@ -395,9 +401,8 @@ def test_baseline_and_keep_rundir_flags_validate_and_render(tmp_path: Path) -> N
     app = get_application("ufs-weather-model")
 
     # -c (create_baseline) with -k (keep_rundir)
-    cfg_c = RunConfig.from_yaml(
-        _wm_run_config(tmp_path, create_baseline=True, keep_rundir=True),
-        resolve_application=get_application,
+    cfg_c = load_run_config(
+        _wm_run_config(tmp_path, create_baseline=True, keep_rundir=True)
     )
     (tc_c,) = toolchain_configs(cfg_c, ["oneapi"])
     text_c = render_stage(Stage.TEST, tc_c, app).text
@@ -406,9 +411,8 @@ def test_baseline_and_keep_rundir_flags_validate_and_render(tmp_path: Path) -> N
     assert " -m" not in text_c
 
     # -m (compare_new_baseline) with keep_rundir=False
-    cfg_m = RunConfig.from_yaml(
-        _wm_run_config(tmp_path, compare_new_baseline=True, keep_rundir=False),
-        resolve_application=get_application,
+    cfg_m = load_run_config(
+        _wm_run_config(tmp_path, compare_new_baseline=True, keep_rundir=False)
     )
     (tc_m,) = toolchain_configs(cfg_m, ["oneapi"])
     text_m = render_stage(Stage.TEST, tc_m, app).text
@@ -436,14 +440,13 @@ def test_self_scheduled_test_stage_trap_quotes_paths_with_spaces(
 ) -> None:
     import subprocess
 
-    from cli.run_config import RunConfig
     from cli.selectors import toolchain_configs
     from cli.stages import render_stage
 
     run_root = tmp_path / "run root"
     run_root.mkdir()
     cfg_path = _wm_run_config(run_root)
-    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    config = load_run_config(cfg_path)
     (oneapi,) = toolchain_configs(config, ["oneapi"])
     app = get_application("ufs-weather-model")
 
@@ -476,7 +479,6 @@ def test_prepare_wm_rt_rejects_unrecognized_toolchain_compiler(
     import yaml
 
     from cli.main import main
-    from cli.run_config import RunConfig
 
     data: dict[str, object] = {
         "platform": "ursa",
@@ -494,7 +496,7 @@ def test_prepare_wm_rt_rejects_unrecognized_toolchain_compiler(
     }
     cfg_path = tmp_path / "wm-custom-tc.yaml"
     cfg_path.write_text(yaml.safe_dump(data, sort_keys=False))
-    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    config = load_run_config(cfg_path)
     write_effective(tmp_path, config)
 
     checkout = tmp_path / "oneapi-dev" / "ufs-weather-model"
@@ -546,12 +548,11 @@ def test_only_the_source_stage_is_the_adapters(tmp_path: Path) -> None:
 
 
 def test_compile_only_passes_o_to_rt_sh(tmp_path: Path) -> None:
-    from cli.run_config import RunConfig
     from cli.selectors import toolchain_configs
     from cli.stages import render_stage
 
     cfg_path = _wm_run_config(tmp_path, compile_only=True)
-    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    config = load_run_config(cfg_path)
     (oneapi,) = toolchain_configs(config, ["oneapi"])
     script = render_stage(Stage.TEST, oneapi, get_application("ufs-weather-model"))
     (rt_line,) = [line for line in script.text.splitlines() if "./rt.sh" in line]
@@ -585,8 +586,9 @@ def test_applications_without_their_own_test_stage_render_no_self_scheduled_line
         config,
         config.applications["cece"],
         tests_root=tmp_path / "tests",
-        out=tmp_path / "tests.out",
+        out='"$TEST_RUN_DIR"/tests.out',
         selection="--application cece",
+        test_run='--test-run-id "$TEST_RUN_ID"',
         account=None,
         harness_command=lambda args: [args],
     )

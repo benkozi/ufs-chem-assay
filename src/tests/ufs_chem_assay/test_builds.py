@@ -324,7 +324,8 @@ def test_run_renders_one_source_and_a_build_and_test_per_variant(
     )
     job = (scripts / "04-test-catchem-oneapi-musica.sbatch").read_text()
     assert "ctest --test-dir build-musica " in job
-    assert f"--output={root}/oneapi/tests/catchem/musica/tests-%j.out" in job
+    lane = current_layout(root).run_dir / "tests/oneapi/catchem/musica"
+    assert f"--output={lane}/tests-%j.out" in job
     assert "#SBATCH -c 4" in job
     assert "#SBATCH --time=9" in job
     # The effective config records the selection for watch and report:
@@ -481,7 +482,13 @@ def test_submit_tests_finds_the_variants_job(
     ]
     assert main([*args, "--build=musica"]) == 0
     kwargs = submit.call_args.kwargs
-    assert submit.call_args.args[0] == root / "oneapi" / "tests" / "catchem" / "musica"
+    test_run, tests_root = submit.call_args.args
+    # The variant's test run under the graph run; its rows' history in the
+    # variant's tests root.
+    assert test_run.run_dir.parent == (
+        current_layout(root).run_dir / "tests" / "oneapi" / "catchem" / "musica"
+    )
+    assert tests_root == root / "oneapi" / "tests" / "catchem" / "musica"
     assert kwargs["script"] == (
         current_layout(root).scripts_dir / "04-test-catchem-oneapi-musica.sbatch"
     )
@@ -563,18 +570,34 @@ def test_evaluate_tests_records_the_variant_of_a_run_in_place(
         == 0
     )
     record = mocker.patch("apptests.record_local")
+    args = [
+        "--root-dir=" + str(root),
+        "--application=catchem",
+        "--toolchain=oneapi",
+        "--build=compute",
+    ]
+    assert main(["begin-tests", *args]) == 0
+    (test_run,) = record.call_args.args
+    lane = current_layout(root).run_dir / "tests" / "oneapi" / "catchem" / "compute"
+    assert test_run.run_dir.parent == lane
+    assert record.call_args.kwargs["build"] == "compute"
     evaluate = mocker.patch("apptests.evaluate")
     evaluate.return_value.tests = None
     evaluate.return_value.exit_status = 0
-    args = [
-        "evaluate-tests",
-        f"--root-dir={root}",
-        "--application=catchem",
-        "--toolchain=oneapi",
-    ]
-    assert main([*args, "--build=compute", "--exit-status=0"]) == 0
-    assert record.call_args.args[0] == root / "oneapi" / "tests" / "catchem" / "compute"
-    assert record.call_args.kwargs["build"] == "compute"
+    assert (
+        main(
+            [
+                "evaluate-tests",
+                *args,
+                f"--test-run-id={test_run.test_run_id}",
+                "--exit-status=0",
+            ]
+        )
+        == 0
+    )
+    run_dir, tests_root = evaluate.call_args.args
+    assert run_dir == test_run.run_dir
+    assert tests_root == root / "oneapi" / "tests" / "catchem" / "compute"
 
 
 # ── a failure stops only what depends on it ──────────────────────────────

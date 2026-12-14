@@ -62,7 +62,36 @@ class RunLayout(StrictModel):
         """The `run` transcript: one per graph run."""
         return self.logs_dir / CONVENTIONS.run_transcript
 
+    def tests_lane_dir(
+        self, toolchain: str | None, application: str, build: str | None
+    ) -> Path:
+        """Where the run's test runs of one lane go:
+        <run dir>/tests/[<toolchain>/]<application>[/<build>]/."""
+        lane = self.run_dir / CONVENTIONS.tests_dirname
+        for part in (toolchain, application, build):
+            if part is not None:
+                lane = lane / part
+        return lane
+
+    def test_run_dir(
+        self,
+        toolchain: str | None,
+        application: str,
+        build: str | None,
+        test_run_id: str,
+    ) -> Path:
+        """One test run's directory: its ledger, output, junit reports and
+        benchmark row, under the lane's directory by its own id."""
+        if not _RUN_ID.fullmatch(test_run_id):
+            raise ValueError(
+                f"test run id {test_run_id!r} is not a plain directory name"
+            )
+        return self.tests_lane_dir(toolchain, application, build) / test_run_id
+
 
 # The environment variable a stage script's process carries: the graph run
 # that started it (a driver session records it in its run.yaml).
 GRAPH_RUN_ID_ENV = CONVENTIONS.env_var("GRAPH_RUN_ID")
+# A test stage's process (and its Slurm job): the test run it is, minted by
+# the scheduler when it starts the test node (apptests exports the same).
+TEST_RUN_ID_ENV = CONVENTIONS.env_var("TEST_RUN_ID")

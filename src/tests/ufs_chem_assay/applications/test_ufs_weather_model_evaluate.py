@@ -4,6 +4,9 @@ staging, and evaluate-tests CLI integration."""
 
 from __future__ import annotations
 
+import contextlib
+import io
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -75,6 +78,34 @@ def _acct(
         state=state,
         exit_code=exit_code,
     )
+
+
+def _begun(root: Path, tests_root: Path) -> Path:
+    """What the rendered stage does before rt.sh: `begin-tests` starts the
+    test run (its directory, under the graph run, is printed); rt.sh's output
+    is then in the run's directory (here: the one _populate_wm_tree left in
+    the tests root)."""
+    from cli.main import main
+    from cli.sessions import current_layout
+
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        assert (
+            main(
+                [
+                    "begin-tests",
+                    f"--root-dir={root}",
+                    "--application=ufs-weather-model",
+                    "--toolchain=oneapi",
+                ]
+            )
+            == 0
+        )
+    run_dir = Path(printed.getvalue().strip())
+    lane = current_layout(root).run_dir / "tests" / "oneapi" / "ufs-weather-model"
+    assert run_dir.parent == lane
+    shutil.copy(tests_root / "tests.out", run_dir / "tests.out")
+    return run_dir
 
 
 def _populate_wm_tree(
@@ -172,6 +203,7 @@ def test_evaluate_wm_run_passing_writes_junit_accounting_and_curated_artifacts(
     result = evaluate_wm_run(
         checkout=checkout,
         tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
         exit_status=0,
@@ -243,6 +275,7 @@ def test_evaluate_wm_run_routes_gaea_c7_sacct_to_es_and_c7_clusters(
     result = evaluate_wm_run(
         checkout=checkout,
         tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.GAEA_C7,
         section=section,
         exit_status=0,
@@ -278,6 +311,7 @@ def test_evaluate_wm_run_catches_baseline_failure_even_when_rt_exits_zero(
     result = evaluate_wm_run(
         checkout=checkout,
         tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
         exit_status=0,
@@ -331,6 +365,7 @@ def test_evaluate_tests_cli_handles_self_scheduled_wm_under_slurm(
         fake_slurm_acct,
     )
 
+    run_dir = _begun(tmp_path, tests_root)
     rc = main(
         [
             "evaluate-tests",
@@ -340,12 +375,15 @@ def test_evaluate_tests_cli_handles_self_scheduled_wm_under_slurm(
             "ufs-weather-model",
             "--toolchain",
             "oneapi",
+            "--test-run-id",
+            run_dir.name,
             "--exit-status",
             "0",
         ]
     )
     assert rc == 0
-    ledger = read_test_ledger(tests_root)
+    ledger = read_test_ledger(run_dir)
+    assert (run_dir / "tests.xml").is_file()  # the junit is the run's
     assert ledger.exit_status == 0
     assert ledger.tests is not None
     assert ledger.tests.passed == 2
@@ -401,6 +439,7 @@ def test_evaluate_wm_run_skip_baseline_reads_weekly_log_over_stale_standard(
     result = evaluate_wm_run(
         checkout=checkout,
         tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
         exit_status=0,
@@ -436,6 +475,7 @@ def test_evaluate_wm_run_skip_baseline_missing_weekly_log_does_not_fallback(
     result = evaluate_wm_run(
         checkout=checkout,
         tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
         exit_status=0,
@@ -469,6 +509,7 @@ def test_evaluate_wm_run_rollup_preserves_first_non_completed_state(
     result = evaluate_wm_run(
         checkout=checkout,
         tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
         exit_status=0,
@@ -512,6 +553,7 @@ def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
     result = evaluate_wm_run(
         checkout=checkout,
         tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.GAEA_C7,
         section=section,
         exit_status=1,
@@ -536,6 +578,7 @@ def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
     result_fb = evaluate_wm_run(
         checkout=checkout,
         tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.GAEA_C7,
         section=non_compile_only,
         exit_status=1,
@@ -653,6 +696,7 @@ def test_without_accounting_the_rollup_comes_from_rt_sh_reported_memory(
     result = evaluate_wm_run(
         checkout=checkout,
         tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=UfsWeatherModelRunSection(
             git_url="https://github.com/benkozi/ufs-weather-model.git",
@@ -716,6 +760,7 @@ def test_evaluate_tests_exits_with_a_failed_self_scheduled_runs_status(
         "applications.ufs_weather_model.evaluate.slurm_accounting",
         _completed,
     )
+    run_dir = _begun(tmp_path, tests_root)
     rc = main(
         [
             "evaluate-tests",
@@ -725,12 +770,13 @@ def test_evaluate_tests_exits_with_a_failed_self_scheduled_runs_status(
             "ufs-weather-model",
             "--toolchain",
             "oneapi",
+            f"--test-run-id={run_dir.name}",
             "--exit-status",
             "0",
         ]
     )
     assert rc == 1
-    assert read_test_ledger(tests_root).exit_status == 1
+    assert read_test_ledger(run_dir).exit_status == 1
 
 
 def test_evaluate_tests_uploads_under_the_ledgers_run_id(
@@ -776,10 +822,13 @@ def test_evaluate_tests_uploads_under_the_ledgers_run_id(
         "--toolchain=oneapi",
         "--exit-status=0",
     ]
-    assert main([*argv, "--dry-run"]) == 0
+    first = _begun(tmp_path, tests_root)
+    assert main([*argv, f"--test-run-id={first.name}", "--dry-run"]) == 0
     kwargs = spy.call_args.kwargs
     assert kwargs["dry_run"] is True
-    assert kwargs["run_id"] == read_test_ledger(tests_root).run_id
-    assert main(argv) == 0
+    assert kwargs["run_id"] == read_test_ledger(first).run_id == first.name
+    assert kwargs["run_dir"] == first
+    second = _begun(tmp_path, tests_root)
+    assert main([*argv, f"--test-run-id={second.name}"]) == 0
     assert spy.call_args.kwargs["dry_run"] is False
-    assert spy.call_args.kwargs["run_id"] == read_test_ledger(tests_root).run_id
+    assert spy.call_args.kwargs["run_id"] == read_test_ledger(second).run_id

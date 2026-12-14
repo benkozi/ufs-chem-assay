@@ -167,6 +167,13 @@ class GraphNode(StrictModel):
     run_id: str = Field(
         description="ULID of the `run` invocation that created this node"
     )
+    test_run_id: str | None = Field(
+        default=None,
+        description=(
+            "A test node: the ULID of the test run its latest start made "
+            "(runs/<run_id>/tests/…/<test_run_id>/); null before it starts"
+        ),
+    )
 
 
 class TaskGraph(StrictModel):

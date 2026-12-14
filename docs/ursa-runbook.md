@@ -152,15 +152,16 @@ uv run ufs-chem-assay report --only tests
 
 The test stage submits one job — `04-test-cece.sbatch`: `ctest` directly
 on a compute node, each MPI test launching its own ranks — and returns;
-`$ROOT/tests/cece/` then holds `tests.yaml` (the test ledger), the job's
-`tests-<job id>.out` and junit report, and `benchmarks.csv` (one row per
-evaluated run). By hand, `ctest --test-dir $ROOT/CECE/build
+the test run's own directory, `$ROOT/runs/<run id>/tests/cece/<test run
+id>/`, then holds `tests.yaml` (the test ledger), the job's
+`tests-<job id>.out` and junit report, and its row `benchmark.csv`;
+`$ROOT/tests/cece/benchmarks.csv` has one row per evaluated run. By hand, `ctest --test-dir $ROOT/CECE/build
 --output-on-failure` inside an allocation, with the modules loaded, is
 the same suite. Two things to know: this replaces the Release build in
 `$ROOT/CECE/build` with a Debug one, so rebuild (section 4) before the
 driver sessions if their timings matter — the benchmark rows record the
-build type either way — and `ufs-chem-assay cancel --tests-root
-$ROOT/tests/cece` scancels a queued test job.
+build type either way — and `ufs-chem-assay cancel --test-run
+<test run directory>` scancels a queued test job.
 
 ## 5. Data
 

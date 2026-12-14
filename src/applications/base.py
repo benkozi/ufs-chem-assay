@@ -1123,13 +1123,18 @@ class Application(ABC):
         section: ApplicationRunSection,
         *,
         tests_root: Path,
-        out: Path,
+        out: str,
         selection: str,
+        test_run: str,
         account: str | None,
         harness_command: Callable[[str], list[str]],
     ) -> list[str]:
         """Full login-node test-stage body for a `TestPlan(self_scheduled=True)`
-        adapter (e.g. `ufs-weather-model` driving `tests/rt.sh`). Empty by
-        default."""
-        _ = config, section, tests_root, out, selection, account, harness_command
+        adapter (e.g. `ufs-weather-model` driving `tests/rt.sh`), after the
+        lines that start the test run. `out`: the run's output file, a shell
+        word (it is under the run's directory, known when the stage runs);
+        `test_run`: the `--test-run-id ...` arguments of the run's
+        `evaluate-tests`. Empty by default."""
+        _ = config, section, tests_root, out, selection, test_run, account
+        _ = harness_command
         return []

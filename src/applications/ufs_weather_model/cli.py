@@ -373,8 +373,9 @@ def self_scheduled_test_lines(
     checkout: Path,
     *,
     tests_root: Path,
-    out: Path,
+    out: str,
     selection: str,
+    test_run: str,
     account: str | None,
     harness_command: Callable[[str], list[str]],
 ) -> list[str]:
@@ -417,13 +418,14 @@ def self_scheduled_test_lines(
         f"cd {q(checkout / 'tests')}",
         f"rm -f {q(rundir_record)} {q(checkout / 'tests' / 'run_dir')}",
         "status=0",
-        f'echo "tic: {clock}" | tee {q(out)}',
-        f"{' '.join(rt_cmd)} 2>&1 | tee -a {q(out)} || status=$?",
-        f'echo "toc: {clock}" | tee -a {q(out)}',
+        f'echo "tic: {clock}" | tee {out}',
+        f"{' '.join(rt_cmd)} 2>&1 | tee -a {out} || status=$?",
+        f'echo "toc: {clock}" | tee -a {out}',
         f"readlink -f {q(checkout / 'tests' / 'run_dir')} > {q(rundir_record)} 2>/dev/null || true",
         "eval_status=0",
         *harness_command(
-            f'evaluate-tests {selection} --exit-status "$status" || eval_status=$?'
+            f"evaluate-tests {selection} {test_run} "
+            '--exit-status "$status" || eval_status=$?'
         ),
         'if [ "$status" -ne 0 ]; then exit "$status"; fi',
         'exit "$eval_status"',

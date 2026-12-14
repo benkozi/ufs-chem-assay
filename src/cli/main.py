@@ -18,7 +18,7 @@ until every targeted node settles — reap detached local workers, poll Slurm
 once per cluster, start ready downstream nodes within concurrency caps,
 evaluate finished test jobs in-process, run resume scripts, and log the run
 report. `ufs-chem-assay cancel (--root-dir DIR | --output-root PATH |
---tests-root PATH)`: cancel every live Slurm job and same-host local worker in
+--test-run DIR)`: cancel every live Slurm job and same-host local worker in
 `graph.json`, or scancel a single session's or test run's jobs. `ufs-chem-assay
 report [--root-dir DIR | --output-root PATH | --transfer PATH] [--session NAME ...]
 [--tail N] [--write PATH] [--quiet]`: the rollup of what the graph, sessions,
@@ -26,11 +26,15 @@ and test runs left behind — from the files alone, exit 1 when anything is
 wrong (cli/run_report.py).
 
 `ufs-chem-assay submit-tests --application NAME [--root-dir DIR]
-[--resubmit]` and `evaluate-tests --application NAME [--root-dir DIR]
-[--exit-status N] [--dry-run]`: the two halves of an application's own test
-run that the rendered test stage calls — submit the test job and record it
-(slurm); turn a finished run into a verdict and a benchmark row
-(apptests.py). For ufs-weather-model, evaluate-tests also compares each kept
+[--resubmit]`, `begin-tests --application NAME [--root-dir DIR]` and
+`evaluate-tests --application NAME [--root-dir DIR] [--test-run-id ULID]
+[--exit-status N] [--dry-run]`: the halves of an application's own test run
+that the rendered test stage calls — submit the test job as a new test run
+and record it in the run's directory (slurm), or start a run made in place
+(its directory and ledger); turn a finished run into a verdict and a
+benchmark row (apptests.py). Each test run has its own directory under its
+graph run: runs/<run id>/tests/[<toolchain>/]<application>[/<build>]/<test
+run id>/. For ufs-weather-model, evaluate-tests also compares each kept
 run directory against rt.sh's baseline directory (wm-artifacts/<test>/);
 --dry-run plans that comparison's upload without making it.
 
@@ -62,6 +66,7 @@ from typing import Protocol
 
 from cli.commands import (
     Subparsers,
+    begin_tests,
     cancel,
     download_output,
     evaluate_tests,
@@ -95,6 +100,7 @@ class Command(StrEnum):
     CANCEL = "cancel"
     REPORT = "report"
     SUBMIT_TESTS = "submit-tests"
+    BEGIN_TESTS = "begin-tests"
     EVALUATE_TESTS = "evaluate-tests"
     PREPARE_WM_RT = "prepare-wm-rt"
     TRANSFER = "transfer"
@@ -124,6 +130,7 @@ COMMANDS: dict[Command, CommandModule] = {
     Command.CANCEL: cancel,
     Command.REPORT: report,
     Command.SUBMIT_TESTS: submit_tests,
+    Command.BEGIN_TESTS: begin_tests,
     Command.EVALUATE_TESTS: evaluate_tests,
     Command.PREPARE_WM_RT: prepare_wm_rt,
     Command.TRANSFER: transfer,

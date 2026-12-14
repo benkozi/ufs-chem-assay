@@ -290,7 +290,7 @@ class EarlierRun(StrictModel):
 
 
 class TestsSummary(StrictModel):
-    """One application's own test run (a tests root) as the report sees it."""
+    """One application's own test run (its lane's latest) as the report sees it."""
 
     __test__ = False  # a model, not a pytest class
 
@@ -299,7 +299,14 @@ class TestsSummary(StrictModel):
     build: str | None = Field(
         default=None, description="The build variant; None for the unnamed build"
     )
-    root: Path = Field(description="The tests root")
+    root: Path = Field(description="The tests root (the benchmark history)")
+    run_dir: Path | None = Field(
+        default=None,
+        description=(
+            "The test run's directory (runs/<graph run id>/tests/…/<test run id>/); "
+            "None when the lane's test node names no run"
+        ),
+    )
     run_id: str | None = Field(description="The test ledger's run id; None without one")
     state: SessionState = Field(
         description="Where the root stands: not submitted, not evaluated, evaluated"
@@ -1103,6 +1110,7 @@ def _stale(
 def summarize_tests(
     root: Path,
     *,
+    run_dir: Path | None,
     application: str,
     toolchain: str | None = None,
     build: str | None = None,
@@ -1113,22 +1121,24 @@ def summarize_tests(
     relocated: bool = False,
     capture: Sequence[str] = (),
 ) -> TestsSummary:
-    """One tests root classified from its files alone: the test ledger (the
-    latest run and its verdict), the run's benchmark row (wall time, Slurm
-    state), the junit report (the failed tests' names) and the last `tail`
-    lines of the output. A run that failed is one issue: TESTS_FAILED when
+    """One lane's test run classified from its files alone: the test ledger
+    in the run's directory `run_dir` (the run and its verdict; None or a
+    directory without one: no run recorded), the run's benchmark row in the
+    tests root `root` (wall time, Slurm state; the root's earlier rows are
+    the runs before it), the junit report (the failed tests' names) and the
+    last `tail` lines of the output. A run that failed is one issue: TESTS_FAILED when
     the report names failed tests, TESTS_JOB_FAILED otherwise (a job killed
     by its limit, a report never written). `lane`: the task graph's latest
     modulefiles, source, build, build-finish and test nodes of this run's
     application, toolchain and variant — naming why a run is missing, and
     flagging one older than the latest build (TESTS_STALE). `relocated`: the
-    root is a copy on another machine (a transfer), so the run's output and
+    run is a copy on another machine (a transfer), so the run's output and
     junit reports are read beside the ledger, by name, not where the ledger
     says they are. `capture`: more patterns than the run's own tests.capture,
     searched for in the junit reports now (ValueError for one that is not a
     regular expression)."""
     lane = lane or {}
-    if not path_of_test_ledger(root).is_file():
+    if run_dir is None or not path_of_test_ledger(run_dir).is_file():
         test_node = lane.get(NodeRole.TEST)
         if (
             test_node is not None
@@ -1148,8 +1158,13 @@ def summarize_tests(
                 None,
             )
             detail = (
-                f"no test run recorded ({root} has no "
-                f"{CONVENTIONS.test_ledger}): the test stage has not run"
+                (
+                    "no test run recorded (the lane's test node names none): "
+                    "the test stage has not run"
+                    if run_dir is None
+                    else f"no test run recorded ({run_dir} has no "
+                    f"{CONVENTIONS.test_ledger}): the test stage has not run"
+                )
                 if cause is None
                 else f"no test run: {cause.script} {outcome_text(cause)}"
             )
@@ -1158,6 +1173,7 @@ def summarize_tests(
             toolchain=toolchain,
             build=build,
             root=root,
+            run_dir=run_dir,
             run_id=None,
             state=SessionState.NOT_SUBMITTED,
             exit_status=None,
@@ -1171,13 +1187,14 @@ def summarize_tests(
             issues=[Issue(kind=IssueKind.NOT_SUBMITTED, detail=detail)],
         )
     try:
-        ledger = read_test_ledger(root)
+        ledger = read_test_ledger(run_dir)
     except ValueError as exc:
         return TestsSummary(
             application=application,
             toolchain=toolchain,
             build=build,
             root=root,
+            run_dir=run_dir,
             run_id=None,
             state=SessionState.NOT_EVALUATED,
             exit_status=None,
@@ -1193,8 +1210,8 @@ def summarize_tests(
     if relocated:
         ledger = ledger.model_copy(
             update={
-                "out_path": root / ledger.out_path.name,
-                "junit_path": root / ledger.junit_path.name,
+                "out_path": run_dir / ledger.out_path.name,
+                "junit_path": run_dir / ledger.junit_path.name,
             }
         )
     captured = ledger.captured
@@ -1296,6 +1313,7 @@ def summarize_tests(
         toolchain=toolchain,
         build=build,
         root=root,
+        run_dir=run_dir,
         run_id=ledger.run_id,
         state=state,
         exit_status=ledger.exit_status,

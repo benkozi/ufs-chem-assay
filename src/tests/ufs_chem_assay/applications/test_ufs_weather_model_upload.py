@@ -36,6 +36,7 @@ STAGED = [
     "nccmp/atmf000.nc_nccmp.log",
     "plots/atmf000.nc__so2.png",
 ]
+from tests.ufs_chem_assay.run_configs import make_test_run
 
 
 @pytest.fixture(autouse=True)
@@ -273,13 +274,15 @@ def test_report_prints_the_upload(
             run_id=RUN_ID,
         )
         record_local(
-            tests_root,
+            make_test_run(tests_root),
             application="ufs-weather-model",
             toolchain=None,
             provenance=PROVENANCE,
         )
-        evaluate(tests_root, exit_status=1)
-        summary = summarize_tests(tests_root, application="ufs-weather-model")
+        evaluate(tests_root, tests_root, exit_status=1)
+        summary = summarize_tests(
+            tests_root, run_dir=tests_root, application="ufs-weather-model"
+        )
         text = "\n".join(
             render(
                 RunReport(

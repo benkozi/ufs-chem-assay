@@ -36,6 +36,7 @@ from applications.base import (
     TestPlan,
     TestsSection,
 )
+from cli.layout import TEST_RUN_ID_ENV
 from cli.run_config import (
     HARNESS_ROOT,
     ResolvedSession,
@@ -817,6 +818,21 @@ def _harness_command(
     ]
 
 
+def _begin_test_run(
+    config: RunConfig, section: ApplicationRunSection, selection: str
+) -> list[str]:
+    """Start a test run made in place: `begin-tests` creates its directory
+    (under the graph run, named by the id the scheduler exported, else a new
+    one) and writes its ledger, and prints the directory, which the script
+    keeps as $TEST_RUN_DIR (and its name as $TEST_RUN_ID)."""
+    *setup, run = _harness_command(config, section, f"begin-tests {selection}")
+    return [
+        *setup,
+        f'TEST_RUN_DIR="$({run})" || exit 1',
+        'TEST_RUN_ID="$(basename "$TEST_RUN_DIR")"',
+    ]
+
+
 def _test(
     config: RunConfig, app: Application, section: ApplicationRunSection
 ) -> tuple[list[str], dict[str, str]]:
@@ -825,10 +841,15 @@ def _test(
     the test stack exists, then the launch for the runtime. slurm: one job
     (rendered beside the script as its .sbatch, the test command directly on
     the node — the test runner launches the MPI ranks itself), submitted
-    through `submit-tests`, which records it; the stage returns at once and
-    `watch` evaluates. native and docker: the command in place, its output
-    teed to the tests root between tic/toc lines, then `evaluate-tests`
-    records the verdict and the stage exits with the tests' status."""
+    through `submit-tests` (by the scheduler itself under `run`), which
+    makes the test run's directory and records the job there; the stage
+    returns at once and `watch` evaluates. native, docker and a
+    self-scheduled application: `begin-tests` starts the test run (its
+    directory and ledger), the command runs in place with its output teed
+    to the run's directory between tic/toc lines, then `evaluate-tests`
+    records the verdict and the stage exits with the tests' status. Every
+    test run has its own directory under the graph run:
+    runs/<run id>/tests/[<toolchain>/]<application>[/<build>]/<test run id>/."""
     if not tests_enabled(config, app):
         raise ValueError(
             f"applications.{app.name}.tests.enabled is false: there is no test "
@@ -836,8 +857,9 @@ def _test(
         )
     tests = section.tests
     checkout = config.checkout_dir(app)
-    tests_root = config.tests_root(app)
+    lane = config.tests_lane_dir(app)
     stem = CONVENTIONS.tests_stem
+    out = f'"$TEST_RUN_DIR"/{stem}.out'
     runtime = config.runtime
     selection = f"--root-dir {q(config.root_dir)} --application {q(app.name)}"
     if config.run_id is not None:
@@ -869,9 +891,10 @@ def _test(
         custom = app.self_scheduled_test_lines(
             config,
             section,
-            tests_root=tests_root,
-            out=tests_root / f"{stem}.out",
+            tests_root=config.tests_root(app),
+            out=out,
             selection=selection,
+            test_run='--test-run-id "$TEST_RUN_ID"',
             account=config.slurm.account if config.slurm is not None else None,
             harness_command=lambda cmd: _harness_command(config, section, cmd),
         )
@@ -879,7 +902,7 @@ def _test(
             f"{app.name}: TestPlan(self_scheduled=True) requires "
             "self_scheduled_test_lines()"
         )
-        return [guard, *custom], {}
+        return [guard, *_begin_test_run(config, section, selection), *custom], {}
     exports = {name: q(value) for name, value in tests.env.items()}
 
     if runtime is Runtime.SLURM:
@@ -896,7 +919,8 @@ def _test(
                 )
                 if part is not None
             ),
-            out_path=tests_root / f"{stem}-%j.out",
+            # submit-tests passes the test run's own --output directory.
+            out_path=lane / f"{stem}-%j.out",
             root_dir=checkout,
             minutes=tests.minutes,
             directives=sbatch_directives(
@@ -905,14 +929,16 @@ def _test(
             # submit-tests runs under `uv run`: the job inherits its venv.
             module_lines=[*HARNESS_VENV_OFF, *module_block(config, checkout, section)],
             env=exports,
-            command=plan_for(f'{q(tests_root)}/{stem}-"$SLURM_JOB_ID".xml'),
+            command=plan_for(
+                f'{q(lane)}/"${{{TEST_RUN_ID_ENV}:?set by submit-tests}}"/'
+                f'{stem}-"$SLURM_JOB_ID".xml'
+            ),
             srun_args="",
             template_text=TESTS_TEMPLATE_PATH.read_text(),
         )
         lines = [guard, *_harness_command(config, section, f"submit-tests {selection}")]
         return lines, {".sbatch": job}
 
-    out = q(tests_root / f"{stem}.out")
     if runtime is Runtime.DOCKER:
         settings = (
             app.settings_model(root_dir=checkout)
@@ -921,36 +947,41 @@ def _test(
                 root_dir=checkout, docker_image=section.docker_image
             )
         )
+        # The lane's directory mounted (its path is known now; the run's
+        # name is not until begin-tests): the report lands in the run's.
         prefix = docker_prefix(
-            settings, app.container_workdir, output_mount=(tests_root, _TESTS_MOUNT)
+            settings, app.container_workdir, output_mount=(lane, _TESTS_MOUNT)
         )
         inside = [f"{name}={value}" for name, value in exports.items()]
         command = " ".join(
             [
                 *(q(part) for part in prefix),
                 *(["env", *inside] if inside else []),
-                plan_for(q(_TESTS_MOUNT / f"{stem}.xml")),
+                plan_for(f'{q(_TESTS_MOUNT)}/"$TEST_RUN_ID"/{stem}.xml'),
             ]
         )
-        setup = [f"mkdir -p {q(tests_root)}"]
+        setup: list[str] = []
     else:
         launcher = f"{config.harness.launcher} " if config.harness.launcher else ""
-        command = f"{launcher}{plan_for(q(tests_root / f'{stem}.xml'))}"
+        command = launcher + plan_for(f'"$TEST_RUN_DIR"/{stem}.xml')
         setup = [
-            f"mkdir -p {q(tests_root)}",
             *module_block(config, checkout, section),
             *(f"export {name}={value}" for name, value in exports.items()),
             f"cd {q(checkout)}",
         ]
     lines = [
         guard,
+        *_begin_test_run(config, section, selection),
         *setup,
         "status=0",
         f'echo "tic: {_CLOCK}" | tee {out}',
         f"{command} 2>&1 | tee -a {out} || status=$?",
         f'echo "toc: {_CLOCK}" | tee -a {out}',
         *_harness_command(
-            config, section, f'evaluate-tests {selection} --exit-status "$status"'
+            config,
+            section,
+            f'evaluate-tests {selection} --test-run-id "$TEST_RUN_ID" '
+            '--exit-status "$status"',
         ),
         'exit "$status"',
     ]

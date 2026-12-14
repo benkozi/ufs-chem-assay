@@ -339,14 +339,14 @@ def _cluster_for(platform: Platform, role: Literal["compile", "test"]) -> str | 
 
 
 def _collect_jobs(
-    tests_root: Path,
+    run_dir: Path,
     platform: Platform,
     compile_count: int,
     accounting_fn: AccountingFn,
     *,
     compile_only: bool = False,
 ) -> tuple[list[WmJobAccounting], SlurmAccounting | None]:
-    out_path = tests_root / f"{CONVENTIONS.tests_stem}.out"
+    out_path = run_dir / f"{CONVENTIONS.tests_stem}.out"
     out_text = out_path.read_text(errors="replace") if out_path.is_file() else ""
     job_ids = list(
         dict.fromkeys(re.findall(WM_EVAL_CONVENTIONS.job_id_pattern, out_text))
@@ -597,6 +597,7 @@ class WmRunEvaluator:
         *,
         checkout: Path,
         tests_root: Path,
+        run_dir: Path,
         platform: Platform,
         section: UfsWeatherModelRunSection,
         exit_status: int,
@@ -605,6 +606,7 @@ class WmRunEvaluator:
         dry_run: bool = False,
     ) -> None:
         self._run_id = run_id
+        self._run_dir = run_dir
         self._dry_run = dry_run
         self._checkout = checkout
         self._tests_root = tests_root
@@ -736,7 +738,7 @@ class WmRunEvaluator:
         self, compile_ids: list[str], tests: list[WmTargetVerdict]
     ) -> tuple[list[WmJobAccounting], SlurmAccounting | None]:
         jobs, rollup = _collect_jobs(
-            self._tests_root,
+            self._run_dir,
             self._platform,
             len(compile_ids),
             self._accounting_fn,
@@ -1037,7 +1039,7 @@ class WmRunEvaluator:
         )
         evaluated_status = 0 if all_passed else (self._exit_status or 1)
 
-        junit_path = self._tests_root / f"{CONVENTIONS.tests_stem}.xml"
+        junit_path = self._run_dir / f"{CONVENTIONS.tests_stem}.xml"
         _write_junit(
             junit_path, compiles, tests, self._checkout, self._rundir, self._machine
         )
@@ -1064,6 +1066,7 @@ def evaluate_wm_run(
     *,
     checkout: Path,
     tests_root: Path,
+    run_dir: Path,
     platform: Platform,
     section: UfsWeatherModelRunSection,
     exit_status: int,
@@ -1071,15 +1074,17 @@ def evaluate_wm_run(
     run_id: str | None = None,
     dry_run: bool = False,
 ) -> WmEvaluationResult:
-    """Parse `rt.sh` results, query Slurm accounting, write `tests.xml`,
+    """Parse `rt.sh` results (its output, `tests.out`, in the test run's
+    directory `run_dir`), query Slurm accounting, write `tests.xml` there,
     stage curated artifacts under `<tests_root>/wm-artifacts/`, and compare
     each kept run directory against rt.sh's baseline directory. `run_id`:
-    the test ledger's, minted by evaluate-tests, under which the comparison
+    the test run's (its directory's name), under which the comparison
     output is uploaded (comparison.upload_evaluation); `dry_run` plans that
     upload without making it."""
     return WmRunEvaluator(
         checkout=checkout,
         tests_root=tests_root,
+        run_dir=run_dir,
         platform=platform,
         section=section,
         exit_status=exit_status,

@@ -27,8 +27,9 @@ from cli.graph import (
 )
 from cli.layout import RunLayout
 from cli.main import main
-from cli.sessions import current_layout
+from cli.sessions import current_layout, lane_test_run_dir
 from jobs import TestJob, TestProvenance
+from models.conventions import CONVENTIONS
 from platforms import Platform, Runtime
 from tests.ufs_chem_assay.test_tests_watch import (
     _CLI_LOGGER,
@@ -43,6 +44,7 @@ from tests.ufs_chem_assay.test_tests_watch import (
     _render,
     _submitted,
 )
+from transfer.read import runs
 
 _T0 = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
 
@@ -146,7 +148,7 @@ def _root(
         "04-test-cece",
         NodeRole.TEST,
         Stage.TEST,
-        log=root / "tests" / "cece" / f"tests-{job_id}.out",
+        log=layout.test_run_dir(None, "cece", None, run_id) / f"tests-{job_id}.out",
     )
     _submitted(
         root,
@@ -169,6 +171,28 @@ def _root(
         _accounting(mocker)
     assert main(["evaluate-tests", f"--root-dir={root}", "--application=cece"]) == 0
     return root
+
+
+def _lane_copy(payload: Path, application: str, test_run_id: str) -> Path:
+    """Another lane in a payload: a copy of cece's test run as
+    `application`'s run `test_run_id`, its test node naming it; the copied
+    run's ledger is returned."""
+    graph = read_graph(payload)
+    assert graph is not None
+    cece = lane_test_run_dir(payload, graph, None, "cece", None)
+    assert cece is not None
+    run_dir = cece.parent.parent / application / test_run_id
+    shutil.copytree(cece, run_dir)
+    node = graph.nodes["04-test-cece"]
+    graph.nodes[f"04-test-{application}"] = node.model_copy(
+        update={
+            "id": f"04-test-{application}",
+            "application": application,
+            "test_run_id": test_run_id,
+        }
+    )
+    write_graph(payload, graph)
+    return run_dir / CONVENTIONS.test_ledger
 
 
 def _payload(root: Path, name: str, *, zipped: bool = False) -> Path:
@@ -238,10 +262,9 @@ def test_a_failed_payload_is_reported_where_it_is(
     # Where to look next is in the payload, under the name it was given: a
     # zip is read in a scratch directory that no longer exists.
     inside = f"{payload}:assay-20261201-1307" if zipped else str(payload)
-    assert (
-        f"    see: {inside}/tests/cece/tests-4242.out, "
-        f"{inside}/tests/cece/tests-4242.xml"
-    ) in messages
+    # The test run's own directory, under the graph run that started it.
+    run_dir = f"{inside}/runs/01JRUN1/tests/cece/01JTESTRUNTESTRUNTESTRUNTE"
+    assert (f"    see: {run_dir}/tests-4242.out, {run_dir}/tests-4242.xml") in messages
     assert messages[-2].startswith("report: 1 issue(s) in 1 of 0 session(s)")
     (tests,) = yaml.safe_load(written.read_text())["tests"]
     assert tests["provenance"]["harness_commit"] == "abc123"
@@ -552,9 +575,7 @@ def test_against_says_when_there_is_nothing_to_compare(
     ]
     # A tests root only one of the two has; and an earlier payload whose own
     # run did not run the root compared.
-    other = same / "tests" / "other"
-    shutil.copytree(same / "tests" / "cece", other)
-    ledger = other / "tests.yaml"
+    ledger = _lane_copy(same, "other", "01JTESTRUNOTHER")
     ledger.write_text(
         ledger.read_text()
         .replace("application: cece", "application: other")
@@ -564,6 +585,20 @@ def test_against_says_when_there_is_nothing_to_compare(
     assert "  tests other: not in the earlier transfer" in messages
     messages = _report(caplog, f"--transfer={payload}", f"--against={same}")
     assert "  tests other: only in the earlier transfer" in messages
+
+
+def test_a_lane_whose_test_node_names_no_run_has_nothing_to_compare(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    payload = _payload(_root(tmp_path, mocker, "a", _PASSING, failed=False), "p")
+    graph = read_graph(payload)
+    assert graph is not None
+    node = graph.nodes["04-test-cece"]
+    graph.nodes["04-test-idle"] = node.model_copy(
+        update={"id": "04-test-idle", "application": "idle", "test_run_id": None}
+    )
+    write_graph(payload, graph)
+    assert [run.ledger.application for run in runs(payload).values()] == ["cece"]
 
 
 def test_against_flags_an_earlier_payload_that_did_not_run_the_root(
@@ -629,19 +664,28 @@ def test_payloads_that_lack_things_are_still_read_and_compared(
     new = _payload(
         _root(tmp_path, mocker, "new", _PASSING, failed=False), "new-payload"
     )
-    # The newer payload: a task graph without nodes (nothing says which
-    # stages ran, 0 stages), a run twice as long with twice the memory, and
-    # a second tests root whose ledger cannot be read.
+    # The newer payload: a task graph with only its test node (nothing says
+    # which other stages ran), a run twice as long with twice the memory (its
+    # own row, in its directory), and a second lane whose ledger cannot be
+    # read.
     graph = read_graph(new)
     assert graph is not None
-    write_graph(new, graph.model_copy(update={"nodes": {}, "previous_nodes": {}}))
-    rows = new / "tests" / "cece" / "benchmarks.csv"
+    write_graph(
+        new,
+        graph.model_copy(
+            update={
+                "nodes": {"04-test-cece": graph.nodes["04-test-cece"]},
+                "previous_nodes": {},
+            }
+        ),
+    )
+    run_dir = lane_test_run_dir(new, read_graph(new), None, "cece", None)
+    assert run_dir is not None
+    rows = run_dir / CONVENTIONS.test_run_benchmark
     rows.write_text(
         rows.read_text().replace(",60.0,", ",120.0,").replace(",1000,", ",2000,")
     )
-    broken = new / "tests" / "broken"
-    shutil.copytree(new / "tests" / "cece", broken)
-    (broken / "tests.yaml").write_text("jobs: []\n")
+    _lane_copy(new, "broken", "01JTESTRUNBROKEN").write_text("jobs: []\n")
     messages = _report(caplog, f"--transfer={new}", f"--against={old}", expect=1)
     assert any(m.startswith("tests broken  not evaluated") for m in messages)
     assert any("not a test ledger" in m for m in messages)

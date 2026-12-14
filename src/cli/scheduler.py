@@ -19,6 +19,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from ulid import ULID
+
 import apptests
 from applications.base import Application
 from applications.registry import get_application
@@ -31,9 +33,15 @@ from cli.graph import (
     TaskGraph,
     write_graph,
 )
-from cli.layout import GRAPH_RUN_ID_ENV, RunLayout
+from cli.layout import GRAPH_RUN_ID_ENV, TEST_RUN_ID_ENV, RunLayout
 from cli.run_config import RunConfig
-from cli.sessions import job_script_for_tests, provenance_for_tests, session_root
+from cli.sessions import (
+    job_script_for_tests,
+    new_test_run,
+    provenance_for_tests,
+    session_root,
+    test_run_dir,
+)
 from cli.shell import create_log, log_header
 from cli.stages import BUILD_OK_MARKER
 from jobs import (
@@ -252,16 +260,21 @@ def _judge_slurm_build(
 
 
 def _judge_slurm_test(
-    config: RunConfig, node: GraphNode, states: dict[str, str], clock: Clock
+    root_dir: Path,
+    config: RunConfig,
+    node: GraphNode,
+    states: dict[str, str],
+    clock: Clock,
 ) -> bool:
     assert node.job_id is not None
     if node.job_id in states:
         _cancel_if_overdue(node, clock())
         return False
     variant, app = _variant_and_app(config, node)
-    tests_root = variant.tests_root(app)
+    run_dir = test_run_dir(root_dir, node)
+    assert run_dir is not None, "a submitted test node names its test run"
     try:
-        evaluated = apptests.evaluate(tests_root, left_queue=True)
+        evaluated = apptests.evaluate(run_dir, variant.tests_root(app), left_queue=True)
     except ValueError as exc:
         node.state = NodeState.FAILED
         node.exit_status = 1
@@ -349,7 +362,7 @@ def _reconcile_graph(
             if _judge_slurm_build(config, node, states, clock):
                 changed = True
         elif node.role is NodeRole.TEST:
-            if _judge_slurm_test(config, node, states, clock):
+            if _judge_slurm_test(root_dir, config, node, states, clock):
                 changed = True
         elif (
             node.role is NodeRole.HARNESS
@@ -388,6 +401,12 @@ def _spawn_local_worker(
     log_file = create_log(logs_dir, node.id, clock())
     exit_file = logs_dir / f".{node.id}.exit"
     exit_file.unlink(missing_ok=True)
+    env = {**os.environ, GRAPH_RUN_ID_ENV: graph.run_id}
+    if node.role is NodeRole.TEST:
+        # A test run in place: its id exists before the stage writes anything
+        # (the script's begin-tests takes it); each start is a new run.
+        node.test_run_id = str(ULID())
+        env[TEST_RUN_ID_ENV] = node.test_run_id
     with open(log_file, "wb") as log_handle:
         log_handle.write(log_header(script_path, graph.run_id).encode())
         log_handle.flush()
@@ -401,7 +420,7 @@ def _spawn_local_worker(
                 str(exit_file),
             ],
             start_new_session=True,
-            env={**os.environ, GRAPH_RUN_ID_ENV: graph.run_id},
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=log_handle,
             stderr=subprocess.STDOUT,
@@ -494,7 +513,7 @@ def _start_slurm_build(
 
 
 def _start_slurm_test(
-    root_dir: Path, config: RunConfig, node: GraphNode, clock: Clock
+    root_dir: Path, config: RunConfig, graph: TaskGraph, node: GraphNode, clock: Clock
 ) -> bool:
     scripts_dir = RunLayout(root_dir=root_dir, run_id=node.run_id).scripts_dir
     variant, app = _variant_and_app(config, node)
@@ -511,9 +530,17 @@ def _start_slurm_test(
     script = job_script_for_tests(
         scripts_dir, app, variant.toolchain, section.build_name
     )
+    # The lane's previous run: this node's own earlier start, else the one
+    # an earlier graph run's node (carried over) made.
+    previous = test_run_dir(root_dir, node) or test_run_dir(
+        root_dir, graph.previous_nodes.get(node.id)
+    )
+    test_run = new_test_run(variant, app)
     try:
         ledger = apptests.submit(
+            test_run,
             variant.tests_root(app),
+            previous=previous,
             script=script,
             application=app.name,
             toolchain=variant.toolchain,
@@ -534,6 +561,7 @@ def _start_slurm_test(
         node.finished_at = clock()
         return False
     assert ledger.job is not None
+    node.test_run_id = test_run.test_run_id
     node.state = NodeState.RUNNING
     node.job_id = ledger.job.job_id
     node.cluster = ledger.job.cluster
@@ -587,7 +615,7 @@ def _start_ready_nodes(
             if not _qos_allows(graph, active_qos, node.qos):
                 continue
             changed = True
-            if _start_slurm_test(root_dir, config, node, clock):
+            if _start_slurm_test(root_dir, config, graph, node, clock):
                 if node.qos is not None:
                     active_qos[node.qos] = active_qos.get(node.qos, 0) + 1
                 started.append(node.id)

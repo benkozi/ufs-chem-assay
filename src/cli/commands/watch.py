@@ -38,6 +38,7 @@ from cli.sessions import (
     all_nodes,
     harness_node,
     lane_outcomes,
+    lane_test_run_dir,
     load_effective,
     session_log,
     session_root,
@@ -284,15 +285,23 @@ def _build_report(
             if test_key not in seen_tests:
                 seen_tests.add(test_key)
                 variant = tc_config.for_build(app.name, node.build)
+                lane = lane_outcomes(
+                    graph, node.toolchain, node.application, node.build
+                )
                 test_summaries.append(
                     summarize_tests(
                         variant.tests_root(app),
+                        run_dir=lane_test_run_dir(
+                            root_dir,
+                            graph,
+                            node.toolchain,
+                            node.application,
+                            node.build,
+                        ),
                         application=node.application,
                         toolchain=node.toolchain,
                         build=node.build,
-                        lane=lane_outcomes(
-                            graph, node.toolchain, node.application, node.build
-                        ),
+                        lane=lane,
                         all_nodes=nodes,
                     )
                 )

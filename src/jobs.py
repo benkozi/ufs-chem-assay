@@ -19,7 +19,7 @@ import re
 import socket
 import subprocess
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -194,14 +194,23 @@ class TestJob(SlurmJob):
 
 
 class TestLedger(StrictModel):
-    """`tests.yaml`: the latest run of an application's own tests at a
-    tests root — submitted (slurm) or run in place (native, docker), and
-    whether it has been evaluated. Earlier runs live on in the root's
-    benchmark rows and in their own output and junit files."""
+    """`tests.yaml`: one run of an application's own tests, in the test run's
+    directory (runs/<graph run id>/tests/…/<test run id>/) — submitted
+    (slurm) or run in place (native, docker), and whether it has been
+    evaluated. Every run keeps its own directory; the tests root's
+    benchmarks.csv is the history across them."""
 
     __test__ = False
 
-    run_id: str = Field(description="The test run's ULID, minted when it was launched")
+    run_id: str = Field(
+        description=(
+            "The test run's ULID (the name of its directory), minted before "
+            "anything of the run is written"
+        )
+    )
+    graph_run_id: str = Field(
+        description="The graph run the test run belongs to (`run`'s ULID)"
+    )
     application: str = Field(description="The application (registry name)")
     toolchain: str | None = Field(
         default=None,
@@ -346,17 +355,17 @@ def write_ledger(ledger: JobLedger, output_root: Path) -> Path:
     return _write_whole(ledger, ledger_path(output_root))
 
 
-def path_of_test_ledger(tests_root: Path) -> Path:
-    return tests_root / CONVENTIONS.test_ledger
+def path_of_test_ledger(run_dir: Path) -> Path:
+    return run_dir / CONVENTIONS.test_ledger
 
 
-def read_test_ledger(tests_root: Path) -> TestLedger:
-    """The test ledger at a tests root; ValueError naming the path when it
-    is missing or does not validate."""
-    path = path_of_test_ledger(tests_root)
+def read_test_ledger(run_dir: Path) -> TestLedger:
+    """The test ledger in a test run's directory; ValueError naming the path
+    when it is missing or does not validate."""
+    path = path_of_test_ledger(run_dir)
     if not path.is_file():
         raise ValueError(
-            f"{tests_root} has no {CONVENTIONS.test_ledger}: no test run recorded"
+            f"{run_dir} has no {CONVENTIONS.test_ledger}: no test run recorded"
         )
     try:
         with open(path) as f:
@@ -365,27 +374,28 @@ def read_test_ledger(tests_root: Path) -> TestLedger:
         raise ValueError(f"{path}: not a test ledger ({exc})") from exc
 
 
-def write_test_ledger(ledger: TestLedger, tests_root: Path) -> Path:
+def write_test_ledger(ledger: TestLedger, run_dir: Path) -> Path:
     """Write the test ledger whole, atomically, as write_ledger does."""
-    return _write_whole(ledger, path_of_test_ledger(tests_root))
+    return _write_whole(ledger, path_of_test_ledger(run_dir))
 
 
 # ── slurm ────────────────────────────────────────────────────────────────────
 
 
-def submission_command(script: Path) -> list[str]:
-    """`sbatch --parsable <script>`: the job id on stdout, no waiting."""
-    return ["sbatch", "--parsable", str(script)]
+def submission_command(script: Path, options: Sequence[str] = ()) -> list[str]:
+    """`sbatch --parsable [options] <script>`: the job id on stdout, no
+    waiting; `options` override the script's own directives."""
+    return ["sbatch", "--parsable", *options, str(script)]
 
 
-def submit_job(script: Path) -> JobRef:
+def submit_job(script: Path, options: Sequence[str] = ()) -> JobRef:
     """Submit a job script; returns the job's id and cluster — the two
     `;`-separated fields of --parsable's line, the second present only when
     the job went to a named cluster. A nonzero exit or an empty id raises
     SlurmSubmissionError carrying what sbatch said; so does an sbatch that
     cannot be run or does not answer in time (the controller unreachable),
     which may still have queued the job."""
-    command = submission_command(script)
+    command = submission_command(script, options)
     try:
         completed = subprocess.run(
             command,

@@ -333,7 +333,9 @@ def test_test_stage_is_one_single_rank_ctest_job(
     assert "#SBATCH -c 8" in job  # its OpenMP Kokkos tests
     assert (
         "ctest --test-dir build --output-on-failure --output-junit "
-        f'{_ROOT}/tests/catchem/tests-"$SLURM_JOB_ID".xml || status=$?'
+        f"{_ROOT}/runs/RUN1/tests/catchem/"
+        '"${ASSAY_TEST_RUN_ID:?set by submit-tests}"/tests-"$SLURM_JOB_ID".xml '
+        "|| status=$?"
     ) in job
     assert "module load ufs_ursa.oneapi" in job
 

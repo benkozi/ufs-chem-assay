@@ -157,6 +157,7 @@ def evaluate_one(
     result = evaluate_wm_run(
         checkout=checkout,
         tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
         exit_status=exit_status,

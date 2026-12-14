@@ -14,15 +14,32 @@ from pathlib import Path
 import pytest
 from pytest_mock import MockerFixture
 
+import apptests
 from benchmarks import read_test_benchmarks_csv
 from cli.graph import TaskGraph, write_graph
 from cli.layout import RunLayout
 from cli.main import main
 from logs import LOGGER_NAME
 from models.conventions import CONVENTIONS
-from tests.ufs_chem_assay.test_stage_scope import _evaluated
+from tests.ufs_chem_assay.run_configs import make_test_run
+from tests.ufs_chem_assay.test_stage_scope import _PROVENANCE
 
 _CLI_LOGGER = f"{LOGGER_NAME}.cli"
+
+
+def _evaluated(tests_root: Path, application: str, build: str | None = None) -> None:
+    """A test run evaluated (exit 0), its row in tests_root's benchmarks.csv:
+    all record-benchmarks reads (the run's own files are kept beside it)."""
+    run_dir = tests_root / "run"
+    apptests.record_local(
+        make_test_run(run_dir),
+        application=application,
+        toolchain="oneapi",
+        build=build,
+        provenance=_PROVENANCE,
+    )
+    (run_dir / "tests.out").write_text("tic: x\ntoc: y\n")
+    apptests.evaluate(run_dir, tests_root, exit_status=0)
 
 
 def _payload_top(top: Path) -> None:

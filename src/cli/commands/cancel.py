@@ -1,6 +1,7 @@
 """`ufs-chem-assay cancel`: cancel what is still running — a task-graph root's
 live Slurm jobs and same-host local workers (`--root-dir`), a session's driver
-jobs (`--output-root`), or an application's own test job (`--tests-root`)."""
+jobs (`--output-root`), or an application's own test job (`--test-run`, the
+test run's directory)."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ def register(subparsers: Subparsers, name: str) -> None:
         help=(
             "cancel what is still running: a run root's task graph (--root-dir), "
             "a session's driver jobs (--output-root, its jobs.yaml), or an "
-            "application's own test job (--tests-root, its tests.yaml)"
+            "application's own test job (--test-run, the test run's directory)"
         ),
     )
     roots = cancel_parser.add_mutually_exclusive_group(required=True)
@@ -41,12 +42,13 @@ def register(subparsers: Subparsers, name: str) -> None:
         help="the session's output root (the directory holding jobs.yaml)",
     )
     roots.add_argument(
-        "--tests-root",
+        "--test-run",
         type=Path,
         default=None,
+        metavar="DIR",
         help=(
-            "an application's tests root (<root_dir>/tests/<application>, the "
-            "directory holding tests.yaml)"
+            "a test run's directory (runs/<run id>/tests/…/<test run id>/, the "
+            "directory holding its tests.yaml)"
         ),
     )
     cancel_parser.add_argument(
@@ -88,8 +90,8 @@ def handler(args: argparse.Namespace) -> int:
     root's job; a root with no graph/ledger or nothing running is a no-op."""
     if args.root_dir is not None:
         return _cancel_root(args.root_dir, dry_run=args.dry_run)
-    if args.tests_root is not None:
-        output_root = args.tests_root.resolve()
+    if args.test_run is not None:
+        output_root = args.test_run.resolve()
         try:
             live = apptests.cancel(output_root, dry_run=args.dry_run)
         except ValueError as exc:  # a tests.yaml that is not a test ledger

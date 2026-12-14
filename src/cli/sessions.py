@@ -12,10 +12,19 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from pydantic import Field
+from ulid import ULID
 
 from applications.base import Application, Stage
 from applications.registry import get_application
-from cli.graph import GraphNode, NodeRole, TaskGraph, graph_path, read_graph
+from apptests import TestRun
+from cli.graph import (
+    GraphNode,
+    NodeRole,
+    TaskGraph,
+    graph_path,
+    read_graph,
+    write_graph,
+)
 from cli.layout import RunLayout
 from cli.run_config import ResolvedSession, RunConfig
 from cli.run_report import DEFAULT_TAIL, StageSummary, summarize_stage
@@ -110,12 +119,36 @@ class WatchedTests(StrictModel):
     build: str | None = Field(
         default=None, description="The build variant; None for the unnamed build"
     )
-    root: Path = Field(description="The tests root (<root_dir>/tests/<application>)")
+    root: Path = Field(
+        description=(
+            "The tests root (<root_dir>/[<toolchain>/]tests/<application>): the "
+            "benchmark history"
+        )
+    )
 
     @property
     def label(self) -> str:
         parts = [self.application, self.toolchain, self.build]
         return "tests " + "/".join(part for part in parts if part)
+
+
+def new_test_run(
+    config: RunConfig, app: Application, test_run_id: str | None = None
+) -> TestRun:
+    """A test run of the application under the config's graph run (its
+    toolchain and build): `test_run_id`, or a new ULID; its directory is
+    not created here."""
+    if config.run_id is None:
+        raise ValueError(
+            f"{config.root_dir}: the effective config names no graph run; "
+            "`ufs-chem-assay run` writes one that does"
+        )
+    test_run_id = test_run_id or str(ULID())
+    return TestRun(
+        test_run_id=test_run_id,
+        graph_run_id=config.run_id,
+        run_dir=config.test_run_dir(app, test_run_id),
+    )
 
 
 def configured_tests(
@@ -221,21 +254,19 @@ def tests_started(
     config: RunConfig, graph: TaskGraph | None, watched: WatchedTests
 ) -> bool:
     """Whether a test run is part of what was run under the root: the test
-    stage selected, its lane's test node in the graph, or a test ledger at
-    its root. A later build-only run keeps the test runs an earlier one
-    started, so their staleness shows."""
+    stage selected, or its lane's test node in the graph (carried over too:
+    a later build-only run keeps the test runs an earlier one started, so
+    their staleness shows)."""
     selected = config.selected_stages
     if not selected or Stage.TEST in selected:
         return True
-    if any(
+    return any(
         node.role is NodeRole.TEST
         and node.toolchain == watched.toolchain
         and node.application == watched.application
         and node.build == watched.build
         for node in all_nodes(graph).values()
-    ):
-        return True
-    return (watched.root / CONVENTIONS.test_ledger).is_file()
+    )
 
 
 def configured_lanes(
@@ -272,6 +303,98 @@ def lane_outcomes(
         ):
             found[node.role] = node
     return found
+
+
+def test_run_dir(root_dir: Path, node: GraphNode | None) -> Path | None:
+    """The directory of the test run a test node's latest start made, under
+    the node's own graph run (a carried-over node's stays in its run); None
+    without a node or for one never started."""
+    if node is None or node.test_run_id is None:
+        return None
+    assert node.application is not None, "a test node names its application"
+    return RunLayout(root_dir=root_dir, run_id=node.run_id).test_run_dir(
+        node.toolchain, node.application, node.build, node.test_run_id
+    )
+
+
+def current_test_run_dir(
+    config: RunConfig, app: Application, test_run_id: str | None
+) -> Path:
+    """The test run a command acts on: `test_run_id`'s directory under the
+    config's graph run, else the one the lane's test node in
+    <root_dir>/graph.json names; ValueError when neither names one."""
+    if test_run_id is not None:
+        return config.test_run_dir(app, test_run_id)
+    found = lane_test_run_dir(
+        config.root_dir,
+        read_graph(config.root_dir),
+        config.toolchain,
+        app.name,
+        config.applications[app.name].build_name,
+    )
+    if found is None:
+        raise ValueError(
+            f"{graph_path(config.root_dir)} names no test run of {app.name}: "
+            "its test node has not started (pass --test-run-id to name one)"
+        )
+    return found
+
+
+def record_test_run(config: RunConfig, app: Application, test_run_id: str) -> None:
+    """A test run started by hand (submit-tests, begin-tests outside the
+    scheduler) named on the lane's test node, when <root_dir>/graph.json is
+    the config's graph run and holds the node, so that evaluate-tests,
+    report, watch and cancel find it as they find the scheduler's."""
+    graph = read_graph(config.root_dir)
+    if graph is None or graph.run_id != config.run_id:
+        return
+    build = config.applications[app.name].build_name
+    for node in graph.nodes.values():
+        if (
+            node.role is NodeRole.TEST
+            and node.toolchain == config.toolchain
+            and node.application == app.name
+            and node.build == build
+        ):
+            node.test_run_id = test_run_id
+            write_graph(config.root_dir, graph)
+            return
+
+
+def lane_test_run_dir(
+    root_dir: Path,
+    graph: TaskGraph | None,
+    toolchain: str | None,
+    application: str,
+    build: str | None,
+) -> Path | None:
+    """The lane's current test run: the one its test node names (lane_test_node);
+    None when it names none."""
+    return test_run_dir(root_dir, lane_test_node(graph, toolchain, application, build))
+
+
+def lane_test_node(
+    graph: TaskGraph | None,
+    toolchain: str | None,
+    application: str,
+    build: str | None,
+) -> GraphNode | None:
+    """The lane's test node that names its current test run: the graph's
+    own (a dry-run graph's too: a test run started by hand after `run
+    --dry-run` is named there), else the one carried over; None without."""
+    if graph is None:
+        return None
+    for nodes in (graph.nodes, graph.previous_nodes):
+        for node in nodes.values():
+            if (
+                node.role is NodeRole.TEST
+                and node.toolchain == toolchain
+                and node.application == application
+                and node.build == build
+                and node.test_run_id is not None
+            ):
+                return node
+    return None
 
 
 def stage_summaries(

@@ -1421,12 +1421,14 @@ def test_slurm_test_job_runs_ctest_directly_on_the_node(tmp_path: Path) -> None:
     assert list(script.attachments) == [".sbatch"]
     lines = script.attachments[".sbatch"].splitlines()
     clone = config.checkout_dir(_CECE)
-    tests_root = config.root_dir / "tests" / "cece"
+    # The graph run's directory of the lane's test runs: submit-tests names
+    # the run's own --output under it, and exports the run's id.
+    lane = config.root_dir / "runs" / "RUN1" / "tests" / "cece"
     assert lines[0] == "#!/bin/bash"
     directives = [line for line in lines if line.startswith("#SBATCH")]
     assert directives == [
         "#SBATCH --job-name=ufs-chem-assay-tests-cece",
-        f"#SBATCH --output={tests_root}/tests-%j.out",  # named by the job id
+        f"#SBATCH --output={lane}/tests-%j.out",  # named by the job id
         f"#SBATCH --chdir={clone}",
         "#SBATCH --time=5",
         "#SBATCH -A epic",
@@ -1444,10 +1446,11 @@ def test_slurm_test_job_runs_ctest_directly_on_the_node(tmp_path: Path) -> None:
     assert body[load - 2 : load] == ["module purge", f"module use {clone}/modulefiles"]
     assert load < body.index("export I_MPI_HYDRA_BOOTSTRAP=fork")
     # ctest is the launcher: it runs on the node, never behind srun (each
-    # MPI test is its own step or fork), with the junit named by the job id.
+    # MPI test is its own step or fork), with the junit in the test run's
+    # directory, named by the job id.
     command = (
-        "ctest --test-dir build --output-on-failure "
-        f'--output-junit {tests_root}/tests-"$SLURM_JOB_ID".xml'
+        "ctest --test-dir build --output-on-failure --output-junit "
+        f'{lane}/"${{ASSAY_TEST_RUN_ID:?set by submit-tests}}"/tests-"$SLURM_JOB_ID".xml'
     )
     # A failing suite must still close its clock and report its memory: the
     # status is held, not left to `set -e`, and is the job's exit.
@@ -1485,8 +1488,10 @@ def test_test_command_takes_the_labels(tmp_path: Path) -> None:
 
 
 def test_native_test_stage_runs_ctest_in_place_and_records_it(tmp_path: Path) -> None:
-    # Inside an allocation: the launcher prefix, the module environment, the
-    # run teed to the tests root, then the harness records the verdict.
+    # Inside an allocation: begin-tests starts the test run (its directory
+    # under the graph run), then the launcher prefix, the module environment,
+    # the run teed to the run's directory, then the harness records the
+    # verdict of that run.
     config = _tests_on(
         tmp_path,
         **{
@@ -1499,16 +1504,20 @@ def test_native_test_stage_runs_ctest_in_place_and_records_it(tmp_path: Path) ->
     assert script.attachments == {}
     lines = script.text.splitlines()
     clone = config.checkout_dir(_CECE)
-    tests_root = config.root_dir / "tests" / "cece"
-    out = f"{tests_root}/tests.out"
+    out = '"$TEST_RUN_DIR"/tests.out'
     assert lines[_BODY].startswith(f"[ -f {clone}/build/CTestTestfile.cmake ]")
+    begin = lines.index(
+        'TEST_RUN_DIR="$(uv run --no-sync ufs-chem-assay begin-tests '
+        f'--root-dir {config.root_dir} --application cece --run-id RUN1)" || exit 1'
+    )
+    assert lines[begin + 1] == 'TEST_RUN_ID="$(basename "$TEST_RUN_DIR")"'
     run = lines.index(
         "srun --ntasks=1 --cpus-per-task=8 ctest --test-dir build --output-on-failure "
-        f"--output-junit {tests_root}/tests.xml 2>&1 | tee -a {out} || status=$?"
+        f'--output-junit "$TEST_RUN_DIR"/tests.xml 2>&1 | tee -a {out} || status=$?'
     )
     assert lines.index("module load cece_ursa.intelllvm") < run
     assert lines.index("export I_MPI_HYDRA_BOOTSTRAP=fork") < run
-    assert lines.index(f"mkdir -p {tests_root}") < lines.index(f"cd {clone}") < run
+    assert begin < lines.index(f"cd {clone}") < run
     assert lines[run - 2] == "status=0"
     assert lines[run - 1] == f'echo "tic: $(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee {out}'
     assert lines[run + 1] == (
@@ -1516,10 +1525,12 @@ def test_native_test_stage_runs_ctest_in_place_and_records_it(tmp_path: Path) ->
     )
     # Then the harness venv, clean of the modules, records the run; the
     # stage's exit is the tests'.
-    assert run < lines.index("unset PYTHONPATH") < lines.index(f"cd {HARNESS_ROOT}")
+    assert lines.index("unset PYTHONPATH") < begin  # begin-tests: the harness venv
+    assert run < len(lines) - 1 - lines[::-1].index(f"cd {HARNESS_ROOT}")
     assert lines[-2] == (
         "uv run --no-sync ufs-chem-assay evaluate-tests "
-        f'--root-dir {config.root_dir} --application cece --run-id RUN1 --exit-status "$status"'
+        f"--root-dir {config.root_dir} --application cece --run-id RUN1 "
+        '--test-run-id "$TEST_RUN_ID" --exit-status "$status"'
     )
     assert lines[-1] == 'exit "$status"'
     assert "sbatch" not in script.text
@@ -1544,15 +1555,17 @@ def test_docker_test_stage_runs_ctest_in_the_applications_image(
     assert script.attachments == {}
     lines = script.text.splitlines()
     clone = config.checkout_dir(_CECE)
-    tests_root = config.root_dir / "tests" / "cece"
+    # The lane's directory is mounted; the report lands in the test run's.
+    lane = config.root_dir / "runs" / "RUN1" / "tests" / "cece"
     run = next(i for i, line in enumerate(lines) if line.startswith("docker run"))
     assert lines[run] == (
-        f"docker run --rm -v {clone}:/work -v {tests_root}:/assay-tests -w /work "
+        f"docker run --rm -v {clone}:/work -v {lane}:/assay-tests -w /work "
         "-e OMPI_ALLOW_RUN_AS_ROOT=1 -e OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 cece/cece-dev "
         "ctest --test-dir build --output-on-failure "
-        f"--output-junit /assay-tests/tests.xml 2>&1 | tee -a {tests_root}/tests.out "
-        "|| status=$?"
+        '--output-junit /assay-tests/"$TEST_RUN_ID"/tests.xml 2>&1 '
+        '| tee -a "$TEST_RUN_DIR"/tests.out || status=$?'
     )
+    assert any("ufs-chem-assay begin-tests " in line for line in lines[:run])
     assert "module" not in script.text
     assert lines[-2].startswith("uv run --no-sync ufs-chem-assay evaluate-tests ")
     assert lines[-1] == 'exit "$status"'

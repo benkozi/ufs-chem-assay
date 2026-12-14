@@ -35,6 +35,7 @@ from tests.ufs_chem_assay.applications.wm_fixtures import (
 )
 
 # ── rt.sh's own verdicts ────────────────────────────────────────────────────
+from tests.ufs_chem_assay.run_configs import make_test_run
 
 
 def test_rt_verdicts_are_read_from_the_comparing_lines(tmp_path: Path) -> None:
@@ -242,6 +243,7 @@ def test_a_test_that_is_not_a_configured_target_is_a_skip(tmp_path: Path) -> Non
     result = evaluate_wm_run(
         checkout=checkout,
         tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=wm_section(),
         exit_status=1,
@@ -421,13 +423,15 @@ def _report(summary: TestsSummary) -> RunReport:
 
 def _reported(tests_root: Path) -> tuple[TestsSummary, str]:
     record_local(
-        tests_root,
+        make_test_run(tests_root),
         application="ufs-weather-model",
         toolchain=None,
         provenance=PROVENANCE,
     )
-    evaluate(tests_root, exit_status=1)
-    summary = summarize_tests(tests_root, application="ufs-weather-model")
+    evaluate(tests_root, tests_root, exit_status=1)
+    summary = summarize_tests(
+        tests_root, run_dir=tests_root, application="ufs-weather-model"
+    )
     return summary, "\n".join(render(_report(summary)))
 
 
@@ -522,7 +526,9 @@ def test_report_flags_parity_and_prints_skips_and_errors(tmp_path: Path) -> None
         },
     ]
     art.write_text(yaml.safe_dump(raw))
-    summary = summarize_tests(tests_root, application="ufs-weather-model")
+    summary = summarize_tests(
+        tests_root, run_dir=tests_root, application="ufs-weather-model"
+    )
     text = "\n".join(render(_report(summary)))
     assert (
         "  comparison a_oneapi: skipped (skip_baseline: rt.sh compared nothing)" in text
@@ -549,6 +555,12 @@ def test_a_ledger_without_a_wm_summary_has_no_comparisons(tmp_path: Path) -> Non
     root = tmp_path / "root"
     root.mkdir()
     record_local(
-        root, application="ufs-weather-model", toolchain=None, provenance=PROVENANCE
+        make_test_run(root),
+        application="ufs-weather-model",
+        toolchain=None,
+        provenance=PROVENANCE,
     )
-    assert summarize_tests(root, application="ufs-weather-model").comparisons == []
+    assert (
+        summarize_tests(root, run_dir=root, application="ufs-weather-model").comparisons
+        == []
+    )

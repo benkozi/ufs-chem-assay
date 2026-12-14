@@ -35,6 +35,7 @@ from cli.sessions import (
     configured_tests,
     harness_node,
     lane_outcomes,
+    lane_test_run_dir,
     load_effective,
     session_log,
     session_started,
@@ -275,6 +276,9 @@ def handler(args: argparse.Namespace) -> int:
             tests = [
                 summarize_tests(
                     t.root,
+                    run_dir=lane_test_run_dir(
+                        root_dir, graph, t.toolchain, t.application, t.build
+                    ),
                     application=t.application,
                     toolchain=t.toolchain,
                     build=t.build,

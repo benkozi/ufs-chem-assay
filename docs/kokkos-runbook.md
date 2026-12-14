@@ -115,8 +115,10 @@ packages found for the smoke project.
 The test stage **submits and returns**: one job per application, `ctest`
 directly on a compute node (each MPI test launches its own ranks: an
 `srun` step under the `gnu` toolchain, an `mpiexec` fork under `oneapi` —
-the toolchain's `mpi_launcher`). The job is recorded in
-`$ROOT/<toolchain>/tests/<application>/tests.yaml`. `watch --only tests`
+the toolchain's `mpi_launcher`). Each test run has its own directory
+under the graph run that started it,
+`$ROOT/runs/<run id>/tests/<toolchain>/<application>/<test run id>/`, and
+the job is recorded there in `tests.yaml`. `watch --only tests`
 polls the queue and evaluates each job when it leaves it:
 
 ```
@@ -127,13 +129,13 @@ tests kokkos-smoke/gnu: evaluated (exit 0), 1 passed / 0 failed / 0 skipped
 `report --only tests` prints the same from the files, any time later;
 for a failed run it names the failed tests and tails the job's output.
 The job's files are `tests-<job id>.out` and `tests-<job id>.xml` (the
-junit report) in the tests root.
+junit report) in the test run's directory; `report` names it.
 
 To submit a test job again after a fix, run its stage again
 (`--stage test`); a job still in the queue is refused, and
 
 ```bash
-uv run ufs-chem-assay cancel --tests-root $ROOT/gnu/tests/cece
+uv run ufs-chem-assay cancel --test-run $ROOT/runs/<run id>/tests/gnu/cece/<test run id>
 uv run ufs-chem-assay submit-tests --root-dir $ROOT --application cece --toolchain gnu --resubmit
 ```
 

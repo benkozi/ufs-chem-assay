@@ -345,7 +345,9 @@ build and run UFS Weather Model regression test targets (starting with
   tracked checkout files), runs `tests/rt.sh -a <account> -k -l <rt.conf>`,
   and evaluates `RegressionTests_<platform>.log` + `sacct` (routing Gaea C7
   compile jobs to `-M es` and compute test jobs to `-M c7`) into standard
-  `tests.xml`, `tests.yaml`, and `benchmarks.csv`.
+  `tests.xml`, `tests.yaml` and `benchmark.csv` in the test run's own
+  directory, `<root>/runs/<run id>/tests/<toolchain>/ufs-weather-model/<test run id>/`
+  (`begin-tests` starts it before `rt.sh`), and a row in `<tests_root>/benchmarks.csv`.
 - **Curated transfer artifacts**: post-run evaluation stages
   `wm-summary.yaml`, `rt.conf`, `RegressionTests_<platform>.log`,
   `compile_*/{out,err}`, and per-target `{out,err,job_card,ufs.configure,fd_ufs.yaml,PET*.ESMF_LogFile,ESMF_Profile.summary}`

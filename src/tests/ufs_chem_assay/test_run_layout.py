@@ -29,7 +29,10 @@ from cli.run_config import RunConfig
 from cli.sessions import (
     all_nodes,
     current_layout,
+    lane_test_node,
+    lane_test_run_dir,
     load_effective,
+    new_test_run,
     session_log,
 )
 from models.conventions import CONVENTIONS
@@ -66,6 +69,39 @@ def test_the_layout_names_every_path_of_a_run(tmp_path: Path) -> None:
     assert layout.graph_copy == run_dir / "graph.json"
     assert layout.effective_config == run_dir / "scripts" / "run-config.yaml"
     assert layout.transcript == run_dir / "logs" / "assay-run.log"
+
+
+def test_each_test_run_has_a_directory_in_its_lane(tmp_path: Path) -> None:
+    layout = RunLayout(root_dir=tmp_path, run_id="01ABC")
+    tests = tmp_path / "runs" / "01ABC" / "tests"
+    assert layout.tests_lane_dir(None, "cece", None) == tests / "cece"
+    assert layout.tests_lane_dir("gnu", "catchem", "musica") == (
+        tests / "gnu" / "catchem" / "musica"
+    )
+    assert layout.test_run_dir("gnu", "cece", None, "01T") == tests / "gnu/cece/01T"
+    for bad in ("", "../up", "a/b", ".hidden"):
+        with pytest.raises(ValueError, match="not a plain directory name"):
+            layout.test_run_dir(None, "cece", None, bad)
+
+
+def test_a_test_run_needs_the_graph_run_it_belongs_to(tmp_path: Path) -> None:
+    config = RunConfig.from_yaml(_daily(tmp_path), resolve_application=get_application)
+    cece = get_application("cece")
+    with pytest.raises(ValueError, match="names no graph run"):
+        new_test_run(config.for_toolchain("oneapi"), cece)
+    stamped = config.model_copy(update={"run_id": "01XYZ"}).for_toolchain("oneapi")
+    test_run = new_test_run(stamped, cece, "01T")
+    assert test_run.graph_run_id == "01XYZ"
+    assert test_run.run_dir == stamped.layout.test_run_dir(
+        "oneapi", "cece", None, "01T"
+    )
+    assert (
+        new_test_run(stamped, cece).test_run_id
+        != new_test_run(stamped, cece).test_run_id
+    )
+    # Without a graph no lane names a test run.
+    assert lane_test_node(None, "oneapi", "cece", None) is None
+    assert lane_test_run_dir(tmp_path, None, "oneapi", "cece", None) is None
 
 
 def test_the_layout_names_are_conventions() -> None:

@@ -25,7 +25,7 @@ from cli.graph import (
     read_graph,
     write_graph,
 )
-from cli.layout import GRAPH_RUN_ID_ENV
+from cli.layout import GRAPH_RUN_ID_ENV, TEST_RUN_ID_ENV
 from cli.run_config import ConcurrencySection, RunConfig
 from cli.scheduler import (
     cancel_graph,
@@ -93,6 +93,7 @@ def _node(
     job_id: str | None = None,
     cluster: str | None = None,
     run_id: str = "RUN1",
+    test_run_id: str | None = None,
 ) -> GraphNode:
     return GraphNode(
         id=node_id,
@@ -117,6 +118,7 @@ def _node(
         job_id=job_id,
         cluster=cluster,
         run_id=run_id,
+        test_run_id=test_run_id,
     )
 
 
@@ -216,6 +218,7 @@ def _test_ledger(
 ) -> TestLedger:
     return TestLedger(
         run_id="TESTRUN1",
+        graph_run_id="RUN1",
         application="cece",
         submitted_by="user@host",
         provenance=TestProvenance(
@@ -290,6 +293,38 @@ class TestLocalWorkers:
         log_lines = node.log.read_text().splitlines()
         assert log_lines[0].startswith("# ufs-chem-assay ")
         assert "hello-from-RUN1" in log_lines
+
+    def test_a_local_test_node_gets_a_new_test_run_each_start(
+        self, tmp_path: Path
+    ) -> None:
+        # A test run in place: the scheduler mints its id, records it on the
+        # node and exports it, so begin-tests makes that run's directory.
+        config = _make_config(tmp_path)
+        _write_exec_script(tmp_path, "04-test-cece.sh", f"echo run-${TEST_RUN_ID_ENV}")
+        node = _node("04-test-cece", role=NodeRole.TEST, stage=Stage.TEST)
+        graph = _graph([node])
+        ids: list[str] = []
+        for _ in range(2):
+            node.state = NodeState.PENDING
+            assert start_ready_nodes(tmp_path, config, graph, now=lambda: T0) == [
+                node.id
+            ]
+            assert node.test_run_id is not None
+            assert node.exit_file is not None
+            _wait_for_exit_file(node.exit_file)
+            assert reconcile_graph(tmp_path, config, graph, now=lambda: T0)
+            assert node.log is not None
+            assert f"run-{node.test_run_id}" in node.log.read_text().splitlines()
+            ids.append(node.test_run_id)
+        assert ids[0] != ids[1]
+        assert read_graph(tmp_path) == graph
+        # A node of another role names no test run.
+        other = _node("01-source-cece")
+        _write_exec_script(tmp_path, "01-source-cece.sh", "true")
+        assert start_ready_nodes(tmp_path, config, _graph([other]), now=lambda: T0)
+        assert other.test_run_id is None
+        assert other.exit_file is not None
+        _wait_for_exit_file(other.exit_file)
 
     def test_a_node_started_twice_in_one_second_keeps_both_logs(
         self, tmp_path: Path
@@ -791,6 +826,7 @@ class TestSlurmPollingAndJudging:
             started_at=T0,
             job_id="201",
             cluster="c6",
+            test_run_id="TESTRUN1",
         )
         monkeypatch.setattr(
             "cli.scheduler.queue_states", lambda *_a, **_kw: {"201": "RUNNING"}
@@ -803,14 +839,26 @@ class TestSlurmPollingAndJudging:
         )
         assert cancelled == [(["201"], "c6")]
 
-        # 2. Left queue + evaluate exit_status 0 -> PASSED
+        # 2. Left queue + evaluate exit_status 0 -> PASSED: the run the node
+        # names is evaluated, its row going to the tests root's history too.
         monkeypatch.setattr("cli.scheduler.queue_states", lambda *_a, **_kw: {})
-        monkeypatch.setattr(
-            apptests,
-            "evaluate",
-            lambda root, **_kw: _test_ledger(root, "201", exit_status=0),
-        )
+        evaluated: list[tuple[Path, Path]] = []
+
+        def _evaluate(run_dir: Path, tests_root: Path, **_kw: object) -> TestLedger:
+            evaluated.append((run_dir, tests_root))
+            return _test_ledger(run_dir, "201", exit_status=0)
+
+        monkeypatch.setattr(apptests, "evaluate", _evaluate)
         assert reconcile_graph(tmp_path, config, _graph([t1]), now=lambda: T0) is True
+        from applications.registry import get_application
+
+        app = get_application("cece")
+        assert evaluated == [
+            (config.test_run_dir(app, "TESTRUN1"), config.tests_root(app))
+        ]
+        assert config.test_run_dir(app, "TESTRUN1") == (
+            tmp_path / "runs" / "RUN1" / "tests" / "cece" / "TESTRUN1"
+        )
         assert t1.state is NodeState.PASSED
         assert t1.exit_status == 0
 
@@ -823,11 +871,12 @@ class TestSlurmPollingAndJudging:
             state=NodeState.RUNNING,
             started_at=T0,
             job_id="202",
+            test_run_id="TESTRUN2",
         )
         monkeypatch.setattr(
             apptests,
             "evaluate",
-            lambda root, **_kw: _test_ledger(root, "202", exit_status=4),
+            lambda run_dir, _root, **_kw: _test_ledger(run_dir, "202", exit_status=4),
         )
         assert reconcile_graph(tmp_path, config, _graph([t2]), now=lambda: T0) is True
         assert t2.state is NodeState.FAILED
@@ -842,9 +891,12 @@ class TestSlurmPollingAndJudging:
             state=NodeState.RUNNING,
             started_at=T0,
             job_id="203",
+            test_run_id="TESTRUN3",
         )
 
-        def _bad_eval(_root: Path, *, left_queue: bool = False) -> TestLedger:
+        def _bad_eval(
+            _run_dir: Path, _root: Path, *, left_queue: bool = False
+        ) -> TestLedger:
             del left_queue
             raise ValueError("corrupt test ledger")
 
@@ -1189,11 +1241,17 @@ class TestStartReadyNodesAndConcurrency:
             qos="debug",
             sbatch_script="04-test-cece.sbatch",
         )
-        monkeypatch.setattr(
-            apptests,
-            "submit",
-            lambda root, **_kw: _test_ledger(root, "601", cluster="c7"),
-        )
+        submitted: list[tuple[apptests.TestRun, Path | None]] = []
+
+        def _submit(
+            test_run: apptests.TestRun, _root: Path, **kw: object
+        ) -> TestLedger:
+            previous = kw["previous"]
+            assert previous is None or isinstance(previous, Path)
+            submitted.append((test_run, previous))
+            return _test_ledger(test_run.run_dir, "601", cluster="c7")
+
+        monkeypatch.setattr(apptests, "submit", _submit)
         # QOS capped at 1 with an active BUILD on debug blocks start
         active_b = _node(
             "02-build-cece",
@@ -1224,7 +1282,21 @@ class TestStartReadyNodesAndConcurrency:
         assert g_t2.nodes[t2.id].state is NodeState.RUNNING
         assert t2.job_id == "601"
         assert t2.cluster == "c7"
-        assert t2.log == config.tests_root(app) / "tests-601.out"
+        # A new test run under the node's graph run, named on the node.
+        ((first, previous),) = submitted
+        assert previous is None  # the lane's first
+        assert t2.test_run_id == first.test_run_id
+        assert first.graph_run_id == "RUN1"
+        assert first.run_dir == config.test_run_dir(app, first.test_run_id)
+        assert t2.log == first.run_dir / "tests-601.out"
+        # A retry is a new test run in a new directory; the one before is
+        # the previous run its submission settles.
+        t2.state = NodeState.PENDING
+        assert start_ready_nodes(tmp_path, config, g_t2, now=lambda: T0) == [t2.id]
+        second, previous = submitted[1]
+        assert second.test_run_id != first.test_run_id
+        assert previous == first.run_dir
+        assert t2.test_run_id == second.test_run_id
 
         # 3. apptests.submit raises TestsStillQueued -> FAILED
         t3 = _node(
@@ -1245,6 +1317,7 @@ class TestStartReadyNodesAndConcurrency:
         assert start_ready_nodes(tmp_path, config, _graph([t3]), now=lambda: T0) == []
         assert t3.state is NodeState.FAILED
         assert t3.detail == "still queued"
+        assert t3.test_run_id is None  # nothing was submitted
 
     def test_slurm_harness_requires_both_local_and_qos_caps_and_counts_phase_b_jobs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
