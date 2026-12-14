@@ -94,6 +94,7 @@ def _node(
     cluster: str | None = None,
     run_id: str = "RUN1",
     test_run_id: str | None = None,
+    session_root: Path | None = None,
 ) -> GraphNode:
     return GraphNode(
         id=node_id,
@@ -119,6 +120,7 @@ def _node(
         cluster=cluster,
         run_id=run_id,
         test_run_id=test_run_id,
+        session_root=session_root,
     )
 
 
@@ -541,6 +543,7 @@ class TestLocalWorkers:
         n1 = _node(
             "06-resume-cece",
             role=NodeRole.RESUME,
+            session_root=sroot,
             stage=Stage.RESUME,
             session=resolved.name,
             state=NodeState.RUNNING,
@@ -559,6 +562,7 @@ class TestLocalWorkers:
         n2 = _node(
             "06-resume-cece",
             role=NodeRole.RESUME,
+            session_root=sroot,
             stage=Stage.RESUME,
             session=resolved.name,
             state=NodeState.RUNNING,
@@ -577,6 +581,7 @@ class TestLocalWorkers:
         n3 = _node(
             "06-resume-cece",
             role=NodeRole.RESUME,
+            session_root=sroot,
             stage=Stage.RESUME,
             session=resolved.name,
             state=NodeState.RUNNING,
@@ -594,6 +599,7 @@ class TestLocalWorkers:
         n4 = _node(
             "06-resume-cece",
             role=NodeRole.RESUME,
+            session_root=sroot,
             stage=Stage.RESUME,
             session=resolved.name,
             state=NodeState.RUNNING,
@@ -675,6 +681,7 @@ class TestSlurmPollingAndJudging:
         h = _node(
             "05-harness-cece",
             role=NodeRole.HARNESS,
+            session_root=sroot,
             stage=Stage.HARNESS,
             session=resolved.name,
             kind=NodeKind.SLURM,
@@ -923,6 +930,7 @@ class TestSlurmPollingAndJudging:
         h_fail = _node(
             "05-harness-cece",
             role=NodeRole.HARNESS,
+            session_root=sroot,
             stage=Stage.HARNESS,
             session=resolved.name,
             kind=NodeKind.SLURM,
@@ -945,6 +953,7 @@ class TestSlurmPollingAndJudging:
         h_empty = _node(
             "05-harness-cece",
             role=NodeRole.HARNESS,
+            session_root=sroot,
             stage=Stage.HARNESS,
             session=resolved.name,
             kind=NodeKind.SLURM,
@@ -979,6 +988,7 @@ class TestSlurmPollingAndJudging:
         h_ok = _node(
             "05-harness-cece",
             role=NodeRole.HARNESS,
+            session_root=sroot,
             stage=Stage.HARNESS,
             session=resolved.name,
             kind=NodeKind.SLURM,
@@ -1347,6 +1357,7 @@ class TestStartReadyNodesAndConcurrency:
         h1 = _node(
             "05-harness-cece-s1",
             role=NodeRole.HARNESS,
+            session_root=s1_root,
             stage=Stage.HARNESS,
             session="s1",
             kind=NodeKind.SLURM,
@@ -1356,6 +1367,7 @@ class TestStartReadyNodesAndConcurrency:
         h2 = _node(
             "05-harness-cece-s2",
             role=NodeRole.HARNESS,
+            session_root=session_root(config, app, _s2),
             stage=Stage.HARNESS,
             session="s2",
             kind=NodeKind.SLURM,
@@ -1378,6 +1390,7 @@ class TestStartReadyNodesAndConcurrency:
         h_phase_a = _node(
             "05-harness-cece-a",
             role=NodeRole.HARNESS,
+            session_root=s1_root,
             stage=Stage.HARNESS,
             session="s1",
             kind=NodeKind.SLURM,
@@ -1463,6 +1476,7 @@ class TestLiveHelpersAndCancel:
         n_harness = _node(
             "05-harness-cece",
             role=NodeRole.HARNESS,
+            session_root=sroot,
             stage=Stage.HARNESS,
             session=resolved.name,
             kind=NodeKind.SLURM,
@@ -1516,7 +1530,7 @@ class TestLiveHelpersAndCancel:
         monkeypatch.setattr(os, "kill", _fake_kill)
 
         # Dry run: reports what would be cancelled, performs no actions, does not mutate graph
-        slurm_ids, local_ids = cancel_graph(tmp_path, config, graph, dry_run=True)
+        slurm_ids, local_ids = cancel_graph(tmp_path, graph, dry_run=True)
         assert slurm_ids == ["800", "801", "802"]
         assert local_ids == ["01-source-here"]
         assert scancel_calls == []
@@ -1526,7 +1540,7 @@ class TestLiveHelpersAndCancel:
         assert "remote-node" in caplog.text
 
         # Real cancel
-        slurm_ids2, local_ids2 = cancel_graph(tmp_path, config, graph, dry_run=False)
+        slurm_ids2, local_ids2 = cancel_graph(tmp_path, graph, dry_run=False)
         assert slurm_ids2 == ["800", "801", "802"]
         assert local_ids2 == ["01-source-here"]
         assert scancel_calls == [(["800", "801"], "c6"), (["802"], "c7")]
@@ -1543,3 +1557,19 @@ class TestLiveHelpersAndCancel:
         assert n_child.state is NodeState.BLOCKED
         assert n_child.blocked_by == "05-harness-cece"
         assert read_graph(tmp_path) == graph
+
+
+def test_a_harness_node_without_a_session_root_is_refused(tmp_path: Path) -> None:
+    # The graph is where a session's root is found: a harness node `run`
+    # did not give one cannot be followed.
+    config = _make_config(tmp_path, overrides={"harness.submit_only": True})
+    harness = _node(
+        "05-harness-cece",
+        role=NodeRole.HARNESS,
+        stage=Stage.HARNESS,
+        kind=NodeKind.SLURM,
+        qos="batch",
+        state=NodeState.RUNNING,
+    )
+    with pytest.raises(ValueError, match="05-harness-cece records no session root"):
+        reconcile_graph(tmp_path, config, _graph([harness]))

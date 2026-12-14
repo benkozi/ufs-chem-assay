@@ -482,14 +482,13 @@ applications:            # one section per application in the run
     ...
 harness:
   suite_config: simple-maccity-suite.yaml
-  output_root: ufs-chem-assay-output
   submit_only: true    # slurm: submit every job, write jobs.yaml, stop; `watch` evaluates
   ...
 slurm: ...
 concurrency:           # task-graph concurrency caps for `run` and `watch`
   local: 1             # max concurrent local/login-node workers (default 1)
   qos: {}              # optional per-QOS cap on concurrent Slurm jobs, e.g. {debug: 4}
-sessions:              # one pytest session per entry, under <output_root>/<session>
+sessions:              # one pytest session per entry, under runs/<run id>/sessions/<session>
   simple-maccity: {}   # the sections above as written
   gcafs-anthro:        # an overlay, one level deep: its suite, timeout cap, job geometry
     harness: {suite_config: gcafs-anthro-suite.yaml, run_timeout_s: 28800, env: {...}}
@@ -600,7 +599,13 @@ uv run ufs-chem-assay watch                                           # evaluate
 Every invocation, dry runs included, is one graph run with its own id
 (a ULID) and its own directory, `<root_dir>/runs/<run id>/`: everything
 the run produces as evidence goes there and nowhere else, so runs on one
-root never overwrite or mix with each other. It writes the effective
+root never overwrite or mix with each other. The driver sessions it
+starts write there too, each a new output root under
+`<root_dir>/runs/<run id>/sessions/` (nothing is cleaned: each is new),
+which its harness and resume nodes record in the graph; a `--stage
+resume` rerun resumes the sessions the carried-over harness nodes
+started, under their own runs, and is refused when no harness node ran
+before it. It writes the effective
 configuration — the file with every override merged in, as validated,
 plus the `run_id` — to `<root_dir>/runs/<run id>/scripts/run-config.yaml`
 beside the rendered scripts, and writes the persisted DAG task graph to
@@ -734,7 +739,7 @@ test stage, `[pytest]` for the pytest session), so a captured `run ...
 && watch ...` reads apart. A run config naming several applications is a
 comprehensive run: the DAG connects each application's own stages
 independently, and the harness stage runs one pytest session per
-application, each under `<output_root>/<application>`; `--application
+application, each under `runs/<run id>/sessions/<application>`; `--application
 NAME` (repeatable) narrows such a run.
 
 **The application's own tests.** `tests.enabled: true` on an application
@@ -1355,9 +1360,11 @@ cannot name which. Without `builds:` nothing about a run changes.
 file's `harness:`, `slurm:` and `baselines:` sections, one level deep: an
 overlaid key replaces the base value whole (a session that restates `env`
 restates all of it), and `runtime` is config-wide. Each entry is one
-pytest session with its own output root, `<output_root>/<session>`
-(`<output_root>/<application>/<session>` in a comprehensive run), its own
-`run.yaml`, run ULID, `benchmarks.csv` and upload, so every per-root
+pytest session with its own output root under the graph run that
+started it, `<root_dir>/runs/<run id>/sessions/[<toolchain>/][<application>/]<session>`
+(the application segment only in a comprehensive run), its own
+`run.yaml` (whose `graph_run_id` names that run), run ULID,
+`benchmarks.csv` and upload, so every per-root
 command works per session unchanged; `--session NAME` (repeatable)
 narrows a run to some of them, and `--override
 sessions:<name>:<section>:<key>=<value>` reaches one entry. Without
@@ -1398,8 +1405,8 @@ is a convenience for watching, not a requirement. `ufs-chem-assay cancel
 worker tracked in `graph.json`; `ufs-chem-assay cancel
 --output-root=<session root>` scancels a session's jobs still in the
 queue, `cancel --test-run=<test run directory>` cancels a queued test job, and
-`clean_root` refuses to remove a root whose ledger lists queued jobs,
-naming that command.
+pytest's `--combo-clean-root` refuses to remove a root whose ledger
+lists queued jobs, naming that command.
 
 **Multi-cluster Slurm.** On a machine whose jobs go to a named cluster
 (Gaea: `slurm.extra_args: --clusters=c7`), `sbatch --parsable` answers
@@ -1407,7 +1414,7 @@ naming that command.
 — in `jobs.yaml` for the driver jobs, in `tests.yaml` for a test job —
 and names it (`-M <cluster>`) on every later `squeue`, `sacct` and
 `scancel` about that job: the wait inside pytest, `watch`, `cancel`,
-`evaluate-tests`, the `clean_root` guard. `extra_args` is the only
+`evaluate-tests`, the `--combo-clean-root` guard. `extra_args` is the only
 setting; no `SLURM_CLUSTERS` is needed in the shell, and a ledger whose
 jobs are on two clusters is asked once per cluster. A job submitted
 without a cluster name is asked about without one, as before.
@@ -1487,8 +1494,7 @@ procedure for reading a transfer with these is
 [.agents/skills/read-assay-transfer/](.agents/skills/read-assay-transfer/SKILL.md).
 
 The
-CLI never deletes anything except the harness output root
-(`clean_root`), and never mutates an existing checkout without
+CLI never deletes anything, and never mutates an existing checkout without
 `update_source`. An application's `ref` is a branch, a tag, or a commit
 written as its full forty-character id. A commit is a pin: the source
 stage checks it out detached (`git checkout --detach`, then the
@@ -1708,7 +1714,9 @@ directory per combination:
   jobs.yaml                    # slurm: the job ledger — every combination's job as
                                #   submitted (id, script, .out, deadline), who submitted,
                                #   and when a session evaluated them with what status
-  run.yaml                       # run manifest: session ULID; the application and
+  run.yaml                       # run manifest: session ULID; graph_run_id (the
+                                 #   graph run that started it, null when pytest
+                                 #   ran it directly); the application and
                                  #   its checkout's HEAD SHA (application_commit; null
                                  #   only when no checkout is configured — a configured
                                  #   root that is not a git checkout fails the session
@@ -1801,29 +1809,36 @@ smallest value above zero, empty when none —, `max`, `median`).
 
 ## Output upload
 
-A finished run's **whole output root** — `run.yaml`, the CSVs, every
+A finished session's **whole output root** — `run.yaml`, the CSVs, every
 combination directory with its NetCDF, `.out`, logs, plots, job script and
-`baseline.yaml` — can be copied to an output store under its run ULID:
+`baseline.yaml` — can be copied to an output store as one zip, and back by
+its session ULID (`run_id` in `run.yaml`):
 
 ```sh
 AWS_PROFILE=<profile> uv run ufs-chem-assay upload-output --output-root=<root> [--dry-run]
-AWS_PROFILE=<profile> uv run ufs-chem-assay download-output --ulid=<run_id> --dest=<dir> [--dry-run]
+AWS_PROFILE=<profile> uv run ufs-chem-assay download-output --ulid=<run_id> [--run=<graph run id>] --dest=<dir> [--dry-run]
 ```
 
 The store is `ASSAY_OUTPUT_STORE` (the run config's `outputs.store`), by
-default **`s3://ufs-chem/assay-output`** — the copy lives at
-`<store>/<run_id>/`, beside the `baselines/` prefix in the same bucket;
-`--store` overrides it per call, and a local directory works as a store too
-(no AWS needed). Uploading is one resumable `aws s3 sync`: re-running it
-transfers only what changed (a `baseline.yaml` written by a later publish,
-say) and never deletes anything, and nothing is refused — a run is the same
-run every time. `upload.yaml`, written into the root first and uploaded
-with it, records the run ULID, store, destination, when, by whom, and the
-file count and bytes. The download lands at `<dest>/<run_id>/` (`--dest` is
-required), refuses a ULID the store does not hold, and never deletes local
-files. `--dry-run` on either passes the wrapper's `--dryrun` through (a file
-count for a directory store); an S3 store is probed first so a node without
-network fails in seconds.
+default **`s3://ufs-chem/assay-output`**, beside the `baselines/` prefix in
+the same bucket; `--store` overrides it per call, and a local directory
+works as a store too (no AWS needed). A session `run` started (its
+`run.yaml` names a `graph_run_id`) goes to
+`<store>/runs/<graph run id>/sessions/[<toolchain>/][<application>/][<session>/]<run_id>.zip`,
+its root's own path under the run directory; one pytest ran directly goes
+to `<store>/sessions/<run_id>.zip`. Logs and NetCDF are deflated, plots
+stored as they are. Re-running the upload replaces the zip (a
+`baseline.yaml` written by a later publish goes in), and nothing is
+refused — a session is the same session every time. `upload.yaml`, written
+into the root first and zipped with it, records the session and graph run
+ULIDs, store, key, destination, when, by whom, and the file count and
+bytes. The download finds the zip — under `runs/<graph run id>/sessions/`
+with `--run`, else `sessions/`, else any `runs/*/sessions/`, refusing an id
+found twice — and unpacks it into `<dest>/<run_id>/` (`--dest` is
+required), refreshing files in place and never deleting local ones; a zip
+without `run.yaml`, or with a member outside the root, is refused.
+`--dry-run` on either names the zip and writes nothing; an S3 store is
+probed first so a node without network fails in seconds.
 
 `pytest --upload-output` (the run config's `harness.upload_output`, **false
 in every template**) does the upload as the last step of the session, after
@@ -1936,7 +1951,7 @@ Harness-wide:
 | `ASSAY_ENABLE_BASELINE_COMPARISONS` | global switch; `false` skips comparison tests | `true`                          |
 | `ASSAY_BASELINE_STORE`          | where `publish-baselines` writes `<store>/<ulid>/` (append-only): an `s3://bucket/prefix` (never a bucket root) or a local directory | `s3://ufs-chem/baselines` |
 | `ASSAY_TRANSFER_S3_URI`         | where `fetch-transfer` finds payloads when neither `--uri` nor `--config-file` names one: an `s3://bucket/prefix` (e.g. `s3://ufs-chem/assay-logs`); not mirrored in the run config, whose `transfer.s3.uri` is the sending side | (none) |
-| `ASSAY_OUTPUT_STORE`            | where `upload-output` / `--upload-output` copy a run's whole output root as `<store>/<run_id>/` (resumable): an `s3://bucket/prefix` or a local directory | `s3://ufs-chem/assay-output` |
+| `ASSAY_OUTPUT_STORE`            | where `upload-output` / `--upload-output` put a session's whole output root as one zip, `runs/<graph run id>/sessions/…/<run_id>.zip` or `sessions/<run_id>.zip`: an `s3://bucket/prefix` or a local directory | `s3://ufs-chem/assay-output` |
 | `ASSAY_BASELINE_ATOL`           | absolute data tolerance over every comparison's own `atol` (`--baseline-atol` wins) | unset → the entries' values |
 | `ASSAY_BASELINE_RTOL`           | relative data tolerance (× \|baseline\|) over every comparison's own `rtol` (`--baseline-rtol` wins) | unset → the entries' values |
 | `ASSAY_INPUT_SEARCH_PATH`       | colon-separated dirs `fetch` searches recursively, by basename, to link source-less (`url: null`) inputs into the data directory | unset → absent ones fail |

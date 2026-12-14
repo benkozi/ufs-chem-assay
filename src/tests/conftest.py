@@ -1,5 +1,6 @@
 import dataclasses
 import hashlib
+import os
 import shutil
 import subprocess
 import time
@@ -161,8 +162,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--upload-output",
         action="store_true",
         help=(
-            "At session end, after every other artifact, copy the whole output "
-            "root to ASSAY_OUTPUT_STORE under the run ULID (off by default; a "
+            "At session end, after every other artifact, upload the whole "
+            "output root to ASSAY_OUTPUT_STORE as one zip (off by default; a "
             "dry-run session uploads nothing)."
         ),
     )
@@ -1069,6 +1070,9 @@ def combo_roots(
             )
     manifest = RunManifest(
         run_id=request.config.stash[_RUN_ID],
+        # Set by `run`'s scheduler for the stage scripts it starts; an empty
+        # or absent value is a session pytest ran directly.
+        graph_run_id=os.environ.get(CONVENTIONS.env_var("GRAPH_RUN_ID")) or None,
         application=app.name,
         application_commit=request.config.stash[_APPLICATION_COMMIT],
         harness_version=request.config.stash[_HARNESS_VERSION],

@@ -157,9 +157,10 @@ class Settings(BaseSettings):
     output_store: str = Field(
         CONVENTIONS.default_output_store,
         description=(
-            "Where upload-output copies a run's whole output root as "
-            "<store>/<run_id>/ (resumable, never deleting): an S3 prefix "
-            "(s3://bucket/prefix, never a bucket root) or a local directory"
+            "Where upload-output puts a session's whole output root as one zip, "
+            "runs/<graph run id>/sessions/…/<session id>.zip or "
+            "sessions/<session id>.zip: an S3 prefix (s3://bucket/prefix, never "
+            "a bucket root) or a local directory"
         ),
     )
     transfer_s3_uri: str | None = Field(

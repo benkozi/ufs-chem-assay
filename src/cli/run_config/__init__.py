@@ -5,8 +5,8 @@ with command-line overrides merged in before validation.
 A run config describes one or several *sessions*: `sessions:` is a map of
 session name to an overlay on the file's harness:/slurm:/baselines:
 sections, one level deep (an overlaid key replaces the base value whole).
-Each session is one pytest session with its own output root
-(<output_root>/<session>) and job geometry. No `sessions:` means one
+Each session is one pytest session with its own output root (under its
+graph run, runs/<graph run id>/sessions/…/<session>) and job geometry. No `sessions:` means one
 implicit, nameless session with today's paths and script names.
 
 The package: `sections` (the file's sections as models), `sessions` (the

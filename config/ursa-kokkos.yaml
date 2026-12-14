@@ -147,8 +147,6 @@ outputs:
   store: s3://ufs-chem/assay-output
 harness:  # the opt-in driver session (see the header); as config/ursa.yaml except where noted
   suite_config: simple-maccity-suite.yaml
-  output_root: ufs-chem-assay-output  # relative: under the toolchain's CECE checkout, then /<toolchain>/<session>
-  clean_root: true
   record_benchmarks: false  # a Debug-build row has build_type Debug; not appended to the committed files by default
   submit_only: true  # submit every driver job, write jobs.yaml, stop; `watch` evaluates
   env:  # exported inside every driver job

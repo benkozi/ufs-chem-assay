@@ -264,7 +264,7 @@ def _build_report(
                 resolved = next(
                     s for s in tc_config.resolved_sessions() if s.name == node.session
                 )
-                sroot = session_root(tc_config, app, resolved)
+                sroot = session_root(tc_config, app, resolved, graph)
                 session_summaries.append(
                     summarize_session(
                         sroot,

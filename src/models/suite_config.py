@@ -501,6 +501,14 @@ class RunManifest(StrictModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     run_id: str  # session ULID; its timestamp encodes the run start
+    graph_run_id: str | None = Field(
+        default=None,
+        description=(
+            "The graph run that started the session (ASSAY_GRAPH_RUN_ID, which "
+            "`run` exports): its root is under runs/<graph_run_id>/sessions/; "
+            "null for a session pytest ran directly"
+        ),
+    )
     application: str = Field(
         description="Registry name of the application the session ran"
     )

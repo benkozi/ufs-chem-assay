@@ -39,7 +39,6 @@ from cli.sessions import (
     job_script_for_tests,
     new_test_run,
     provenance_for_tests,
-    session_root,
     test_run_dir,
 )
 from cli.shell import create_log, log_header
@@ -83,12 +82,11 @@ def _variant_and_app(
     return tc_config.for_build(app.name, node.build), app
 
 
-def _node_session_root(config: RunConfig, node: GraphNode) -> Path:
-    assert node.application is not None
-    tc_config = _toolchain_config(config, node)
-    app = get_application(node.application)
-    session = next(s for s in tc_config.resolved_sessions() if s.name == node.session)
-    return session_root(tc_config, app, session)
+def _node_session_root(node: GraphNode) -> Path:
+    """A harness or resume node's session root, as the graph recorded it."""
+    if node.session_root is None:
+        raise ValueError(f"{node.id} records no session root")
+    return node.session_root
 
 
 def _try_read_ledger(sroot: Path) -> JobLedger | None:
@@ -114,7 +112,7 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def _finish_from_exit_file(config: RunConfig, node: GraphNode, clock: Clock) -> None:
+def _finish_from_exit_file(node: GraphNode, clock: Clock) -> None:
     assert node.exit_file is not None
     rc = int(node.exit_file.read_text().strip())
     node.exit_file.unlink(missing_ok=True)
@@ -131,7 +129,7 @@ def _finish_from_exit_file(config: RunConfig, node: GraphNode, clock: Clock) -> 
             node.exit_status = rc
             node.finished_at = clock()
             return
-        ledger = _try_read_ledger(_node_session_root(config, node))
+        ledger = _try_read_ledger(_node_session_root(node))
         if ledger is None or not ledger.jobs:
             node.state = NodeState.PASSED
             node.exit_status = 0
@@ -139,7 +137,7 @@ def _finish_from_exit_file(config: RunConfig, node: GraphNode, clock: Clock) -> 
         return
 
     if node.role is NodeRole.RESUME:
-        ledger = _try_read_ledger(_node_session_root(config, node))
+        ledger = _try_read_ledger(_node_session_root(node))
         if (
             rc == 0
             and ledger is not None
@@ -161,19 +159,17 @@ def _finish_from_exit_file(config: RunConfig, node: GraphNode, clock: Clock) -> 
     node.finished_at = clock()
 
 
-def _reap_local_worker(
-    config: RunConfig, node: GraphNode, clock: Clock, hostname: str
-) -> bool:
+def _reap_local_worker(node: GraphNode, clock: Clock, hostname: str) -> bool:
     assert node.pid is not None
     if node.exit_file is not None and node.exit_file.is_file():
-        _finish_from_exit_file(config, node, clock)
+        _finish_from_exit_file(node, clock)
         return True
     if node.host != hostname:
         return False
     if _pid_alive(node.pid):
         return False
     if node.exit_file is not None and node.exit_file.is_file():
-        _finish_from_exit_file(config, node, clock)
+        _finish_from_exit_file(node, clock)
         return True
     pid, host = node.pid, node.host
     node.pid = None
@@ -187,7 +183,7 @@ def _reap_local_worker(
 
 
 def _poll_slurm_nodes(
-    config: RunConfig, graph: TaskGraph
+    graph: TaskGraph,
 ) -> tuple[dict[str, str], dict[str, JobLedger | None]]:
     pairs: list[tuple[str, str | None]] = []
     harness_ledgers: dict[str, JobLedger | None] = {}
@@ -197,7 +193,7 @@ def _poll_slurm_nodes(
         if node.role in (NodeRole.BUILD, NodeRole.TEST) and node.job_id is not None:
             pairs.append((node.job_id, node.cluster))
         elif node.role is NodeRole.HARNESS and node.pid is None:
-            ledger = _try_read_ledger(_node_session_root(config, node))
+            ledger = _try_read_ledger(_node_session_root(node))
             harness_ledgers[node.id] = ledger
             if ledger is not None:
                 pairs.extend((j.job_id, j.cluster) for j in ledger.jobs)
@@ -350,11 +346,11 @@ def _reconcile_graph(
         if (
             node.state is NodeState.RUNNING
             and node.pid is not None
-            and _reap_local_worker(config, node, clock, hostname)
+            and _reap_local_worker(node, clock, hostname)
         ):
             changed = True
 
-    states, harness_ledgers = _poll_slurm_nodes(config, graph)
+    states, harness_ledgers = _poll_slurm_nodes(graph)
     for node in graph.nodes.values():
         if node.state is not NodeState.RUNNING or node.kind is not NodeKind.SLURM:
             continue
@@ -441,7 +437,6 @@ def _qos_allows(graph: TaskGraph, active_qos: dict[str, int], qos: str | None) -
 
 
 def _active_counts(
-    config: RunConfig,
     graph: TaskGraph,
     states: dict[str, str] | None,
     harness_ledgers: dict[str, JobLedger | None] | None,
@@ -456,7 +451,7 @@ def _active_counts(
         for n in graph.nodes.values()
     )
     if need_phase_b and (states is None or harness_ledgers is None):
-        states, harness_ledgers = _poll_slurm_nodes(config, graph)
+        states, harness_ledgers = _poll_slurm_nodes(graph)
     polled_states = states or {}
     polled_ledgers = harness_ledgers or {}
 
@@ -581,7 +576,7 @@ def _start_ready_nodes(
     harness_ledgers: dict[str, JobLedger | None] | None = None,
 ) -> tuple[list[str], bool]:
     clock = _clock(now)
-    active_local, active_qos = _active_counts(config, graph, states, harness_ledgers)
+    active_local, active_qos = _active_counts(graph, states, harness_ledgers)
     started: list[str] = []
     changed = False
     sync_failed = False
@@ -705,7 +700,6 @@ def has_local_worker_here(graph: TaskGraph) -> bool:
 
 def cancel_graph(
     root_dir: Path,
-    config: RunConfig,
     graph: TaskGraph,
     *,
     dry_run: bool = False,
@@ -714,7 +708,7 @@ def cancel_graph(
 
     Returns `(cancelled_slurm_ids, cancelled_local_node_ids)`.
     """
-    states, harness_ledgers = _poll_slurm_nodes(config, graph)
+    states, harness_ledgers = _poll_slurm_nodes(graph)
     live_slurm: list[tuple[str, str | None]] = []
     cancelled_nodes: set[str] = set()
 

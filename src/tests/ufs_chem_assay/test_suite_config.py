@@ -246,8 +246,9 @@ def test_run_manifest_round_trips_through_yaml(
     manifest.to_yaml(manifest_path)
 
     dumped = yaml.safe_load(manifest_path.read_text())
-    assert list(dumped)[:6] == [
+    assert list(dumped)[:7] == [
         "run_id",
+        "graph_run_id",
         "application",
         "application_commit",
         "build_type",

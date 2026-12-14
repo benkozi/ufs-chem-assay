@@ -62,6 +62,22 @@ class RunLayout(StrictModel):
         """The `run` transcript: one per graph run."""
         return self.logs_dir / CONVENTIONS.run_transcript
 
+    @property
+    def sessions_dir(self) -> Path:
+        """The output roots of the driver sessions the run started."""
+        return self.run_dir / CONVENTIONS.sessions_dirname
+
+    def session_dir(
+        self, toolchain: str | None, application: str | None, session: str | None
+    ) -> Path:
+        """One driver session's output root:
+        <run dir>/sessions/[<toolchain>/][<application>/][<session>]."""
+        path = self.sessions_dir
+        for part in (toolchain, application, session):
+            if part is not None:
+                path = path / part
+        return path
+
     def tests_lane_dir(
         self, toolchain: str | None, application: str, build: str | None
     ) -> Path:

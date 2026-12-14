@@ -120,7 +120,7 @@ def test_gcafs_anthro_runbook_covers_the_use_case() -> None:
         "gcafs-anthro/benchmarks.csv",
         "upload-output --output-root=",
         "download-output --ulid",
-        "assay-output/<run ULID>",
+        "assay-output/runs/$RUN/sessions/gcafs-anthro/<session ULID>.zip",
     ):
         assert needle in text, needle
     assert "GCAFS=(" not in text  # the override list became a session overlay

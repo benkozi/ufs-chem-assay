@@ -12,7 +12,6 @@ import apptests
 from cli.commands import Subparsers
 from cli.graph import read_graph
 from cli.scheduler import cancel_graph
-from cli.sessions import load_effective
 from jobs import cancel_jobs, read_ledger
 from logs import get_logger
 
@@ -62,14 +61,13 @@ def _cancel_root(root_dir: Path, *, dry_run: bool) -> int:
     resolved = root_dir.resolve()
     try:
         graph = read_graph(resolved)
-        if graph is None:
-            logger.info("%s: no task graph; nothing to cancel", resolved)
-            return 0
-        config = load_effective(resolved, graph.run_id)
     except ValueError as exc:
         logger.info("%s; nothing to cancel", exc)
         return 0
-    slurm_ids, local_ids = cancel_graph(resolved, config, graph, dry_run=dry_run)
+    if graph is None:
+        logger.info("%s: no task graph; nothing to cancel", resolved)
+        return 0
+    slurm_ids, local_ids = cancel_graph(resolved, graph, dry_run=dry_run)
     if not slurm_ids and not local_ids:
         logger.info("%s: nothing running; nothing to cancel", resolved)
         return 0

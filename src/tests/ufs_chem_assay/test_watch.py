@@ -132,9 +132,13 @@ def _fake_local_resume(
 
 
 def _session_root(root: Path, session: str) -> Path:
-    # <checkout>/<harness.output_root>/<session>: the template's relative
-    # output root resolves against the CECE checkout under root_dir.
-    return root / "CECE" / "ufs-chem-assay-output" / session
+    # <root>/runs/<graph run id>/sessions/<session>: the session's harness
+    # node names it, under the graph run that rendered it.
+    graph = read_graph(root)
+    assert graph is not None
+    path = root / "runs" / graph.run_id / "sessions" / session
+    assert any(node.session_root == path for node in graph.nodes.values())
+    return path
 
 
 def _ledger(root: Path, session: str, job_ids: list[str]) -> Path:

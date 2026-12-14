@@ -528,7 +528,6 @@ def test_ursa_template_gcafs_anthro_session_bakes_in_the_use_case() -> None:
     assert simple.slurm == config.slurm
     assert simple.baselines == config.baselines
     assert simple.harness.suite_config == "simple-maccity-suite.yaml"
-    assert gcafs.harness.output_root == simple.harness.output_root
 
 
 def test_outputs_section_and_upload_flag_default_off_everywhere() -> None:
@@ -959,7 +958,12 @@ def test_session_output_root_four_shapes(tmp_path: Path) -> None:
     try:
         one = load_run_config(TEMPLATES_DIR / "local.yaml")
         (nameless,) = one.resolved_sessions()
-        assert one.session_output_root(cece, nameless) == "ufs-chem-assay-output/cece"
+        sessions = one.root_dir / "runs" / "RUN1" / "sessions"
+        assert one.session_output_root(cece, nameless) == sessions / "cece"
+        # Another graph run's session (a resume-only rerun's): that run's dir.
+        assert one.session_output_root(cece, nameless, graph_run_id="RUN0") == (
+            one.root_dir / "runs" / "RUN0" / "sessions" / "cece"
+        )
         two_apps = load_run_config(
             run_config_file(
                 tmp_path,
@@ -968,14 +972,13 @@ def test_session_output_root_four_shapes(tmp_path: Path) -> None:
             )
         )
         (nameless,) = two_apps.resolved_sessions()
-        assert (
-            two_apps.session_output_root(stub, nameless) == "ufs-chem-assay-output/stub"
+        assert two_apps.session_output_root(stub, nameless) == (
+            two_apps.root_dir / "runs" / "RUN1" / "sessions" / "stub"
         )
         ursa = load_run_config(TEMPLATES_DIR / "ursa.yaml")
         simple, gcafs = ursa.resolved_sessions()
-        assert (
-            ursa.session_output_root(cece, gcafs)
-            == "ufs-chem-assay-output/gcafs-anthro"
+        assert ursa.session_output_root(cece, gcafs) == (
+            ursa.root_dir / "runs" / "RUN1" / "sessions" / "gcafs-anthro"
         )
         both = load_run_config(
             run_config_file(
@@ -984,12 +987,30 @@ def test_session_output_root_four_shapes(tmp_path: Path) -> None:
             )
         )
         simple, gcafs = both.resolved_sessions()
-        assert (
-            both.session_output_root(cece, simple)
-            == "ufs-chem-assay-output/cece/simple-maccity"
+        assert both.session_output_root(cece, simple) == (
+            both.root_dir / "runs" / "RUN1" / "sessions" / "cece" / "simple-maccity"
         )
+        # Only a graph run has sessions: a config without a run id has none.
+        with pytest.raises(ValueError, match="no run id"):
+            load_run_config(
+                TEMPLATES_DIR / "local.yaml", run_id=None
+            ).session_output_root(cece, nameless)
     finally:
         del REGISTRY["stub"]
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["harness.output_root", "harness.clean_root", "sessions.x.harness.output_root"],
+)
+def test_the_dropped_session_root_keys_are_refused(tmp_path: Path, key: str) -> None:
+    # Every session `run` starts lives under its graph run: a run config
+    # cannot move it, nor ask for a clean root (each one is new).
+    overrides: dict[str, object] = {key: "elsewhere" if "output" in key else True}
+    if key.startswith("sessions."):
+        overrides["sessions.x.harness.suite_config"] = "simple-maccity-suite.yaml"
+    with pytest.raises(ValidationError, match=key.rsplit(".", 1)[1]):
+        load_run_config(run_config_file(tmp_path, "local.yaml", overrides=overrides))
 
 
 def test_override_reaches_a_session_overlay(tmp_path: Path) -> None:

@@ -163,12 +163,15 @@ def test_upload_record_is_reported(tmp_path: Path) -> None:
     clean_root(root)
     record = OutputUploadRecord(
         run_id=RUN_ID,
+        graph_run_id="01JGRAPH",
         store="s3://ufs-chem/assay-output",
-        destination=f"s3://ufs-chem/assay-output/{RUN_ID}/",
+        key=f"runs/01JGRAPH/sessions/s1/{RUN_ID}.zip",
+        destination=f"s3://ufs-chem/assay-output/runs/01JGRAPH/sessions/s1/{RUN_ID}.zip",
         uploaded_at=T0,
         uploaded_by="u@ursa",
         files=10,
         bytes=100,
+        zip_bytes=None,
     )
     with open(root / CONVENTIONS.upload_record, "w") as f:
         yaml.safe_dump(record.model_dump(mode="json"), f)

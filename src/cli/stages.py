@@ -705,11 +705,15 @@ def _pytest_stage(
     session: ResolvedSession,
     *,
     resume: bool,
+    graph_run_id: str | None,
 ) -> list[str]:
     """The harness stage's body, or the resume stage's: the same exports and
-    cd, then the pytest session. The harness line carries --combo-clean-root,
-    --dry-run and --submit-only as configured; the resume line carries
-    --resume on the same root and none of those three. The session flags
+    cd, then the pytest session. The session's output root is new, under the
+    graph run that starts it (`graph_run_id`, default the config's; a
+    resume-only rerun names the harness node's run), so nothing is ever
+    cleaned. The harness line carries --dry-run and --submit-only as
+    configured; the resume line carries --resume on the same root and
+    neither of those. The session flags
     (publish, record, upload, no_suite_update) and pytest_args appear on
     both: the submit session performs the start-of-session probes and defers
     the actions, and -k must select the same combinations in both halves."""
@@ -720,12 +724,9 @@ def _pytest_stage(
     ]
     if resume:
         pytest_args.append("--resume")
-    pytest_args.append(
-        f"--combo-output-root={config.session_output_root(app, session)}"
-    )
+    root = config.session_output_root(app, session, graph_run_id=graph_run_id)
+    pytest_args.append(f"--combo-output-root={root}")
     if not resume:
-        if harness.clean_root:
-            pytest_args.append("--combo-clean-root")
         if harness.pytest_dry_run:
             pytest_args.append("--dry-run")
         if harness.submit_only:
@@ -1062,6 +1063,7 @@ def render_stage(
     *,
     shared_data: bool = True,
     sessions: list[ResolvedSession] | None = None,
+    graph_run_id: str | None = None,
 ) -> ShellScript:
     """The stand-alone script for one stage of one application — of one
     session for the per-session stages (harness, resume): shebang, strict
@@ -1070,6 +1072,8 @@ def render_stage(
     (HARNESS_VENV_OFF). `session`: required when the config names sessions, implied
     otherwise; the resume stage needs the session's harness.submit_only.
     `sessions`: the sessions the data stage fetches for (default: all).
+    `graph_run_id`: the graph run whose sessions directory holds a
+    per-session stage's output root (default: the config's run).
     `shared_data`: render the harness-wide data lines (the cartopy cache) —
     once per run, under the first application."""
     if stage not in app.stages:
@@ -1085,7 +1089,12 @@ def render_stage(
         if stage is Stage.RESUME and not session.harness.submit_only:
             raise ValueError("resume is rendered only with harness.submit_only: true")
         body = _pytest_stage(
-            config, app, section, session, resume=stage is Stage.RESUME
+            config,
+            app,
+            section,
+            session,
+            resume=stage is Stage.RESUME,
+            graph_run_id=graph_run_id,
         )
         name = stage_name(stage, app.name, config.toolchain, session.name)
         if session.name is not None:

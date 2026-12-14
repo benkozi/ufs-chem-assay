@@ -66,9 +66,10 @@ class OutputsSection(StrictModel):
     store: str = Field(
         default=CONVENTIONS.default_output_store,
         description=(
-            "ASSAY_OUTPUT_STORE: where upload-output (and --upload-output) copies a "
-            "run's whole output root as <store>/<run_id>/: an s3://bucket/prefix or "
-            "a local directory"
+            "ASSAY_OUTPUT_STORE: where upload-output (and --upload-output) puts a "
+            "session's whole output root as one zip under "
+            "runs/<graph run id>/sessions/: an s3://bucket/prefix or a local "
+            "directory"
         ),
     )
 
@@ -89,18 +90,6 @@ class HarnessSection(StrictModel):
             "names; every match runs in one session (e.g. 'ex[0-9]-suite.yaml')"
         ),
     )
-    output_root: str = Field(
-        default="ufs-chem-assay-output",
-        description=(
-            "--combo-output-root, a host path: relative paths land under the "
-            "application checkout; absolute paths anywhere (docker: one outside "
-            "the checkout is bind-mounted at /combo_runs, which the driver sees). "
-            "With several applications "
-            "configured each session gets <output_root>/<application>. "
-            "clean_root only ever removes a previous harness root (one with run.yaml)"
-        ),
-    )
-    clean_root: bool = Field(default=True, description="Pass --combo-clean-root")
     pytest_dry_run: bool = Field(
         default=False,
         description=(
@@ -135,7 +124,7 @@ class HarnessSection(StrictModel):
         default=False,
         description=(
             "Pass --upload-output: at session end, after every other artifact, "
-            "upload the whole output root to outputs.store under the run ULID "
+            "upload the whole output root to outputs.store as one zip "
             "(off by default; needs network where the session runs)"
         ),
     )

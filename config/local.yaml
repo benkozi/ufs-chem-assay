@@ -83,14 +83,12 @@ outputs:
   store: s3://ufs-chem/assay-output  # ASSAY_OUTPUT_STORE: an s3://bucket/prefix or a local directory
 harness:
   suite_config: simple-maccity-suite.yaml  # regex over *-suite.yaml names; every match runs
-  output_root: ufs-chem-assay-output  # relative: under the checkout (docker: must stay there)
-  clean_root: true  # removes only a previous harness root (one with run.yaml)
   pytest_dry_run: false  # pytest --dry-run: generate everything, execute no driver
   pytest_args: []
   publish_baselines: false  # pytest --publish-baselines: publish passing compared combos at session end
   no_suite_update: false  # pytest --no-suite-update: publish without repointing the suite files
   record_benchmarks: false  # pytest --record-benchmarks; off on a laptop so maccity runs leave the tracked file alone
-  upload_output: false  # pytest --upload-output: copy the whole output root to outputs.store/<run ULID> at session end
+  upload_output: false  # pytest --upload-output: zip the output root into outputs.store at session end
   submit_only: false  # pytest --submit-only; slurm runtime only (docker runs the driver inline)
   runtime:  # ASSAY_RUNTIME; null = the platform's default (docker here)
   launcher: ''  # ASSAY_LAUNCHER; unused under docker

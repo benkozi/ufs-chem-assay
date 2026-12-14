@@ -567,8 +567,8 @@ def test_harness_stage_exports_every_setting_and_runs_pytest(ursa: RunConfig) ->
         (
             "uv run --no-sync pytest src/tests/test_driver_combos.py "
             "--application=cece --suite-config=simple-maccity-suite.yaml "
-            "--combo-output-root=ufs-chem-assay-output/simple-maccity "
-            "--combo-clean-root --submit-only"
+            f"--combo-output-root={_URSA_ROOT}/runs/RUN1/sessions/simple-maccity "
+            "--submit-only"
         ),
     ):
         assert line in text, line
@@ -628,7 +628,8 @@ def test_harness_stage_exports_are_field_driven(tmp_path: Path) -> None:
         "export CECE_DRIVER_PATH=./build/other",
     ):
         assert line in text, line
-    assert "--combo-clean-root --dry-run" in text
+    assert "/runs/RUN1/sessions/simple-maccity --dry-run" in text
+    assert "--combo-clean-root" not in text
     assert "--run-examples" not in text
 
 
@@ -698,7 +699,7 @@ def test_ursa_template_renders_gcafs_anthro_as_shipped(tmp_path: Path) -> None:
         "export ASSAY_RUN_TIMEOUT_S=28800",
         "export ASSAY_SLURM_QUEUE_WAIT_S=3600",
         "--suite-config=gcafs-anthro-suite.yaml",
-        "--combo-output-root=ufs-chem-assay-output/gcafs-anthro --combo-clean-root --submit-only",
+        f"--combo-output-root={_URSA_ROOT}/runs/RUN1/sessions/gcafs-anthro --submit-only",
         "--record-benchmarks",
     ):
         assert line in text, line
@@ -723,7 +724,7 @@ def test_ursa_template_renders_gcafs_anthro_as_shipped(tmp_path: Path) -> None:
 def test_resume_stage_reopens_the_sessions_root(tmp_path: Path) -> None:
     # The resume session is the ordinary session minus submission: the same
     # exports, --resume on the same root, every session flag the harness line
-    # has except --combo-clean-root, --submit-only and --dry-run.
+    # has except --submit-only and --dry-run.
     config = _ursa(
         tmp_path,
         {
@@ -741,16 +742,18 @@ def test_resume_stage_reopens_the_sessions_root(tmp_path: Path) -> None:
     harness_line = next(l for l in harness.splitlines() if "pytest src/tests" in l)
     resume_line = next(l for l in resume.text.splitlines() if "pytest src/tests" in l)
     assert (
-        "--combo-clean-root --dry-run --submit-only --record-benchmarks "
+        "/gcafs-anthro --dry-run --submit-only --record-benchmarks "
         "--upload-output -k map-consd"
     ) in harness_line
     assert (
         "--application=cece --suite-config=gcafs-anthro-suite.yaml --resume "
-        "--combo-output-root=ufs-chem-assay-output/gcafs-anthro --record-benchmarks "
+        f"--combo-output-root={_URSA_ROOT}/runs/RUN1/sessions/gcafs-anthro "
+        "--record-benchmarks "
         "--upload-output -k map-consd"
     ) in resume_line
     for absent in ("--combo-clean-root", "--submit-only", "--dry-run"):
         assert absent not in resume_line, absent
+    assert "--combo-clean-root" not in harness_line
     assert 'echo ">>> stage: resume (cece/gcafs-anthro)"' in resume.text
 
 
@@ -768,9 +771,9 @@ def test_harness_stage_needs_a_session_when_the_config_names_them(
     script = render_stage(Stage.HARNESS, local, _CECE)
     assert script.name == "harness-cece"
     assert (
-        "--combo-output-root=ufs-chem-assay-output/cece --combo-clean-root"
-        in script.text
+        f"--combo-output-root={local.root_dir}/runs/RUN1/sessions/cece" in script.text
     )
+    assert "--combo-clean-root" not in script.text
     assert "--submit-only" not in script.text
 
 
@@ -828,22 +831,18 @@ def test_regex_suite_selector_survives_quoting(tmp_path: Path) -> None:
 def test_output_root_is_suffixed_with_the_application_and_the_session(
     tmp_path: Path, stub: Application, local: RunConfig
 ) -> None:
-    assert (
-        local.session_output_root(_CECE, _first(local)) == "ufs-chem-assay-output/cece"
-    )
+    sessions = local.root_dir / "runs" / "RUN1" / "sessions"
+    assert local.session_output_root(_CECE, _first(local)) == sessions / "cece"
     two = _ursa(tmp_path, {"applications.stub": {"git_url": "u", "ref": "main"}})
     simple = _session(two, "simple-maccity")
+    sessions = _URSA_ROOT / "runs" / "RUN1" / "sessions"
     assert (
-        two.session_output_root(_CECE, simple)
-        == "ufs-chem-assay-output/cece/simple-maccity"
+        two.session_output_root(_CECE, simple) == sessions / "cece" / "simple-maccity"
     )
-    assert (
-        two.session_output_root(stub, simple)
-        == "ufs-chem-assay-output/stub/simple-maccity"
-    )
+    assert two.session_output_root(stub, simple) == sessions / "stub" / "simple-maccity"
     text = render_stage(Stage.HARNESS, two, stub, simple).text
     assert "--application=stub" in text
-    assert "--combo-output-root=ufs-chem-assay-output/stub/simple-maccity" in text
+    assert f"--combo-output-root={sessions}/stub/simple-maccity" in text
     assert f"export STUB_ROOT_DIR={_URSA_ROOT}/STUB" in text
     assert "CECE_ROOT_DIR" not in text
     assert (
@@ -864,9 +863,7 @@ def test_harness_stage_renders_the_publish_flags(tmp_path: Path) -> None:
     text = render_stage(Stage.HARNESS, config, _CECE, _first(config)).text
     assert "export ASSAY_BASELINE_STORE=s3://other/prefix" in text
     assert "export ASSAY_BASELINE_ROOT_DIR=/scratch/baselines" in text
-    assert (
-        "--combo-clean-root --submit-only --publish-baselines --no-suite-update" in text
-    )
+    assert "/simple-maccity --submit-only --publish-baselines --no-suite-update" in text
 
 
 def test_harness_stage_exports_the_tolerance_overrides(tmp_path: Path) -> None:

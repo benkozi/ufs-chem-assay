@@ -268,7 +268,7 @@ def handler(args: argparse.Namespace) -> int:
                 )
                 for build in builds
                 for w in configured_sessions(
-                    build, applications, sessions, config.layout.scripts_dir
+                    build, applications, sessions, config.layout.scripts_dir, graph
                 )
                 if session_started(config, graph, w)
             ]

@@ -331,18 +331,22 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
         )
 
     run_id = layout.run_id
-    graph = build_task_graph(
-        config,
-        builds,
-        applications,
-        sessions,
-        stages,
-        args.build,
-        scripts_dir,
-        run_id=run_id,
-        dry_run=args.dry_run,
-        previous=existing,
-    )
+    try:
+        graph = build_task_graph(
+            config,
+            builds,
+            applications,
+            sessions,
+            stages,
+            args.build,
+            scripts_dir,
+            run_id=run_id,
+            dry_run=args.dry_run,
+            previous=existing,
+        )
+    except ValueError as exc:  # a resume-only run with nothing to resume
+        logger.error("%s", exc)
+        return 1
     graph_file = write_graph(config.root_dir, graph)
 
     if args.dry_run:

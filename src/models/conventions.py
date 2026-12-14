@@ -135,6 +135,14 @@ class Conventions(StrictModel):
             "run, named by its ULID: everything the run produces as evidence"
         ),
     )
+    sessions_dirname: str = Field(
+        "sessions",
+        description=(
+            "Under a graph run's directory, the output roots of the driver "
+            "sessions it started; in the output store, the zips of sessions "
+            "pytest ran directly"
+        ),
+    )
     logs_dirname: str = Field(
         "logs",
         description="A graph run's stage logs and transcript, under its run directory",

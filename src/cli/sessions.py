@@ -35,7 +35,6 @@ from jobs import TestLedger, TestProvenance
 from logs import get_logger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
-from resolution import resolve_output_roots
 
 logger = get_logger("cli")
 
@@ -67,15 +66,19 @@ class WatchedSession(StrictModel):
         return label if self.toolchain is None else f"{self.toolchain}/{label}"
 
 
-def session_root(config: RunConfig, app: Application, session: ResolvedSession) -> Path:
-    """The session's output root as the pytest session resolves its
-    --combo-output-root: relative paths under the application checkout."""
-    return resolve_output_roots(
-        config.session_output_root(app, session),
-        config.checkout_dir(app),
-        session.harness.effective_runtime(config.runtime),
-        container_workdir=app.container_workdir,
-    ).host
+def session_root(
+    config: RunConfig,
+    app: Application,
+    session: ResolvedSession,
+    graph: TaskGraph | None = None,
+) -> Path:
+    """The session's output root: the one its harness node in `graph`
+    records (a session an earlier graph run started keeps its root), else
+    the path under the config's own graph run."""
+    node = harness_node(graph, config.toolchain, app.name, session.name)
+    if node is not None and node.session_root is not None:
+        return node.session_root
+    return config.session_output_root(app, session)
 
 
 def configured_sessions(
@@ -83,10 +86,12 @@ def configured_sessions(
     applications: list[Application],
     sessions: list[ResolvedSession],
     scripts_dir: Path,
+    graph: TaskGraph | None = None,
 ) -> list[WatchedSession]:
-    """Every (application, session) pair in config order, with its root and
-    its resume script's path (rendered or not: `report` summarizes a session
-    evaluated in place too)."""
+    """Every (application, session) pair in config order, with its root (as
+    the graph's harness node records it, see session_root) and its resume
+    script's path (rendered or not: `report` summarizes a session evaluated
+    in place too)."""
     watched: list[WatchedSession] = []
     for app in applications:
         if Stage.HARNESS not in app.stages:
@@ -98,7 +103,7 @@ def configured_sessions(
                     application=app.name,
                     session=session.name,
                     toolchain=config.toolchain,
-                    root=session_root(config, app, session),
+                    root=session_root(config, app, session, graph),
                     script=scripts_dir / f"{_RESUME_INDEX:02d}-{name}.sh",
                 )
             )

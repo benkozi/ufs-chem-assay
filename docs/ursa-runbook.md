@@ -205,8 +205,8 @@ The dry run renders every stage to `$ROOT/runs/<run id>/scripts/<NN>-<stage>-<ap
 — per session for the harness stage and its second half:
 `05-harness-cece-simple-maccity.sh` and `06-resume-cece-simple-maccity.sh`,
 and the same pair for `gcafs-anthro` (`config/ursa.yaml` ships two
-sessions, each its own pytest session under
-`$ROOT/CECE/ufs-chem-assay-output/<session>`; `--session simple-maccity`
+sessions, each its own pytest session under its graph run,
+`$ROOT/runs/<run id>/sessions/<session>`; `--session simple-maccity`
 narrows to one) — and executes nothing; read
 `05-harness-cece-simple-maccity.sh` before running it. It runs pytest
 **on the login node**, and pytest submits **one Slurm job per driver
@@ -254,8 +254,17 @@ the sessions' pytest statuses. Kill it and run it again whenever you
 like: a dropped SSH connection loses nothing, so `tmux` is optional;
 `watch --once` is a status report, and `uv run ufs-chem-assay run
 --config-file=config/ursa.yaml --stage resume` evaluates by hand. Without
-`--session` both shipped sessions submit and are watched. Results land in
-`$ROOT/CECE/ufs-chem-assay-output/simple-maccity/`: `run.yaml` (with
+`--session` both shipped sessions submit and are watched. Each `run`
+starts new sessions under its own run directory; below, `RUN` is that
+run's id (`run_id` in `$ROOT/graph.json`, also the `run <id>:` line that
+opens the `run` transcript):
+
+```bash
+RUN=<run id>
+```
+
+Results land in
+`$ROOT/runs/$RUN/sessions/simple-maccity/`: `run.yaml` (with `graph_run_id: $RUN`,
 `application: cece`, `application_commit`, the harness's own
 `harness_version` and `harness_commit`, `platform: ursa`, `runtime:
 slurm`, `modulefile`, `launch`: the directives, srun options and job
@@ -283,13 +292,13 @@ the combination directory, the resume log). A failed combo is
 reproducible by hand:
 
 ```bash
-cd $ROOT/CECE && sbatch --wait $ROOT/CECE/ufs-chem-assay-output/simple-maccity/<combo_id>/<combo_id>.sbatch
+cd $ROOT/CECE && sbatch --wait $ROOT/runs/$RUN/sessions/simple-maccity/<combo_id>/<combo_id>.sbatch
 ```
 
 then read the `.out` it rewrites. Edit the script in place to
 experiment (a different modulefile, an extra export); the harness
 regenerates it on the next run. To give up on a submission,
-`uv run ufs-chem-assay cancel --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity`
+`uv run ufs-chem-assay cancel --output-root=$ROOT/runs/$RUN/sessions/simple-maccity`
 scancels the session's jobs still queued (and `cancel --root-dir=$ROOT`
 cancels every active Slurm job and same-host local worker tracked in
 `$ROOT/graph.json`); a new `run --stage harness`
@@ -303,9 +312,9 @@ dry-run first, then for real:
 ```bash
 cd $ROOT/ufs-chem-assay
 AWS_PROFILE=<profile> uv run ufs-chem-assay publish-baselines \
-    --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity --dry-run
+    --output-root=$ROOT/runs/$RUN/sessions/simple-maccity --dry-run
 AWS_PROFILE=<profile> uv run ufs-chem-assay publish-baselines \
-    --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity
+    --output-root=$ROOT/runs/$RUN/sessions/simple-maccity
 ```
 
 Each combination the suite compares against goes to
@@ -331,26 +340,27 @@ once written; for a run that was not recorded:
 
 ```bash
 cd $ROOT/ufs-chem-assay
-uv run --no-sync ufs-chem-assay record-benchmarks --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity
+uv run --no-sync ufs-chem-assay record-benchmarks --output-root=$ROOT/runs/$RUN/sessions/simple-maccity
 ```
 
 **Uploading a run.** To keep or share the whole output root (every
-combination's NetCDF, `.out`, `cece.log`, plots, job script), copy it to
-`s3://ufs-chem/assay-output/<run ULID>/` from the login node — resumable,
-re-runnable after a publish, never deleting:
+combination's NetCDF, `.out`, `cece.log`, plots, job script), zip it to
+`s3://ufs-chem/assay-output/runs/$RUN/sessions/simple-maccity/<session ULID>.zip`
+from the login node — one object, replaced when re-run after a publish:
 
 ```bash
 cd $ROOT/ufs-chem-assay
-AWS_PROFILE=<profile> uv run --no-sync ufs-chem-assay upload-output --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity --dry-run
-AWS_PROFILE=<profile> uv run --no-sync ufs-chem-assay upload-output --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity
+AWS_PROFILE=<profile> uv run --no-sync ufs-chem-assay upload-output --output-root=$ROOT/runs/$RUN/sessions/simple-maccity --dry-run
+AWS_PROFILE=<profile> uv run --no-sync ufs-chem-assay upload-output --output-root=$ROOT/runs/$RUN/sessions/simple-maccity
 ```
 
 `harness.upload_output: true` in the run config does it at the end of the
 resume session instead (off in every template; `watch` runs it on the
 login node, which has network).
-On any machine with the bucket credentials, `download-output --ulid <run
-ULID> --dest <dir>` brings the root back to `<dir>/<run ULID>/`; the ULID
-is `run_id` in `run.yaml` and the output root's name in the harness log.
+On any machine with the bucket credentials, `download-output --ulid <session
+ULID> --dest <dir>` (add `--run $RUN` to look under that run alone) finds
+the zip and unpacks the root into `<dir>/<session ULID>/`; the session ULID
+is `run_id` in `run.yaml`.
 
 The `native` runtime (the driver as a direct host process) is not a
 supported path on Ursa: the harness venv and the driver need conflicting

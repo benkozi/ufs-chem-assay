@@ -215,7 +215,7 @@ def test_the_toolchain_is_a_segment_of_every_path(tmp_path: Path) -> None:
         assert derived.checkout_dir(_CECE) == _ROOT / name / "CECE"
         assert derived.tests_root(_CECE) == _ROOT / name / "tests" / "cece"
         assert derived.session_output_root(_CECE, session) == (
-            f"ufs-chem-assay-output/{name}/simple-maccity"
+            _ROOT / "runs" / "RUN1" / "sessions" / name / "simple-maccity"
         )
         assert derived.root_dir == _ROOT  # scripts, logs and the uv cache are shared
         assert derived.uv_cache_dir == _ROOT / "uv-cache"
@@ -419,7 +419,8 @@ def test_the_driver_sessions_run_against_the_toolchains_build(tmp_path: Path) ->
         "export CECE_MODULE_ENV=kokkos_ver=4.5.01",
     ):
         assert line in text, line
-    assert "--combo-output-root=ufs-chem-assay-output/oneapi/simple-maccity" in text
+    root = _ROOT / "runs" / "RUN1" / "sessions" / "oneapi" / "simple-maccity"
+    assert f"--combo-output-root={root}" in text
 
 
 def test_watch_and_report_locate_each_toolchains_roots(tmp_path: Path) -> None:
@@ -431,8 +432,8 @@ def test_watch_and_report_locate_each_toolchains_roots(tmp_path: Path) -> None:
     assert watched.toolchain == "gnu"
     assert watched.label == "gnu/simple-maccity"
     assert watched.script == scripts / "06-resume-cece-gnu-simple-maccity.sh"
-    assert watched.root == (
-        _ROOT / "gnu" / "CECE" / "ufs-chem-assay-output" / "gnu" / "simple-maccity"
+    assert (
+        watched.root == _ROOT / "runs" / "RUN1" / "sessions" / "gnu" / "simple-maccity"
     )
     (tests,) = configured_tests(gnu, [_CECE])
     assert tests.toolchain == "gnu"

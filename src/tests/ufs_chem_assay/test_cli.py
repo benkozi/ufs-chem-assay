@@ -25,7 +25,7 @@ from benchmarks import (
     read_benchmarks_csv,
     write_benchmarks_csv,
 )
-from cli.graph import NodeState, TaskGraph, read_graph
+from cli.graph import NodeState, TaskGraph, read_graph, write_graph
 from cli.main import Command, main
 from cli.sessions import current_layout
 from logs import LOGGER_NAME
@@ -474,8 +474,9 @@ def test_comprehensive_run_renders_stage_major_per_application(
     scripts = current_layout(tmp_path / "root").scripts_dir
     assert "natural_earth" in (scripts / "03-data-cece.sh").read_text()
     assert "natural_earth" not in (scripts / "03-data-stub.sh").read_text()
+    sessions = current_layout(tmp_path / "root").run_dir / "sessions"
     assert (
-        "--combo-output-root=ufs-chem-assay-output/cece/simple-maccity"
+        f"--combo-output-root={sessions}/cece/simple-maccity"
         in (scripts / "05-harness-cece-simple-maccity.sh").read_text()
     )
 
@@ -578,23 +579,50 @@ def test_stage_resume_runs_the_resume_scripts_only(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     tick = mocker.patch("cli.commands.run.tick_graph")
-    assert (
-        main(
-            [
-                "run",
-                f"--config-file={_config(tmp_path)}",
-                "--application=cece",
-                "--stage",
-                "resume",
-            ]
+    root = tmp_path / "root"
+    # Nothing to resume yet: no harness node ran on this root.
+    with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
+        assert (
+            main(
+                [
+                    "run",
+                    f"--config-file={_config(tmp_path)}",
+                    "--application=cece",
+                    "--stage",
+                    "resume",
+                ]
+            )
+            == 1
         )
-        == 0
-    )
-    tick.assert_called_once()
+    assert "05-harness-cece-simple-maccity" in caplog.records[-1].getMessage()
+    tick.assert_not_called()
+    caplog.clear()
+
+    # The harness stage runs (its submit half), then a resume-only rerun.
+    def run_stage(stage: str) -> TaskGraph:
+        argv = ["run", f"--config-file={_config(tmp_path)}", "--application=cece"]
+        assert main([*argv, "--stage", stage]) == 0
+        graph = read_graph(root)
+        assert graph is not None
+        return graph
+
+    first = run_stage("harness")
+    for node in first.nodes.values():
+        node.state = NodeState.PASSED
+    write_graph(root, first)
+    second = run_stage("resume")
+    assert tick.call_count == 2
     assert _scripts(tmp_path) == [
         "06-resume-cece-gcafs-anthro.sh",
         "06-resume-cece-simple-maccity.sh",
     ]
+    # The rerun resumes the sessions the first run submitted, under its run.
+    assert second.run_id != first.run_id
+    earlier = root / "runs" / first.run_id / "sessions" / "simple-maccity"
+    resume = second.nodes["06-resume-cece-simple-maccity"]
+    assert resume.session_root == earlier
+    script = current_layout(root).scripts_dir / "06-resume-cece-simple-maccity.sh"
+    assert f"--combo-output-root={earlier}" in script.read_text()
     # Without submit_only there is nothing to resume: a clean error.
     tick.reset_mock()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
@@ -1418,17 +1446,28 @@ def test_upload_and_download_output_round_trip_through_a_directory_store(
         assert main(["upload-output", f"--output-root={output_env}", "--dry-run"]) == 0
     assert not (tmp_path / "store").exists()
     assert main(["upload-output", f"--output-root={output_env}"]) == 0
-    copy = tmp_path / "store" / "01JRUNRUNRUNRUNRUNRUNRUNRU"
-    assert (copy / "01JCOMBOCOMBOCOMBOCOMBOCOM" / "x.nc").read_bytes() == b"nc"
-    assert (copy / "upload.yaml").is_file()
+    copy = tmp_path / "store" / "sessions" / "01JRUNRUNRUNRUNRUNRUNRUNRU.zip"
+    assert copy.is_file()
     dest = tmp_path / "back"
-    assert (
-        main(["download-output", "--ulid=01JRUNRUNRUNRUNRUNRUNRUNRU", f"--dest={dest}"])
-        == 0
-    )
-    assert (dest / "01JRUNRUNRUNRUNRUNRUNRUNRU" / "run.yaml").is_file()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        for run in ([], ["--run=01JGRAPH"]):
+            code = main(
+                [
+                    "download-output",
+                    "--ulid=01JRUNRUNRUNRUNRUNRUNRUNRU",
+                    f"--dest={dest}",
+                    *run,
+                ]
+            )
+            assert code == (0 if not run else 1)
+    back = dest / "01JRUNRUNRUNRUNRUNRUNRUNRU"
+    assert (back / "01JCOMBOCOMBOCOMBOCOMBOCOM" / "x.nc").read_bytes() == b"nc"
+    assert (back / "upload.yaml").is_file()
     messages = [r.getMessage() for r in caplog.records]
-    assert any("dry run: run 01JRUN" in m for m in messages)
+    assert any("dry run: session 01JRUN" in m for m in messages)
+    assert any("downloaded session 01JRUN" in m for m in messages)
+    # --run looks under that graph run only: a direct session is not there.
+    assert any("no output for 01JRUN" in m for m in messages)
 
 
 def test_output_subcommands_clean_errors(
@@ -1778,3 +1817,26 @@ def test_fetch_refuses_an_application_without_a_driver_suite(
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         assert main(["fetch", "--application=catchem"]) == 1
     assert "catchem has no driver suite" in caplog.text
+
+
+@pytest.mark.parametrize("runtime", ["docker", "native"])
+def test_two_runs_keep_their_sessions_apart(
+    tmp_path: Path, mocker: MockerFixture, runtime: str
+) -> None:
+    # Each run's session root is under its own run directory, an absolute host
+    # path on every runtime; nothing is cleaned, nothing is shared.
+    mocker.patch("cli.commands.run.tick_graph")
+    path = _config(tmp_path, "local.yaml", overrides={"harness.runtime": runtime})
+    roots = []
+    for _ in range(2):
+        assert main(["run", f"--config-file={path}", "--stage", "harness"]) == 0
+        layout = current_layout(tmp_path / "root")
+        graph = read_graph(tmp_path / "root")
+        assert graph is not None
+        (node,) = [n for n in graph.nodes.values() if n.application == "cece"]
+        assert node.session_root == layout.run_dir / "sessions" / "cece"
+        text = (layout.scripts_dir / node.script).read_text()
+        assert f"--combo-output-root={node.session_root}" in text
+        assert "--combo-clean-root" not in text
+        roots.append(node.session_root)
+    assert roots[0] != roots[1]

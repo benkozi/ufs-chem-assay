@@ -111,9 +111,17 @@ def test_cancel_root_dir_without_effective_config_or_graph_is_noop(
         assert main(["cancel", f"--root-dir={empty}"]) == 0
     assert any("nothing to cancel" in m for m in _messages(caplog))
 
-    # A graph whose run has no effective config.
+    # A graph whose run has no effective config: the graph alone says what
+    # runs (the nodes record their session roots), and nothing does.
     root = _setup_root(tmp_path)
     current_layout(root).effective_config.unlink()
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert main(["cancel", f"--root-dir={root}"]) == 0
+    assert any("nothing running; nothing to cancel" in m for m in _messages(caplog))
+
+    # An unreadable graph.json.
+    (root / "graph.json").write_text("{not json")
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert main(["cancel", f"--root-dir={root}"]) == 0

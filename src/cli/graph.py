@@ -174,6 +174,14 @@ class GraphNode(StrictModel):
             "(runs/<run_id>/tests/…/<test_run_id>/); null before it starts"
         ),
     )
+    session_root: Path | None = Field(
+        default=None,
+        description=(
+            "A harness or resume node: its session's output root, "
+            "<root_dir>/runs/<graph run id>/sessions/…, under the graph run "
+            "whose harness node started the session; null for other nodes"
+        ),
+    )
 
 
 class TaskGraph(StrictModel):
@@ -620,13 +628,45 @@ class _TaskGraphBuilder:
                     run_id=self._run_id,
                 )
 
+    def _harness_run_id(
+        self, tc_config: RunConfig, app: Application, session: ResolvedSession
+    ) -> str:
+        """The graph run whose harness node starts (this run) or started
+        (an earlier run's, carried over) the session a resume node resumes.
+        ValueError when a resume-only run has no such node to resume."""
+        if Stage.HARNESS in self._stages:
+            return self._run_id
+        harness_id = _stage_node_id(
+            Stage.HARNESS, app.name, tc_config.toolchain, session=session.name
+        )
+        previous = self._previous
+        earlier: dict[str, GraphNode] = {}
+        if previous is not None:
+            earlier = (
+                dict(previous.previous_nodes)
+                if previous.dry_run
+                else {**previous.previous_nodes, **previous.nodes}
+            )
+        if harness_id not in earlier:
+            raise ValueError(
+                f"nothing to resume: no earlier {harness_id} under "
+                f"{tc_config.root_dir} (run the harness stage first)"
+            )
+        return earlier[harness_id].run_id
+
     def _add_harness(
         self, tc_config: RunConfig, tc_nodes: dict[str, GraphNode]
     ) -> None:
         for app in _apps_for(self._applications, Stage.HARNESS):
             for session in self._sessions:
                 path = write_script(
-                    render_stage(Stage.HARNESS, tc_config, app, session),
+                    render_stage(
+                        Stage.HARNESS,
+                        tc_config,
+                        app,
+                        session,
+                        graph_run_id=self._run_id,
+                    ),
                     self._scripts_dir,
                     SCRIPT_INDEX[Stage.HARNESS],
                 )
@@ -649,6 +689,9 @@ class _TaskGraphBuilder:
                     kind=kind,
                     qos=qos,
                     run_id=self._run_id,
+                    session_root=tc_config.session_output_root(
+                        app, session, graph_run_id=self._run_id
+                    ),
                 )
 
     def _add_resume(self, tc_config: RunConfig, tc_nodes: dict[str, GraphNode]) -> None:
@@ -656,8 +699,15 @@ class _TaskGraphBuilder:
             for session in self._sessions:
                 if not session.harness.submit_only:
                     continue
+                harness_run_id = self._harness_run_id(tc_config, app, session)
                 path = write_script(
-                    render_stage(Stage.RESUME, tc_config, app, session),
+                    render_stage(
+                        Stage.RESUME,
+                        tc_config,
+                        app,
+                        session,
+                        graph_run_id=harness_run_id,
+                    ),
                     self._scripts_dir,
                     SCRIPT_INDEX[Stage.RESUME],
                 )
@@ -672,6 +722,9 @@ class _TaskGraphBuilder:
                     session=session.name,
                     kind=NodeKind.LOCAL,
                     run_id=self._run_id,
+                    session_root=tc_config.session_output_root(
+                        app, session, graph_run_id=harness_run_id
+                    ),
                 )
 
     def _carry_over_previous(self, nodes: dict[str, GraphNode]) -> dict[str, GraphNode]:

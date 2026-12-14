@@ -85,6 +85,7 @@ def test_dry_run_generates_everything_but_never_executes(tmp_path: Path) -> None
     ).stdout.strip()
     assert manifest["harness_commit"] in (head, f"{head}-dirty")
     assert manifest["launch"] is None  # docker: no job geometry
+    assert manifest["graph_run_id"] is None  # run directly: no graph run
     # The suite's declared inputs as found: absent in this fabricated checkout.
     assert manifest["inputs"] == [
         {
@@ -656,6 +657,7 @@ def test_a_docker_output_root_outside_the_checkout_is_seen_at_combo_runs(
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CECE_", "ASSAY_"))}
     env["CECE_ROOT_DIR"] = str(checkout)
     env["ASSAY_PLATFORM"] = "local"
+    env["ASSAY_GRAPH_RUN_ID"] = "01JRUN"  # as `run`'s scheduler exports it
     subprocess.run(["git", "init", "-q"], cwd=checkout, check=True)
     subprocess.run(
         [
@@ -695,7 +697,7 @@ def test_a_docker_output_root_outside_the_checkout_is_seen_at_combo_runs(
         timeout=300,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (root / "run.yaml").is_file()
+    assert yaml.safe_load((root / "run.yaml").read_text())["graph_run_id"] == "01JRUN"
     yamls = [p for p in root.glob("*/*.yaml") if p.stem == p.parent.name]
     assert len(yamls) == 2
     for path in yamls:

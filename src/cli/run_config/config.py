@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import shlex
 from collections.abc import Callable, Iterable
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import yaml
 from pydantic import (
@@ -112,7 +112,8 @@ class RunConfig(StrictModel):
     sessions: dict[str, SessionOverlay] = Field(
         default_factory=dict,
         description=(
-            "Named sessions, each one pytest session under <output_root>/<name>, "
+            "Named sessions, each one pytest session under "
+            "<root_dir>/runs/<graph run id>/sessions/[<toolchain>/][<application>/]<name>, "
             "as overlays on harness:/slurm:/baselines:; empty means one nameless "
             "session with today's paths. Select with `run --session NAME`"
         ),
@@ -666,20 +667,23 @@ class RunConfig(StrictModel):
             ),
         )
 
-    def session_output_root(self, app: Application, session: ResolvedSession) -> str:
-        """The session's --combo-output-root: harness.output_root as-is for
-        one application and a nameless session; /<toolchain> under a
-        toolchain; /<application> when several applications share the run;
-        /<session> when the session is named —
-        <output_root>[/<toolchain>][/<application>][/<session>]."""
-        root = PurePosixPath(session.harness.output_root)
-        if self._toolchain is not None:
-            root = root / self._toolchain
-        if len(self.applications) > 1:
-            root = root / app.name
-        if session.name is not None:
-            root = root / session.name
-        return str(root)
+    def session_output_root(
+        self,
+        app: Application,
+        session: ResolvedSession,
+        *,
+        graph_run_id: str | None = None,
+    ) -> Path:
+        """The session's --combo-output-root, an absolute host path under the
+        graph run that started it (`graph_run_id`, default this config's
+        run): <root_dir>/runs/<graph run id>/sessions, then /<toolchain>
+        under a toolchain, /<application> when several applications share the
+        run, /<session> when the session is named. ValueError for a config
+        `run` has not given a run id."""
+        run_id = self.layout.run_id if graph_run_id is None else graph_run_id
+        layout = RunLayout(root_dir=self.root_dir, run_id=run_id)
+        application = app.name if len(self.applications) > 1 else None
+        return layout.session_dir(self._toolchain, application, session.name)
 
     def to_yaml(self, path: Path) -> None:
         """The effective configuration, as validated, keys in model order."""
