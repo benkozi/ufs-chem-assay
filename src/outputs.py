@@ -30,13 +30,10 @@ from baselines.store import is_s3
 from logs import get_logger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
-from s3_sync import S3SyncConfig, sync
-from transfer.s3 import LISTED_KEY
+from s3_sync import LISTED_KEY, S3SyncConfig, sync
+from zips import compress_type
 
 logger = get_logger("outputs")
-
-# Already compressed: stored in the zip as they are.
-STORED_SUFFIXES = frozenset({".png", ".gif", ".jpg", ".jpeg", ".zip", ".gz"})
 
 
 class OutputUploadRecord(StrictModel):
@@ -134,9 +131,7 @@ def _write_zip(output_root: Path, archive: Path) -> None:
                 out.write(
                     path,
                     path.relative_to(output_root).as_posix(),
-                    compress_type=zipfile.ZIP_STORED
-                    if path.suffix.lower() in STORED_SUFFIXES
-                    else zipfile.ZIP_DEFLATED,
+                    compress_type=compress_type(path),
                 )
 
 

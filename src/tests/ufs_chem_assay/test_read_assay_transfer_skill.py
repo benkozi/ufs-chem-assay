@@ -39,9 +39,20 @@ def test_the_skill_names_commands_and_flags_the_harness_has(
     assert "ops/assay report --transfer <payload> --against" in _POINTER.read_text()
     assert "record-benchmarks --transfer <payload> --dry-run" in text
     # The fetch step names fetch-transfer's own flags, into a gitignored home.
-    for flag in ("--list", "--platform", "--latest", "--dest"):
+    with pytest.raises(SystemExit):
+        main(["fetch-transfer", "--help"])
+    fetch_usage = capsys.readouterr().out
+    for flag in ("--list", "--platform", "--latest", "--dest", "--store", "--force"):
         assert flag in text
-    assert "ops/assay fetch-transfer <name> [<earlier name>] --dest .transfers" in text
+        assert flag in fetch_usage
+    assert (
+        "ops/assay fetch-transfer <graph run id or name> [<earlier one>] "
+        "--dest .transfers" in text
+    )
+    # It points at the output store's run zip, which has the plots.
+    assert "ASSAY_OUTPUT_STORE" in text
+    assert "the git payload plus `wm-plots/`" in text
+    assert "ASSAY_TRANSFER_S3_URI" not in text
     assert "\n.transfers/\n" in (_REPO_ROOT / ".gitignore").read_text()
     assert "ops/assay run --config-file <their run config>" in text
     # Every flag of `report` the skill names is one `report --help` lists.

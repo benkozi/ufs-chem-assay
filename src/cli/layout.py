@@ -7,13 +7,18 @@ the pointer to the current run."""
 
 from __future__ import annotations
 
+import os
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 
+import yaml
 from pydantic import Field, field_validator
+from ulid import ULID
 
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
+from platforms import Platform
 
 # A run id names a directory: a plain name, never a path or a dotfile.
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -111,3 +116,45 @@ GRAPH_RUN_ID_ENV = CONVENTIONS.env_var("GRAPH_RUN_ID")
 # A test stage's process (and its Slurm job): the test run it is, minted by
 # the scheduler when it starts the test node (apptests exports the same).
 TEST_RUN_ID_ENV = CONVENTIONS.env_var("TEST_RUN_ID")
+
+
+class RootRecord(StrictModel):
+    """<root_dir>/root.yaml: who a run root is, written once. Graph run ids
+    are unique across roots, so a root needs an id only to file what runs
+    share on it (the tests roots' histories) in the output store, under
+    roots/<root id>/; each graph names its root by it."""
+
+    root_id: str = Field(
+        description="The root's ULID, minted when the file was written"
+    )
+    platform: Platform = Field(description="The machine the root is on")
+    root_dir: Path = Field(description="The root's path on that machine")
+    created_at: datetime = Field(description="When the file was written (UTC, aware)")
+
+
+def root_record(root_dir: Path, platform: Platform) -> RootRecord:
+    """The root's record, written first when the root has none (created
+    exclusively, so two commands starting at once agree on one id);
+    ValueError naming the file when it is not a root record."""
+    path = root_dir / CONVENTIONS.root_record
+    if not path.is_file():
+        record = RootRecord(
+            root_id=str(ULID()),
+            platform=platform,
+            root_dir=root_dir,
+            created_at=datetime.now(UTC),
+        )
+        root_dir.mkdir(parents=True, exist_ok=True)
+        text = yaml.safe_dump(record.model_dump(mode="json"), sort_keys=False)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            pass  # another command wrote it first: its id stands
+        else:
+            with os.fdopen(fd, "w") as f:
+                f.write(text)
+            return record
+    try:
+        return RootRecord.model_validate(yaml.safe_load(path.read_text()))
+    except (ValueError, yaml.YAMLError) as exc:
+        raise ValueError(f"{path}: not a root record ({exc})") from exc

@@ -629,8 +629,8 @@ keys (`selected_applications`, `selected_stages`, `selected_toolchains`,
 `selected_builds`) are the run's selection, each flag replacing only its
 own key, so `--application` is optional when the file selects (none
 anywhere: every application). `transfer:` names where `ufs-chem-assay
-transfer` delivers the root's payload (`transfer.git.dir`: a directory in a
-git checkout; `transfer.s3.uri`: an S3 key prefix). A personal file holds just those over the
+transfer` delivers the run's payload (`transfer.git.dir`: a directory in a
+git checkout; `transfer.s3.enabled`: the output store). A personal file holds just those over the
 shared template, gitignored as `config/*.local.yaml`:
 
 ```yaml
@@ -670,15 +670,13 @@ with `runs/<id>/graph.json` under the root) — into one payload,
   `CMakeCache.txt` under `cmake/`, and `report.txt`, the run's report
   (`report --run`) as the root gives it.
 
-Nothing else of another run goes in, and no weather-model bias plots
-(`wm-plots/`) anywhere. The default name is `assay-<platform>-<graph run
-id>`, e.g. `assay-gaea-c7-01M9JBGXB0V7Q2H3R5T6W8Y9ZA` (the ULID carries
-the run's start, so names sort by time and git and S3 name a run alike);
-`--name` takes any plain file name of letters, digits, `.`, `_` and `-`,
-and a name already at a destination is refused. That one file goes to
-each destination the run config's `transfer:` section configures (`--to` picks some of them). Each destination has its own
-location and its own `max_mb` limit, and a destination whose location is
-unset is not one:
+Nothing else of another run goes in. The default name is
+`assay-<platform>-<graph run id>`, e.g.
+`assay-gaea-c7-01M9JBGXB0V7Q2H3R5T6W8Y9ZA` (the ULID carries the run's
+start, so names sort by time and git and the store name a run alike);
+`--name` takes any plain file name of letters, digits, `.`, `_` and `-`.
+The payload goes to each destination the run config's `transfer:` section
+configures (`--to` picks some of them), each with its own `max_mb` limit:
 
 ```yaml
 transfer:
@@ -686,43 +684,71 @@ transfer:
     dir: ~/transfers   # inside a git checkout; null (the default): not a destination
     max_mb: 25         # compressed MiB; null: no limit
   s3:
-    uri: s3://ufs-chem/assay-logs  # an s3://bucket/prefix, never a bucket root; null (the default): not a destination
-    max_mb: 1024                   # compressed MiB; null: no limit
-    profile: null                  # AWS CLI named profile; null: AWS_PROFILE, else default
+    enabled: false     # true: the output store (outputs.store, ASSAY_OUTPUT_STORE) is a destination
+    max_mb: 1024       # compressed MiB; null: no limit
+    profile: null      # AWS CLI named profile; null: AWS_PROFILE, else default
 ```
 
-Git runs `git pull --ff-only` in the transfer repo first, so a repository
-that cannot be brought up to date gets no payload left in it, then writes
-the zip and runs `add -f`, `commit` and `push`. S3 first makes one TCP
-connection to the bucket (so a node without a route fails at once), checks
-that `<uri>/<name>.zip` is not already there with a dry-run `aws s3 sync`
-of that one key, and uploads the zip with `aws s3 sync` (AWS CLI v2 on
-`PATH`, credentials from the CLI's own chain or `profile`); a dry run
-still makes that check, so it needs credentials too. A destination that
-cannot be prepared or checked is skipped and the others still get the
-payload; a name already at any destination stops everything before the
-zip is written. A payload over a
-destination's limit is not delivered there, with its largest entries
-logged. The command says what happened at each destination and exits
-nonzero unless every selected one got the payload. The code is the
-`src/transfer/` package (`config`, `payload`, `destinations`, `git`, `s3`,
-`registry`, `fetch`, and `read` for `report --transfer`).
+**Git** gets the slim zip, without weather-model bias plots (`wm-plots/`
+anywhere). It runs `git pull --ff-only` in the transfer repo first, so a
+repository that cannot be brought up to date gets no payload left in it,
+refuses a name already there, then writes the zip and runs `add -f`,
+`commit` and `push`.
 
-`ufs-chem-assay fetch-transfer [NAME ... | --latest | --list] [--platform P] [--uri URI | --config-file FILE] [--dest DIR] [--unzip] [--force] [--dry-run]`
-brings payloads back from S3 to read them (`report --transfer`, the
-`read-assay-transfer` skill): by name (with or without `.zip`), the newest
-default-named one (`--latest`, of `--platform` when given), or a listing,
-newest first, that fetches nothing (`--list`). The location is `--uri`, else
-`--config-file`'s `transfer.s3.uri` (and its `profile`), else
-`ASSAY_TRANSFER_S3_URI`. Each payload lands as `<dest>/<name>.zip` (default
-`--dest` the current directory; `.transfers/` in the checkout is gitignored
-for this), downloaded into scratch beside it and renamed, so an interrupted
-fetch leaves nothing that looks complete; `--unzip` also extracts
-`<dest>/<name>/`, refusing any member outside it. An existing zip or
-directory is refused unless `--force`; a missing name is an error that
-lists the newest names there. `--dry-run` checks each name is there and
-writes nothing. Credentials are the AWS CLI's own (`AWS_PROFILE=<profile>`
-for an SSO profile).
+**The output store** (`transfer.s3`; an `s3://bucket/prefix` or a local
+directory, the same store `upload-output` uses) gets the run's complete
+record: the same zip plus `wm-plots/`, at
+`<store>/runs/<graph run id>/<name>.<digest>.zip`. Already compressed
+members (PNG, GIF, JPEG, zip, gzip) are stored as they are and the rest
+(logs above all) deflated, in both zips. The digest is 12 hex characters
+of a SHA-256 over the zipped files' paths, sizes and modification times,
+so the store itself says whether it holds a run's current files: one
+`aws s3 ls --recursive` of `runs/<graph run id>/` before uploading, and a
+key there with the digest means nothing is uploaded. A run whose files
+changed (a later stage, a rerun's logs) gets a second zip beside the
+first, which stays. What the runs on a root share goes as it is to
+`<store>/roots/<root id>/`: `root.yaml` and each tests root's
+`benchmarks.csv`, replaced there, never deleted. `<root>/root.yaml` holds
+the root's id (a ULID), platform, path and creation time; the first `run`
+(or `transfer`) on a root writes it, and each run's `graph.json` names the
+root by its `root_id`. An S3 store is reached with one TCP connection
+first (so a node without a route fails at once) and written with
+`aws s3 sync` (AWS CLI v2 on `PATH`, credentials from the CLI's own chain
+or `profile`); a dry run lists too, so it needs credentials. The harness
+never deletes anything in the store, and nothing under the old
+`s3://ufs-chem/assay-logs/`.
+
+A destination that cannot be prepared is skipped and the others still get
+the payload; a name already in git stops everything before the zip is
+written. A payload over a destination's limit is not delivered there,
+with its largest entries logged. `--dry-run` writes both zips in scratch,
+lists what each would hold (a file only the store's gets is marked
+`(output store only)`), and logs each destination's plan: for the store,
+the digest, whether the store holds it, and the zip's size. The command
+says what happened at each destination and exits nonzero unless every
+selected one got the payload (one that already held it counts). The code
+is the `src/transfer/` package (`config`, `payload`, `destinations`,
+`git`, `s3`, `store`, `registry`, `fetch`, and `read` for
+`report --transfer`).
+
+`ufs-chem-assay fetch-transfer [RUN ... | --latest | --list] [--platform P] [--store STORE | --config-file FILE] [--dest DIR] [--unzip] [--force] [--dry-run]`
+brings run zips back from the output store to read them
+(`report --transfer`, the `read-assay-transfer` skill). It reads only
+`<store>/runs/*/<name>.<digest>.zip` (not the session or comparison zips
+deeper under a run), and of each run its newest zip: by graph run id or
+payload name (with or without `.zip`), the newest run (`--latest`, of
+`--platform` when given), or a listing of the runs, newest first by the
+graph run id, that fetches nothing (`--list`). The store is `--store`,
+else `--config-file`'s `outputs.store` (and its `transfer.s3.profile`),
+else `ASSAY_OUTPUT_STORE`. Each zip lands as `<dest>/<name>.zip`, the
+digest dropped (default `--dest` the current directory; `.transfers/` in
+the checkout is gitignored for this), downloaded into scratch beside it
+and renamed, so an interrupted fetch leaves nothing that looks complete;
+`--unzip` also extracts `<dest>/<name>/`, refusing any member outside it.
+An existing zip or directory is refused unless `--force`; a run the store
+does not hold is an error that lists the newest runs there. `--dry-run`
+finds each run's zip and writes nothing. Credentials are the AWS CLI's own
+(`AWS_PROFILE=<profile>` for an SSO profile).
 The tests roots and caches are found from the config: under each
 toolchain's directory, or directly under the root without toolchains.
 The daily loop on a
@@ -1042,7 +1068,7 @@ builds under the docker runtime.
   never clipped: `plot_scale: symlog` (the default) with a linear core
   `plot_decades` (4) below it, so a few hotspot cells do not wash out the
   rest of the map, or `linear`. The CSV's `plotted` column marks them. `wm-plots/` is never
-  part of a `transfer` payload. With `comparison.upload_evaluation: true`,
+  part of the git `transfer` payload; the output store's run zip has it. With `comparison.upload_evaluation: true`,
   the test run's comparison output — every compared test's CSVs, `nccmp`
   logs and plots, nothing else and never model output — goes up as one
   zip at the run's own path in the output store,
@@ -1972,8 +1998,7 @@ Harness-wide:
 | `ASSAY_BASELINE_ROOT_DIR`       | baselines live at `<root>/<ulid>/`; absent ones are synced there from the store at session start (and by `fetch`); unset means read-only from the cwd, nothing is synced. An entry pinning the all-zero placeholder ULID is "not published yet": never synced, the comparison test skips, `publish-baselines` fills it in | unset → current working directory |
 | `ASSAY_ENABLE_BASELINE_COMPARISONS` | global switch; `false` skips comparison tests | `true`                          |
 | `ASSAY_BASELINE_STORE`          | where `publish-baselines` writes `<store>/<ulid>/` (append-only): an `s3://bucket/prefix` (never a bucket root) or a local directory | `s3://ufs-chem/baselines` |
-| `ASSAY_TRANSFER_S3_URI`         | where `fetch-transfer` finds payloads when neither `--uri` nor `--config-file` names one: an `s3://bucket/prefix` (e.g. `s3://ufs-chem/assay-logs`); not mirrored in the run config, whose `transfer.s3.uri` is the sending side | (none) |
-| `ASSAY_OUTPUT_STORE`            | where `upload-output` / `--upload-output` put a session's whole output root as one zip, `runs/<graph run id>/sessions/…/<run_id>.zip` or `sessions/<run_id>.zip`: an `s3://bucket/prefix` or a local directory | `s3://ufs-chem/assay-output` |
+| `ASSAY_OUTPUT_STORE`            | where `upload-output` / `--upload-output` put a session's whole output root as one zip, `runs/<graph run id>/sessions/…/<run_id>.zip` or `sessions/<run_id>.zip`, where `transfer` (with `transfer.s3.enabled`) puts the run zip, `runs/<graph run id>/<name>.<digest>.zip`, and where `fetch-transfer` finds it: an `s3://bucket/prefix` or a local directory | `s3://ufs-chem/assay-output` |
 | `ASSAY_BASELINE_ATOL`           | absolute data tolerance over every comparison's own `atol` (`--baseline-atol` wins) | unset → the entries' values |
 | `ASSAY_BASELINE_RTOL`           | relative data tolerance (× \|baseline\|) over every comparison's own `rtol` (`--baseline-rtol` wins) | unset → the entries' values |
 | `ASSAY_INPUT_SEARCH_PATH`       | colon-separated dirs `fetch` searches recursively, by basename, to link source-less (`url: null`) inputs into the data directory | unset → absent ones fail |

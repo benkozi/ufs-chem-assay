@@ -16,6 +16,7 @@ from applications.registry import get_application
 from cli.commands import Subparsers
 from cli.commands.watch import watch_root
 from cli.graph import NodeState, build_task_graph, read_graph, write_graph
+from cli.layout import root_record
 from cli.run_config import RunConfig
 from cli.run_config.config import load_extended
 from cli.scheduler import live_running_nodes, tick_graph
@@ -345,6 +346,11 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
             previous=existing,
         )
     except ValueError as exc:  # a resume-only run with nothing to resume
+        logger.error("%s", exc)
+        return 1
+    try:
+        graph.root_id = root_record(config.root_dir, config.platform).root_id
+    except ValueError as exc:
         logger.error("%s", exc)
         return 1
     graph_file = write_graph(config.root_dir, graph)

@@ -120,6 +120,14 @@ class Conventions(StrictModel):
         "run-config.yaml",
         description="The effective run config `run` writes beside the rendered stage scripts",
     )
+    root_record: str = Field(
+        "root.yaml",
+        description=(
+            "Written once at <root_dir>/root.yaml by the first `run` (or "
+            "`transfer`) on a root: the root's id (a ULID), platform, path and "
+            "creation time; the output store keeps it under roots/<root id>/"
+        ),
+    )
     task_graph: str = Field(
         "graph.json",
         description=(

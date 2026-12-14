@@ -19,12 +19,13 @@ from applications.registry import get_application
 from cli.commands import Subparsers
 from cli.commands.report import report_to
 from cli.graph import TaskGraph, read_graph
-from cli.layout import RunLayout
+from cli.layout import RunLayout, root_record
 from cli.run_config import RunConfig
 from cli.sessions import run_graph
 from logs import get_logger
 from models.conventions import CONVENTIONS
-from transfer.destinations import DeliveryError, DeliveryOutcome, Destination
+from settings import Settings
+from transfer.destinations import DeliveryError, DeliveryOutcome, Destination, Payload
 from transfer.payload import (
     REPORT,
     build_roots,
@@ -33,9 +34,11 @@ from transfer.payload import (
     is_plain_name,
     largest_entries,
     payload_files,
+    shared_files,
     write_payload,
 )
 from transfer.registry import DESTINATION_KINDS, configured_destinations, location_key
+from transfer.store import files_digest
 
 logger = get_logger("cli")
 
@@ -96,7 +99,12 @@ def register(subparsers: Subparsers, name: str) -> None:
 def _selected(config: RunConfig, kinds: list[str] | None) -> list[Destination] | None:
     """The destinations to deliver to; None (logged) when there are none or
     --to names one that is not configured."""
-    configured = configured_destinations(config.transfer)
+    try:
+        store = Settings(output_store=config.outputs.store).output_store
+    except ValueError as exc:
+        logger.error("transfer: outputs.store: %s", exc)
+        return None
+    configured = configured_destinations(config.transfer, store)
     by_kind = {destination.kind: destination for destination in configured}
     if kinds is None:
         if not configured:
@@ -111,9 +119,16 @@ def _selected(config: RunConfig, kinds: list[str] | None) -> list[Destination] |
     return [by_kind[kind] for kind in dict.fromkeys(kinds)]
 
 
-def _deliver(destination: Destination, payload: Path, unzipped: int) -> DeliveryOutcome:
-    size = payload.stat().st_size
-    if destination.max_mb is not None:
+def _deliver(destination: Destination, payload: Payload) -> DeliveryOutcome:
+    """The payload to one destination: nothing sent when it already holds
+    the run's files, nothing over its limit; the outcome, logged."""
+    size = payload.archive.stat().st_size
+    try:
+        held = destination.held(payload)
+    except DeliveryError as exc:
+        logger.error("transfer: %s: %s", destination.kind, exc)
+        return DeliveryOutcome(kind=destination.kind, status="failed")
+    if held is None and destination.max_mb is not None:
         limit = int(destination.max_mb * 1024 * 1024)
         if size > limit:
             logger.error(
@@ -124,22 +139,33 @@ def _deliver(destination: Destination, payload: Path, unzipped: int) -> Delivery
                 destination.limit_key,
                 destination.max_mb,
                 human_size(limit),
-                "\n".join(largest_entries(payload)),
+                "\n".join(largest_entries(payload.archive)),
             )
             return DeliveryOutcome(kind=destination.kind, status="over_limit")
     try:
-        location = destination.deliver(payload)
+        delivered = destination.deliver(payload)
     except DeliveryError as exc:
         logger.error("transfer: %s: %s", destination.kind, exc)
         return DeliveryOutcome(kind=destination.kind, status="failed")
-    logger.info(
-        "transfer: %s: delivered %s (%s, %s unzipped)",
-        destination.kind,
-        location,
-        human_size(size),
-        human_size(unzipped),
+    if delivered.uploaded:
+        logger.info(
+            "transfer: %s: delivered %s (%s, %s unzipped)",
+            destination.kind,
+            delivered.location,
+            human_size(size),
+            human_size(payload.unzipped),
+        )
+    else:
+        logger.info(
+            "transfer: %s: %s already holds this run's files (digest %s); "
+            "nothing uploaded",
+            destination.kind,
+            delivered.location,
+            payload.digest,
+        )
+    return DeliveryOutcome(
+        kind=destination.kind, status="delivered", location=delivered.location
     )
-    return DeliveryOutcome(kind=destination.kind, status="delivered", location=location)
 
 
 def handler(args: argparse.Namespace) -> int:
@@ -194,33 +220,80 @@ def handler(args: argparse.Namespace) -> int:
         return 1
     destinations = ready
 
-    files = payload_files(root, graph, build_roots(root, list(config.toolchains)))
+    try:
+        root_id = root_record(root, config.platform).root_id
+    except ValueError as exc:
+        logger.error("transfer: %s", exc)
+        return 1
+    roots = build_roots(root, list(config.toolchains))
+    # One payload per kind the destinations take: git's slim one, the
+    # output store's with the weather-model plots.
+    variants = {
+        plots: payload_files(root, graph, roots, plots=plots)
+        for plots in sorted({d.with_plots for d in destinations})
+    }
+    shared = shared_files(root, roots)
     if args.dry_run:
-        for path, under in files:
+        slim = {under for _path, under in variants.get(False, [])}
+        for path, under in variants[max(variants)]:
+            only = "" if not slim or under in slim else " (output store only)"
             logger.info(
-                "dry run: would archive %s as %s/%s", path, name, under.as_posix()
+                "dry run: would archive %s as %s/%s%s",
+                path,
+                name,
+                under.as_posix(),
+                only,
             )
         logger.info("dry run: would archive the report as %s/%s", name, REPORT)
-        for destination in destinations:
-            for line in destination.plan(name):
-                logger.info("dry run: %s: %s", destination.kind, line)
-        logger.info("transfer: dry run; nothing archived or delivered")
-        return _missed(outcomes)
-
-    logger.info("transfer: graph run %s of %s as %s.zip", graph.run_id, root, name)
+    else:
+        logger.info("transfer: graph run %s of %s as %s.zip", graph.run_id, root, name)
     with tempfile.TemporaryDirectory() as scratch:
-        # The run's report on the live root; its issues are still the report.
+        # The run's report on the live root; its issues are still the
+        # report. A dry run writes the zips in scratch too, for their sizes
+        # and digests, with no report.
         report = Path(scratch) / REPORT
-        status = report_to(root, report, graph.run_id)
-        logger.info("transfer: report exit %s", status)
-        payload = Path(scratch) / f"{name}.zip"
-        try:
-            write_payload(payload, files, report)
-        except OSError as exc:
-            logger.error("transfer: cannot write the payload: %s", exc.strerror or exc)
-            return 1
-        unzipped = sum(path.stat().st_size for path, _ in files) + report.stat().st_size
-        outcomes += [_deliver(d, payload, unzipped) for d in destinations]
+        if args.dry_run:
+            report.write_text("dry run: no report\n")
+        else:
+            logger.info(
+                "transfer: report exit %s", report_to(root, report, graph.run_id)
+            )
+        payloads: dict[bool, Payload] = {}
+        for plots, files in variants.items():
+            archive = Path(scratch) / ("store" if plots else "slim") / f"{name}.zip"
+            archive.parent.mkdir()
+            try:
+                write_payload(archive, files, report)
+            except OSError as exc:
+                logger.error(
+                    "transfer: cannot write the payload: %s", exc.strerror or exc
+                )
+                return 1
+            payloads[plots] = Payload(
+                name=name,
+                run_id=graph.run_id,
+                root_id=root_id,
+                archive=archive,
+                digest=files_digest(files),
+                unzipped=sum(path.stat().st_size for path, _ in files)
+                + report.stat().st_size,
+                shared=shared,
+            )
+        if args.dry_run:
+            for destination in destinations:
+                try:
+                    lines = destination.plan(payloads[destination.with_plots])
+                except DeliveryError as exc:
+                    logger.error("transfer: %s: %s", destination.kind, exc)
+                    outcomes.append(
+                        DeliveryOutcome(kind=destination.kind, status="failed")
+                    )
+                    continue
+                for line in lines:
+                    logger.info("dry run: %s: %s", destination.kind, line)
+            logger.info("transfer: dry run; nothing delivered")
+            return _missed(outcomes)
+        outcomes += [_deliver(d, payloads[d.with_plots]) for d in destinations]
     return _missed(outcomes)
 
 

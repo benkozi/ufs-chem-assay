@@ -92,8 +92,7 @@ def test_every_commented_block_is_valid_once_uncommented(
     path = tmp_path / filename
     path.write_text(uncommented)
     config = load_run_config(path)
-    assert config.transfer.s3 is not None
-    assert config.transfer.s3.uri == "s3://ufs-chem/assay-logs"
+    assert config.transfer.s3.enabled
     section = config.applications["ufs-weather-model"]
     assert isinstance(section, UfsWeatherModelRunSection)
     assert sorted(section.builds) == ["threaded", "unthreaded"]

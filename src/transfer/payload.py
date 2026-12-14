@@ -21,6 +21,7 @@ from cli.sessions import test_run_dir
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from platforms import Platform
+from zips import compress_type
 
 # Each build's configured options, under each build root — the root itself,
 # or each toolchain's directory under it (build_roots) — named from the run
@@ -28,8 +29,8 @@ from platforms import Platform
 # under the root. Archived as cmake/<path under the root>.
 CMAKE_CACHES = "*/build*/CMakeCache.txt"
 CMAKE_PREFIX = "cmake"
-# Directories never archived wherever they sit: the weather-model bias
-# plots, which go to the output store with the comparison instead.
+# Directories the slim payload (git's) never archives wherever they sit:
+# the weather-model bias plots. The output store's run zip has them.
 EXCLUDED_DIRS = frozenset({WM_PLOTS_DIRNAME})
 REPORT = "report.txt"
 # A payload's name: a plain file name. It is a path at every destination,
@@ -113,14 +114,14 @@ def build_roots(root: Path, toolchains: list[str]) -> list[Path]:
     return [root / name for name in toolchains] or [root]
 
 
-def _files_under(base: Path) -> list[Path]:
-    """Every file under `base`, sorted, except those under an EXCLUDED_DIRS
-    directory below it."""
+def _files_under(base: Path, *, plots: bool) -> list[Path]:
+    """Every file under `base`, sorted, except, without `plots`, those under
+    an EXCLUDED_DIRS directory below it."""
+    excluded = frozenset() if plots else EXCLUDED_DIRS
     return sorted(
         path
         for path in base.rglob("*")
-        if path.is_file()
-        and not EXCLUDED_DIRS.intersection(path.relative_to(base).parts)
+        if path.is_file() and not excluded.intersection(path.relative_to(base).parts)
     )
 
 
@@ -136,7 +137,7 @@ def _tests_root(
 
 
 def payload_files(
-    root: Path, graph: TaskGraph, roots: list[Path]
+    root: Path, graph: TaskGraph, roots: list[Path], *, plots: bool = False
 ) -> list[tuple[Path, Path]]:
     """(file, path under the payload's top directory) for one graph run's
     evidence, each at its path under the root:
@@ -149,7 +150,8 @@ def payload_files(
     - the history (benchmarks.csv) of each tests root a test node names;
     - each build's CMakeCache.txt under each build root, as cmake/<path>.
 
-    Files under an EXCLUDED_DIRS directory are never archived."""
+    Files under an EXCLUDED_DIRS directory are left out unless `plots`
+    (the output store's complete record)."""
     found: dict[Path, Path] = {}
 
     def add(path: Path, prefix: Path = Path()) -> None:
@@ -158,7 +160,7 @@ def payload_files(
 
     run_dir = RunLayout(root_dir=root, run_id=graph.run_id).run_dir
     if run_dir.is_dir():
-        for path in _files_under(run_dir):
+        for path in _files_under(run_dir, plots=plots):
             if path.relative_to(run_dir).parts[0] != CONVENTIONS.sessions_dirname:
                 add(path)
     for node in graph.previous_nodes.values():
@@ -166,7 +168,7 @@ def payload_files(
             add(node.log)
         carried = test_run_dir(root, node) if node.role is NodeRole.TEST else None
         if carried is not None and carried.is_dir():
-            for path in _files_under(carried):
+            for path in _files_under(carried, plots=plots):
                 add(path)
     for node in [*graph.nodes.values(), *graph.previous_nodes.values()]:
         if node.role is NodeRole.TEST and node.application is not None:
@@ -178,16 +180,36 @@ def payload_files(
     return sorted(found.items(), key=lambda item: item[1])
 
 
-def write_payload(archive: Path, files: list[tuple[Path, Path]], report: Path) -> None:
-    """<archive>, its top directory the archive's stem, written beside its
-    name and renamed once complete, so a failed write never leaves something
-    that looks finished (OSError propagates)."""
-    name = archive.stem
+def shared_files(root: Path, roots: list[Path]) -> list[tuple[Path, Path]]:
+    """What the runs on a root share, with its path under the root: its
+    root.yaml and each tests root's history ([<toolchain>/]tests/
+    <application>[/<build>]/benchmarks.csv); for the output store's
+    roots/<root id>/."""
+    found = [root / CONVENTIONS.root_record]
+    for build_root in roots:
+        for depth in ("*", "*/*"):
+            found += sorted(
+                build_root.glob(
+                    f"{CONVENTIONS.tests_dirname}/{depth}/{CONVENTIONS.benchmarks}"
+                )
+            )
+    return [(path, path.relative_to(root)) for path in found if path.is_file()]
+
+
+def write_payload(
+    archive: Path, files: list[tuple[Path, Path]], report: Path, top: str | None = None
+) -> None:
+    """<archive>, its top directory `top` (default: the archive's stem),
+    written beside its name and renamed once complete, so a failed write
+    never leaves something that looks finished (OSError propagates).
+    Already compressed members (zips.STORED_SUFFIXES) are stored, the rest
+    deflated."""
+    name = top or archive.stem
     partial = archive.with_name(f".{archive.name}.partial")
     try:
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as zf:
             for path, under in files:
-                zf.write(path, f"{name}/{under.as_posix()}")
+                zf.write(path, f"{name}/{under.as_posix()}", compress_type(under))
             zf.write(report, f"{name}/{REPORT}")
         os.replace(partial, archive)
     finally:

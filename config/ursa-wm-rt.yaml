@@ -17,10 +17,11 @@ platform: ursa
 # root_dir is derived: the parent of this harness checkout. Per-person keys (root_dir,
 # transfer.git.dir, selected_stages) belong in a gitignored config/*.local.yaml extending this file.
 transfer:  # where `ufs-chem-assay transfer` delivers the payload; transfer.git.dir goes in your *.local.yaml
-  # s3: the shared S3 home of payloads; uncomment (here or in your *.local.yaml) to deliver there too
+  # s3: the run zip, wm-plots/ included, in the output store (outputs.store) under runs/<graph run id>/;
+  # uncomment (here or in your *.local.yaml) to deliver there too
   # s3:
-  #   uri: s3://ufs-chem/assay-logs
-  #   max_mb: 1024.0  # compressed payload guard in MiB (null disables)
+  #   enabled: true
+  #   max_mb: 1024.0  # compressed run zip guard in MiB (null disables)
   git:
     max_mb: 25.0  # compressed payload guard in MiB (null disables); protects the transfer git repo
 toolchains:

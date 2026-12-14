@@ -111,10 +111,12 @@ def test_dry_run_renders_every_script_and_executes_nothing(
     tick.assert_not_called()
     messages = [record.getMessage() for record in caplog.records]
     assert any("dry run" in m for m in messages)
-    # Nothing but graph.json and runs/<id>/: scripts/ (with the effective
-    # config) and logs/ holding only run's transcript (nothing ran).
+    # Nothing but graph.json, the root's record and runs/<id>/: scripts/
+    # (with the effective config) and logs/ holding only run's transcript
+    # (nothing ran).
     assert sorted(p.name for p in (tmp_path / "root").iterdir()) == [
         "graph.json",
+        "root.yaml",
         "runs",
     ]
     (transcript,) = current_layout(tmp_path / "root").logs_dir.iterdir()
@@ -307,6 +309,7 @@ def test_test_stage_renders_the_script_and_its_job_and_depends_on_build(
     assert "ctest --test-dir build" in job
     assert sorted(p.name for p in (tmp_path / "root").iterdir()) == [
         "graph.json",
+        "root.yaml",
         "runs",
     ]
     graph = read_graph(tmp_path / "root")

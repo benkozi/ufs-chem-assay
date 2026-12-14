@@ -4,6 +4,7 @@ of its task graph — under <root>/runs/<graph run id>/, so runs on one root
 never overwrite or mix with each other; <root>/graph.json stays the pointer
 to the current run that watch, cancel and report read."""
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 from pytest_mock import MockerFixture
+from ulid import ULID
 
 from applications.base import Stage
 from applications.registry import get_application
@@ -23,7 +25,7 @@ from cli.graph import (
     read_graph,
     write_graph,
 )
-from cli.layout import GRAPH_RUN_ID_ENV, RunLayout
+from cli.layout import GRAPH_RUN_ID_ENV, RootRecord, RunLayout, root_record
 from cli.main import main
 from cli.run_config import RunConfig
 from cli.sessions import (
@@ -36,6 +38,7 @@ from cli.sessions import (
     session_log,
 )
 from models.conventions import CONVENTIONS
+from platforms import Platform
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR
 
 
@@ -286,3 +289,48 @@ def test_a_harness_command_reads_the_run_it_is_given(
         args = [*command, f"--root-dir={root}", "--run-id=01NONE"]
         assert main(args) == 1, command
         assert any(str(missing) in r.getMessage() for r in caplog.records), command
+
+
+# ── <root_dir>/root.yaml ─────────────────────────────────────────────────────
+
+
+def test_a_root_record_is_written_once_and_read_after(tmp_path: Path) -> None:
+    root = tmp_path / "new-root"
+    first = root_record(root, Platform.URSA)
+    assert ULID.from_str(first.root_id)
+    assert (first.platform, first.root_dir) == (Platform.URSA, root)
+    assert first.created_at.tzinfo is not None
+    data = yaml.safe_load((root / "root.yaml").read_text())
+    assert list(data) == ["root_id", "platform", "root_dir", "created_at"]
+    # Read back, never rewritten: another platform's command keeps the id.
+    again = root_record(root, Platform.GAEA_C7)
+    assert again == first
+
+
+def test_a_root_record_written_by_another_command_first_stands(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    other = RootRecord(
+        root_id=str(ULID()),
+        platform=Platform.URSA,
+        root_dir=tmp_path,
+        created_at=datetime(2026, 12, 14, tzinfo=UTC),
+    )
+    real_open = os.open
+
+    def racing(path: str, flags: int, mode: int = 0o777) -> int:
+        # The other command writes the file between the check and the open.
+        Path(path).write_text(yaml.safe_dump(other.model_dump(mode="json")))
+        return real_open(path, flags, mode)
+
+    mocker.patch("cli.layout.os.open", side_effect=racing)
+    assert root_record(tmp_path, Platform.GAEA_C7) == other
+
+
+@pytest.mark.parametrize("text", ["- a list\n", "root_id: [\n", "root_id: x\n"])
+def test_a_root_record_that_does_not_parse_is_an_error(
+    tmp_path: Path, text: str
+) -> None:
+    (tmp_path / "root.yaml").write_text(text)
+    with pytest.raises(ValueError, match=r"root\.yaml: not a root record"):
+        root_record(tmp_path, Platform.URSA)

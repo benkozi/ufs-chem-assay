@@ -464,8 +464,9 @@ without coastlines rather than skipped. The color scale is symlog by
 default: symmetric at the exact largest difference, with a linear core
 `plot_decades` (4) decades below it, so a difference of a few units still
 shows beside a hotspot of thousands; `plot_scale=linear` draws the plain
-scale. `wm-plots/` is never part of a
-`transfer` payload. Follow-up: restart tiles are not drawn geographically;
+scale. `wm-plots/` is never part of the git
+`transfer` payload; the run zip `transfer` puts in the output store has it
+(`fetch-transfer <graph run id> --dest .transfers` on the laptop). Follow-up: restart tiles are not drawn geographically;
 that needs each tile's grid file from the run's `INPUT/`.
 
 **Upload.** With `comparison.upload_evaluation: true`, the test run's

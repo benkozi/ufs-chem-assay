@@ -1,4 +1,5 @@
-"""One `aws s3 sync` per call, configured by a pydantic model.
+"""One `aws s3 sync` per call, configured by a pydantic model, and one
+`aws s3 ls --recursive` per call for a listing with sizes and times.
 
 Stand-alone on purpose: the harness logger is the only harness import (one
 line to replace with `logging.getLogger(__name__)` when this module is
@@ -24,9 +25,11 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import socket
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlparse
@@ -48,6 +51,9 @@ logger = get_logger("s3_sync")
 # dot/hyphen) plus an optional key prefix.
 S3_URI_PATTERN = r"^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](/.*)?$"
 S3Uri = Annotated[str, StringConstraints(pattern=S3_URI_PATTERN)]
+
+# One `(dryrun) download:` line per object a dry-run download lists.
+LISTED_KEY = re.compile(r"^\(dryrun\) download: (s3://\S+) to ", re.MULTILINE)
 
 _S3_SCHEME = "s3://"
 _S3_ARN_PREFIX = "arn:aws:s3:::"
@@ -288,3 +294,94 @@ def sync(config: S3SyncConfig) -> S3SyncResult:
         output=output,
         dry_run=config.dry_run,
     )
+
+
+class S3ListConfig(BaseModel):
+    """One `aws s3 ls <uri>/ --recursive`: every object under a key prefix."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    uri: S3Uri = Field(
+        description="The s3://bucket/prefix listed (a trailing / is added)"
+    )
+    profile: str | None = Field(
+        None, min_length=1, description="--profile NAME; None leaves it to the CLI"
+    )
+    timeout_s: int | None = Field(
+        None, gt=0, description="subprocess timeout; None waits indefinitely"
+    )
+    aws_executable: str = Field(
+        "aws", description="The AWS CLI to run; resolved on PATH by ls()"
+    )
+
+    @property
+    def argv(self) -> list[str]:
+        """[aws, s3, ls, <uri>/, --recursive, --profile NAME?]."""
+        argv = [
+            self.aws_executable,
+            "s3",
+            "ls",
+            f"{self.uri.rstrip('/')}/",
+            "--recursive",
+        ]
+        if self.profile is not None:
+            argv += ["--profile", self.profile]
+        return argv
+
+
+class S3Object(BaseModel):
+    """One object an `aws s3 ls --recursive` listed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    uri: str = Field(description="The object's s3://bucket/key")
+    size: int = Field(description="Its size in bytes")
+    modified: datetime = Field(
+        description="When it was last written (aware; the CLI prints local time)"
+    )
+
+
+# `2026-12-14 12:00:00      1234 runs/x/y.zip`: date, time, size, key.
+_LS_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(\d+)\s+(.+)$")
+
+
+def ls(config: S3ListConfig) -> list[S3Object]:
+    """Every object under the prefix, in the CLI's order. A prefix with no
+    object is an empty list (the CLI's exit 1 with no output); any other
+    nonzero exit fails as sync() does."""
+    executable = shutil.which(config.aws_executable)
+    if executable is None:
+        raise FileNotFoundError(
+            f"{config.aws_executable!r} not found on PATH: {_INSTALL_HINT}"
+        )
+    argv = [executable, *config.argv[1:]]
+    logger.info("aws s3 ls: %s", " ".join(argv))
+    completed = subprocess.run(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=config.timeout_s,
+        check=False,
+    )
+    output = (completed.stdout or b"").decode("utf-8", errors="replace")
+    if completed.returncode == 1 and not output.strip():
+        return []
+    if completed.returncode != 0:
+        logger.error("aws s3 ls failed (exit %s):\n%s", completed.returncode, output)
+        raise subprocess.CalledProcessError(completed.returncode, argv, output=output)
+    bucket = urlparse(config.uri).netloc
+    found: list[S3Object] = []
+    for line in output.splitlines():
+        match = _LS_LINE.match(line.strip())
+        if match is not None:
+            found.append(
+                S3Object(
+                    uri=f"s3://{bucket}/{match[3]}",
+                    size=int(match[2]),
+                    # The CLI prints this machine's local time.
+                    modified=datetime.strptime(
+                        match[1], "%Y-%m-%d %H:%M:%S"
+                    ).astimezone(),
+                )
+            )
+    return found

@@ -1,9 +1,10 @@
 """What every destination kind does for `transfer`, and what came of it.
 
 A destination is prepared (brought up to date, reached), asked whether a
-payload name is free there, planned for a dry run, and delivered to. The
-command writes the payload once and hands it to each destination whose
-size limit it fits."""
+payload name is free there and whether it already holds the run's files,
+planned for a dry run, and delivered to. The command writes each payload
+(the slim one, the one with plots) once and hands it to each destination
+that takes it and whose size limit it fits."""
 
 from __future__ import annotations
 
@@ -19,6 +20,32 @@ from models.base import StrictModel
 class DeliveryError(RuntimeError):
     """A destination could not be prepared or delivered to; the message is
     one line naming what failed and where."""
+
+
+class Payload(StrictModel):
+    """One zip `transfer` wrote, and what a destination needs to know of it."""
+
+    name: str = Field(description="The payload name: the zip's top directory")
+    run_id: str = Field(description="The graph run it holds")
+    root_id: str = Field(description="The id of the root it came from (root.yaml)")
+    archive: Path = Field(description="The zip, in scratch")
+    digest: str = Field(
+        description="The digest of its files (transfer.store.files_digest)"
+    )
+    unzipped: int = Field(description="The size of its files, unzipped")
+    shared: list[tuple[Path, Path]] = Field(
+        description="The root's shared files (root.yaml, the tests roots' histories) and their paths under the root"
+    )
+
+
+class Delivered(StrictModel):
+    """Where a delivered payload is, and whether anything was sent."""
+
+    location: str = Field(description="Where the payload now is")
+    uploaded: bool = Field(
+        default=True,
+        description="False when the destination already held the run's files",
+    )
 
 
 class DeliveryOutcome(StrictModel):
@@ -41,6 +68,8 @@ class Destination(ABC):
     """One configured destination of a transfer."""
 
     kind: ClassVar[str]
+    # Whether it takes the payload with the weather-model plots.
+    with_plots: ClassVar[bool] = False
 
     @property
     @abstractmethod
@@ -64,10 +93,16 @@ class Destination(ABC):
     def taken(self, name: str) -> str | None:
         """Why `name` cannot be delivered here, or None when it is free."""
 
+    def held(self, payload: Payload) -> str | None:
+        """Where the destination already holds the payload's files, or None
+        (raises DeliveryError when it cannot say)."""
+        _ = payload
+        return None
+
     @abstractmethod
-    def plan(self, name: str) -> list[str]:
+    def plan(self, payload: Payload) -> list[str]:
         """The lines a dry run logs for this destination."""
 
     @abstractmethod
-    def deliver(self, payload: Path) -> str:
-        """Deliver the payload file; returns where it is (raises DeliveryError)."""
+    def deliver(self, payload: Payload) -> Delivered:
+        """Deliver the payload; says where it is (raises DeliveryError)."""

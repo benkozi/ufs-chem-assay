@@ -6,13 +6,11 @@ merges the mappings key by key)."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from pydantic import Field, field_validator
 
 from models.base import StrictModel
-from s3_sync import S3_URI_PATTERN
 
 DEFAULT_GIT_MAX_MB = 25.0
 DEFAULT_S3_MAX_MB = 1024.0
@@ -49,22 +47,24 @@ class GitDestinationConfig(StrictModel):
 
 
 class S3DestinationConfig(StrictModel):
-    """`transfer.s3`: the payload uploaded as <uri>/<name>.zip."""
+    """`transfer.s3`: the run's complete record as one zip in the output store
+    (`outputs.store`, ASSAY_OUTPUT_STORE), under runs/<graph run id>/."""
 
-    uri: str | None = Field(
-        default=None,
+    enabled: bool = Field(
+        default=False,
         description=(
-            "s3://bucket/prefix receiving <name>.zip (a key prefix, never a "
-            "bucket root; a trailing slash is dropped), e.g. "
-            "s3://ufs-chem/assay-logs; null: S3 is not a destination"
+            "Deliver to the output store: the run zip, with the weather-model "
+            "plots, as runs/<graph run id>/<name>.<digest>.zip (uploaded only "
+            "when no key there carries the digest), and the root's root.yaml "
+            "and tests-root histories to roots/<root id>/; false: not a destination"
         ),
     )
     max_mb: float | None = Field(
         default=DEFAULT_S3_MAX_MB,
         gt=0,
         description=(
-            "Largest compressed payload in MiB uploaded to S3; null: no limit. "
-            "Over it, S3 is skipped with the largest entries logged and "
+            "Largest compressed run zip in MiB uploaded; null: no limit. Over "
+            "it, the store is skipped with the largest entries logged and "
             "`transfer` exits nonzero"
         ),
     )
@@ -72,23 +72,10 @@ class S3DestinationConfig(StrictModel):
         default=None,
         min_length=1,
         description=(
-            "AWS CLI named profile for the check and the upload; null leaves "
-            "the choice to the CLI (AWS_PROFILE, else default)"
+            "AWS CLI named profile for the listing and the upload of an S3 "
+            "store; null leaves the choice to the CLI (AWS_PROFILE, else default)"
         ),
     )
-
-    @field_validator("uri", mode="after")
-    @classmethod
-    def _bucket_prefix(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        value = value.rstrip("/")
-        if not re.fullmatch(S3_URI_PATTERN, value) or not value[5:].partition("/")[2]:
-            raise ValueError(
-                "transfer.s3.uri must be an s3://bucket/prefix (a key prefix, "
-                f"not a bucket root), got {value!r}"
-            )
-        return value
 
 
 class TransferSection(StrictModel):
@@ -100,5 +87,5 @@ class TransferSection(StrictModel):
     )
     s3: S3DestinationConfig = Field(
         default_factory=S3DestinationConfig,
-        description="The S3 destination: a key prefix in a bucket",
+        description="The output-store destination: the run zip under runs/<graph run id>/",
     )

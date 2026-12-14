@@ -1,6 +1,6 @@
 ---
 name: read-assay-transfer
-description: Read a ufs-chem-assay transfer payload (the `assay-<platform>-<graph run id>.zip` that `ops/assay-transfer.sh` sends from Gaea C7 or Ursa to git or S3) and say what the run did, what changed since the previous payload, why anything failed, and what to do next. Use this whenever the user gives a path to a transfer zip or says anything like "new logs", "log files: <path>", "looks like some failures", "i'm seeing one failure", "did it pass?", "so the tests ran successfully??", "what changed since the last run", or pastes Slurm, sacct or PET-log output from a harness run, even if they never say "transfer". It may fetch payloads from S3 into the gitignored `.transfers/`; it never appends benchmark rows, commits, pushes or posts.
+description: Read a ufs-chem-assay transfer payload (the `assay-<platform>-<graph run id>.zip` that `ops/assay-transfer.sh` sends from Gaea C7 or Ursa to git and the output store) and say what the run did, what changed since the previous payload, why anything failed, and what to do next. Use this whenever the user gives a path to a transfer zip or says anything like "new logs", "log files: <path>", "looks like some failures", "i'm seeing one failure", "did it pass?", "so the tests ran successfully??", "what changed since the last run", or pastes Slurm, sacct or PET-log output from a harness run, even if they never say "transfer". It may fetch run zips from the output store (S3) into the gitignored `.transfers/`; it never appends benchmark rows, commits, pushes or posts.
 ---
 
 # Read an assay transfer
@@ -13,7 +13,7 @@ The harness runs on an HPC machine the reader cannot reach. After a run the user
 - what the run carried over from earlier runs (a `--stage test` or `--stage build` rerun reuses the other stages' nodes): those nodes' log files and test run directories, at their own `runs/<earlier graph run id>/` paths, and nothing else of those runs;
 - each tested application's tests root (the history of rows, `benchmarks.csv`), each build's `CMakeCache.txt` under `cmake/`, and the harness's own `report.txt`.
 
-It holds no source, no build tree, no driver session output, no weather-model bias plots (`wm-plots/`), no run directories, and nowhere the name of the node a job ran on. A test run's path says which graph run made it.
+It holds no source, no build tree, no driver session output, no run directories, and nowhere the name of the node a job ran on. A test run's path says which graph run made it. The git payload also holds no weather-model bias plots (`wm-plots/`); the same run's zip in the output store (`runs/<graph run id>/` there) is that payload plus `wm-plots/`.
 
 ## Why the shape matters
 
@@ -23,14 +23,15 @@ The second reason is honesty about what a run shows. One red run on a tree that 
 
 ## Steps
 
-1. **Find the payload and its neighbours.** The path is in the request, or the payload is in S3 (a name, "the latest", "new logs from Ursa"). Fetch from S3 into `.transfers/` in the harness checkout (gitignored), reusing a zip already there:
+1. **Find the payload and its neighbours.** The path is in the request, or the run is in the output store (a name or graph run id, "the latest", "new logs from Ursa"). Fetch from the store into `.transfers/` in the harness checkout (gitignored), reusing a zip already there:
 
    ```bash
    ops/assay fetch-transfer --list --platform <platform> --dest .transfers
-   ops/assay fetch-transfer <name> [<earlier name>] --dest .transfers
+   ops/assay fetch-transfer <graph run id or name> [<earlier one>] --dest .transfers
    ```
 
-   The location is `ASSAY_TRANSFER_S3_URI` (e.g. `s3://ufs-chem/assay-logs`, in the checkout's `.env`), or `--uri`. `--latest --platform <platform>` fetches the newest; names already in `.transfers/` are refused rather than fetched again, so fetch only the ones missing. Each fetched path is logged as `fetch-transfer: fetched <path>`. Then the other payloads are the listing's (or the directory's) earlier names of the same platform; the listing sorts them by the time in their graph run ids, newest first.
+   The store is `ASSAY_OUTPUT_STORE` (default `s3://ufs-chem/assay-output`; a run's zips are under `runs/<graph run id>/`), or `--store`. Each run there is listed once, by its newest zip, newest run first; `--latest --platform <platform>` fetches the newest run. A fetched zip lands as `.transfers/<name>.zip`, the same name as the git payload; one already there is refused rather than fetched again, so fetch only the ones missing. Each fetched path is logged as `fetch-transfer: fetched <path>`. Then the other payloads are the listing's (or the directory's) earlier runs of the same platform.
+   - **The store's zip is the complete record:** the git payload plus `wm-plots/` (the weather-model bias maps). When the user gave a git payload and the question needs the plots, fetch that run's store zip; it replaces the git one in `.transfers/` only with `--force`, so fetch it into another `--dest`. Fetching only reads.
    - **The one to compare against** is the most recent earlier payload that is the same kind of run. `ops/assay report --transfer <candidate> --quiet` shows what a candidate ran. A rerun of one stage carries the other stages over: its test runs may be an earlier graph run's (their `runs/<id>/` path says so), so compare test runs, not payload names.
    - **A later payload from the same root** is another sample of the same tests, worth reading.
    - If a task document or run log is being kept for this work, read its entries for earlier runs first: the counts, commits and open questions are there.

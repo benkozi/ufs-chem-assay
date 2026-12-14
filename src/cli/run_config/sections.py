@@ -68,8 +68,9 @@ class OutputsSection(StrictModel):
         description=(
             "ASSAY_OUTPUT_STORE: where upload-output (and --upload-output) puts a "
             "session's whole output root as one zip under "
-            "runs/<graph run id>/sessions/: an s3://bucket/prefix or a local "
-            "directory"
+            "runs/<graph run id>/sessions/, and where transfer (with "
+            "transfer.s3.enabled) puts the run zip under runs/<graph run id>/: "
+            "an s3://bucket/prefix or a local directory"
         ),
     )
 

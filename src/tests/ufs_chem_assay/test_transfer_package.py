@@ -14,9 +14,9 @@ from applications.base import Stage
 from cli.graph import GraphNode, NodeKind, NodeRole, TaskGraph
 from cli.layout import RunLayout
 from platforms import Platform
-from s3_sync import S3SyncConfig, S3SyncResult
+from s3_sync import S3ListConfig, S3Object, S3SyncConfig, S3SyncResult
 from transfer.config import GitDestinationConfig, S3DestinationConfig, TransferSection
-from transfer.destinations import DeliveryError, DeliveryOutcome
+from transfer.destinations import Delivered, DeliveryError, DeliveryOutcome, Payload
 from transfer.git import GitDestination
 from transfer.payload import (
     default_payload_name,
@@ -25,17 +25,17 @@ from transfer.payload import (
     payload_files,
 )
 from transfer.registry import DESTINATION_KINDS, configured_destinations
-from transfer.s3 import S3Destination
+from transfer.s3 import S3Destination, why
 
 
 def test_the_section_defaults_to_no_destination_and_a_25_mib_git_limit() -> None:
     section = TransferSection()
     assert section.git.dir is None
     assert section.git.max_mb == 25.0
-    assert section.s3.uri is None
+    assert section.s3.enabled is False
     assert section.s3.max_mb == 1024.0
     assert section.s3.profile is None
-    assert configured_destinations(section) == []
+    assert configured_destinations(section, _URI) == []
 
 
 def test_unknown_keys_are_refused() -> None:
@@ -50,7 +50,7 @@ def test_the_git_dir_expands_the_home() -> None:
 
 def test_a_configured_git_dir_is_a_destination(tmp_path: Path) -> None:
     section = TransferSection.model_validate({"git": {"dir": str(tmp_path)}})
-    (destination,) = configured_destinations(section)
+    (destination,) = configured_destinations(section, _URI)
     assert isinstance(destination, GitDestination)
     assert destination.kind == "git"
     assert destination.max_mb == 25.0
@@ -94,9 +94,24 @@ def _ok(argv: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:
     return subprocess.CompletedProcess(argv, 0)
 
 
+def _payload(where: Path, name: str = "assay-x", data: bytes = b"zip") -> Payload:
+    """A payload as `transfer` makes one: <where>/<name>.zip."""
+    archive = where / f"{name}.zip"
+    archive.write_bytes(data)
+    return Payload(
+        name=name,
+        run_id=_RUN,
+        root_id=_ROOT,
+        archive=archive,
+        digest="0123456789ab",
+        unzipped=len(data),
+        shared=[],
+    )
+
+
 def test_git_plans_the_write_and_the_four_commands(tmp_path: Path) -> None:
     git = GitDestination(GitDestinationConfig(dir=tmp_path, max_mb=None))
-    assert git.plan("assay-x") == [
+    assert git.plan(_payload(tmp_path)) == [
         f"would write {tmp_path / 'assay-x.zip'}",
         "would run `git pull --ff-only`",
         "would run `git add -f -- assay-x.zip`",
@@ -112,13 +127,13 @@ def test_git_delivers_a_copy_and_leaves_the_source(
     run = mocker.patch("transfer.git.subprocess.run", side_effect=_ok)
     repo = tmp_path / "repo"
     repo.mkdir()
-    payload = tmp_path / "assay-x.zip"
-    payload.write_bytes(b"zip")
+    payload = _payload(tmp_path)
     git = GitDestination(GitDestinationConfig(dir=repo))
     assert git.taken("assay-x") is None
-    assert git.deliver(payload) == str(repo / "assay-x.zip")
+    assert git.held(payload) is None
+    assert git.deliver(payload) == Delivered(location=str(repo / "assay-x.zip"))
     assert (repo / "assay-x.zip").read_bytes() == b"zip"
-    assert payload.is_file()
+    assert payload.archive.is_file()
     assert [c.args[0][1] for c in run.call_args_list] == ["add", "commit", "push"]
     assert not list(repo.glob(".*partial"))
 
@@ -127,11 +142,9 @@ def test_git_cannot_write_into_a_missing_directory(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     run = mocker.patch("transfer.git.subprocess.run", side_effect=_ok)
-    payload = tmp_path / "assay-x.zip"
-    payload.write_bytes(b"zip")
     git = GitDestination(GitDestinationConfig(dir=tmp_path / "missing"))
     with pytest.raises(DeliveryError, match=r"cannot write .*missing/assay-x\.zip"):
-        git.deliver(payload)
+        git.deliver(_payload(tmp_path))
     run.assert_not_called()
 
 
@@ -142,97 +155,86 @@ def test_an_outcome_says_whether_it_was_delivered() -> None:
     assert not DeliveryOutcome(kind="git", status="over_limit").delivered
 
 
-# ── the S3 destination ───────────────────────────────────────────────────────
+# ── the output-store destination ─────────────────────────────────────────────
 
-_URI = "s3://ufs-chem/assay-logs"
-
-
-@pytest.mark.parametrize(
-    ("given", "kept"),
-    [(_URI, _URI), (f"{_URI}/", _URI), ("s3://ufs-chem/a/b/", "s3://ufs-chem/a/b")],
-)
-def test_the_s3_uri_is_a_prefix_without_its_trailing_slash(
-    given: str, kept: str
-) -> None:
-    assert S3DestinationConfig(uri=given).uri == kept
+_URI = "s3://ufs-chem/assay-output"
+_RUN = "01M9JBGXB00000000000000000"
+_ROOT = "01M9JBGXB0ROOT000000000000"
+_KEY = f"runs/{_RUN}/assay-x.0123456789ab.zip"
 
 
-@pytest.mark.parametrize(
-    "uri", ["s3://ufs-chem", "s3://ufs-chem/", "/a/directory", "s3://Bad_Bucket/x", ""]
-)
-def test_an_s3_uri_that_is_not_a_bucket_prefix_is_refused(uri: str) -> None:
-    with pytest.raises(ValidationError, match=r"s3://bucket/prefix"):
-        S3DestinationConfig(uri=uri)
-
-
-def test_configured_destinations_come_in_registry_order(tmp_path: Path) -> None:
+def test_an_enabled_store_comes_after_git(tmp_path: Path) -> None:
     section = TransferSection.model_validate(
-        {"s3": {"uri": _URI, "profile": "assay"}, "git": {"dir": str(tmp_path)}}
+        {"s3": {"enabled": True, "profile": "assay"}, "git": {"dir": str(tmp_path)}}
     )
-    git, s3 = configured_destinations(section)
+    git, s3 = configured_destinations(section, _URI)
     assert (git.kind, s3.kind) == ("git", "s3")
+    assert (git.with_plots, s3.with_plots) == (False, True)
     assert s3.max_mb == 1024.0
     assert s3.limit_key == "transfer.s3.max_mb"
 
 
-def _s3(profile: str | None = None) -> S3Destination:
-    return S3Destination(S3DestinationConfig(uri=_URI, profile=profile))
+def test_the_section_no_longer_takes_a_uri() -> None:
+    with pytest.raises(ValidationError, match="extra"):
+        TransferSection.model_validate({"s3": {"uri": "s3://ufs-chem/assay-logs"}})
 
 
-def _result(config: S3SyncConfig, output: str = "") -> S3SyncResult:
-    return S3SyncResult(
-        argv=config.argv, returncode=0, output=output, dry_run=config.dry_run
-    )
+def _s3(profile: str | None = None, store: str = _URI) -> S3Destination:
+    return S3Destination(S3DestinationConfig(enabled=True, profile=profile), store)
 
 
-def test_s3_is_prepared_by_reaching_the_bucket(mocker: MockerFixture) -> None:
-    reach = mocker.patch("transfer.s3.check_reachable")
+def _listing(*keys: str) -> list[S3Object]:
+    return [
+        S3Object(
+            uri=f"{_URI}/{key}", size=3, modified=datetime(2026, 12, 14, tzinfo=UTC)
+        )
+        for key in keys
+    ]
+
+
+def _result(config: S3SyncConfig) -> S3SyncResult:
+    return S3SyncResult(argv=config.argv, returncode=0, output="", dry_run=False)
+
+
+def test_s3_is_prepared_by_reaching_the_bucket(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    reach = mocker.patch("transfer.store.check_reachable")
     _s3().prepare()
     reach.assert_called_once_with(_URI)
+    _s3(store=str(tmp_path)).prepare()  # a directory needs no route
+    reach.assert_called_once()
     mocker.patch(
-        "transfer.s3.check_reachable",
+        "transfer.store.check_reachable",
         side_effect=ConnectionError("cannot reach ufs-chem.s3.amazonaws.com:443"),
     )
     with pytest.raises(DeliveryError, match="cannot reach ufs-chem"):
         _s3().prepare()
 
 
-def test_s3_plans_the_check_and_the_upload() -> None:
-    assert _s3(profile="assay").plan("assay-x") == [
-        f"would check that {_URI}/assay-x.zip does not exist",
-        f"would upload assay-x.zip as {_URI}/assay-x.zip (aws profile assay)",
-        "transfer.s3.max_mb limit: 1024.0 MiB",
-    ]
-    assert _s3().plan("assay-x")[1] == f"would upload assay-x.zip as {_URI}/assay-x.zip"
+def test_a_run_zip_is_told_apart_by_its_digest_not_its_name() -> None:
+    assert _s3().taken("assay-x") is None
 
 
-def test_s3_lists_the_name_with_a_dry_run_download(mocker: MockerFixture) -> None:
-    mocker.patch("transfer.s3.check_reachable")
-    seen: list[S3SyncConfig] = []
-
-    def listing(config: S3SyncConfig) -> S3SyncResult:
-        seen.append(config)
-        assert isinstance(config.destination, Path)
-        assert not any(config.destination.iterdir())  # an empty scratch directory
-        return _result(config)
-
-    mocker.patch("transfer.s3.sync", side_effect=listing)
-    assert _s3(profile="assay").taken("assay-x") is None
-    (config,) = seen
-    assert (config.source, config.dry_run) == (_URI, True)
-    assert (config.exclude, config.include) == (["*"], ["assay-x.zip"])
-    assert config.profile == "assay"
-
-
-def test_s3_says_when_the_name_is_taken(mocker: MockerFixture) -> None:
-    mocker.patch("transfer.s3.check_reachable")
-    mocker.patch(
-        "transfer.s3.sync",
-        side_effect=lambda config: _result(
-            config, f"(dryrun) download: {_URI}/assay-x.zip to /tmp/x/assay-x.zip\n"
+def test_s3_lists_the_run_once_for_its_digest(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    ls = mocker.patch(
+        "transfer.store.ls",
+        return_value=_listing(
+            f"runs/{_RUN}/assay-x.ffffffffffff.zip",
+            f"runs/{_RUN}/sessions/s/01M9.zip",
+            f"runs/{_RUN}/notes.txt",
         ),
     )
-    assert _s3().taken("assay-x") == f"{_URI}/assay-x.zip already exists"
+    s3 = _s3(profile="assay")
+    payload = _payload(tmp_path)
+    assert s3.held(payload) is None
+    assert s3.held(payload) is None
+    (call,) = ls.call_args_list
+    assert call.args[0] == S3ListConfig(uri=f"{_URI}/runs/{_RUN}", profile="assay")
+    ls.return_value = _listing(_KEY)
+    assert _s3().held(payload) == f"{_URI}/{_KEY}"
 
 
 @pytest.mark.parametrize(
@@ -240,54 +242,138 @@ def test_s3_says_when_the_name_is_taken(mocker: MockerFixture) -> None:
     [
         (
             subprocess.CalledProcessError(
-                255, ["aws"], output="x\nUnable to locate credentials\n"
+                255, ["aws", "s3", "ls"], output="x\nUnable to locate credentials\n"
             ),
-            "aws s3 sync exited 255: Unable to locate credentials",
+            "aws s3 ls exited 255: Unable to locate credentials",
         ),
         (FileNotFoundError("'aws' not found on PATH"), "'aws' not found on PATH"),
-        (subprocess.TimeoutExpired(["aws"], 60), "timed out after 60 seconds"),
+        (
+            subprocess.TimeoutExpired(["aws", "s3", "ls"], 60),
+            "aws s3 ls timed out after 60 seconds",
+        ),
     ],
 )
 def test_s3_failures_are_delivery_errors(
     mocker: MockerFixture, tmp_path: Path, error: Exception, detail: str
 ) -> None:
-    mocker.patch("transfer.s3.check_reachable")
-    mocker.patch("transfer.s3.sync", side_effect=error)
+    mocker.patch("transfer.store.ls", side_effect=error)
     with pytest.raises(
-        DeliveryError, match=f"cannot check {_URI}/assay-x.zip: .*{detail}"
+        DeliveryError, match=f"cannot list {_URI}/runs/{_RUN}: {detail}"
     ):
-        _s3().taken("assay-x")
-    payload = tmp_path / "assay-x.zip"
-    payload.write_bytes(b"zip")
-    with pytest.raises(
-        DeliveryError, match=f"cannot upload to {_URI}/assay-x.zip: .*{detail}"
-    ):
-        _s3().deliver(payload)
+        _s3().held(_payload(tmp_path))
 
 
-def test_s3_uploads_only_the_payload_from_its_directory(
+def test_why_reads_the_failed_command() -> None:
+    timeout = subprocess.TimeoutExpired(["aws"], 5)
+    assert why(timeout) == "aws s3 sync timed out after 5 seconds"
+    failed = subprocess.CalledProcessError(1, "aws s3 sync", output="")
+    assert why(failed) == "aws s3 sync exited 1"
+
+
+def test_s3_plans_the_digest_the_upload_and_the_shared_files(
     mocker: MockerFixture, tmp_path: Path
 ) -> None:
-    seen: list[S3SyncConfig] = []
+    mocker.patch("transfer.store.ls", return_value=[])
+    payload = _payload(tmp_path)
+    assert _s3(profile="assay").plan(payload) == [
+        (
+            f"digest 0123456789ab: would upload assay-x.zip (3 B) as {_URI}/{_KEY} "
+            "(aws profile assay)"
+        ),
+        f"would copy 0 shared file(s) of the root to {_URI}/roots/{_ROOT}",
+        "transfer.s3.max_mb limit: 1024.0 MiB",
+    ]
+    mocker.patch("transfer.store.ls", return_value=_listing(_KEY))
+    assert _s3().plan(payload)[0] == (
+        f"digest 0123456789ab: already held as {_URI}/{_KEY}; nothing would be uploaded"
+    )
+
+
+def test_s3_uploads_the_zip_under_its_digest_and_the_shared_files_raw(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    mocker.patch("transfer.store.ls", return_value=[])
+    seen: list[tuple[S3SyncConfig, dict[str, bytes]]] = []
 
     def upload(config: S3SyncConfig) -> S3SyncResult:
-        seen.append(config)
+        assert isinstance(config.source, Path)
+        files = {
+            p.relative_to(config.source).as_posix(): p.read_bytes()
+            for p in config.source.rglob("*")
+            if p.is_file()
+        }
+        seen.append((config, files))
         return _result(config)
 
-    mocker.patch("transfer.s3.sync", side_effect=upload)
-    payload = tmp_path / "assay-x.zip"
-    payload.write_bytes(b"zip")
-    (tmp_path / "report.txt").write_text("not uploaded")
-    assert _s3(profile="assay").deliver(payload) == f"{_URI}/assay-x.zip"
-    (config,) = seen
-    assert (config.source, config.destination) == (tmp_path.resolve(), _URI)
-    assert (config.exclude, config.include) == (["*"], ["assay-x.zip"])
-    assert (config.delete, config.dry_run, config.only_show_errors) == (
-        False,
+    mocker.patch("transfer.store.sync", side_effect=upload)
+    history = tmp_path / "benchmarks.csv"
+    history.write_text("rows\n")
+    payload = _payload(tmp_path).model_copy(
+        update={"shared": [(history, Path("oneapi/tests/a/benchmarks.csv"))]}
+    )
+    delivered = _s3(profile="assay").deliver(payload)
+    assert delivered == Delivered(location=f"{_URI}/{_KEY}", uploaded=True)
+    (zipped, zip_files), (shared, shared_files) = seen
+    assert zipped.destination == f"{_URI}/runs/{_RUN}"
+    assert (zipped.exclude, zipped.include) == (["*"], ["assay-x.0123456789ab.zip"])
+    assert zip_files == {"assay-x.0123456789ab.zip": b"zip"}
+    assert (zipped.profile, zipped.delete, zipped.only_show_errors) == (
+        "assay",
         False,
         True,
     )
-    assert config.profile == "assay"
+    assert shared.destination == f"{_URI}/roots/{_ROOT}"
+    assert (shared.exclude, shared.include, shared.delete) == ([], [], False)
+    assert shared_files == {"oneapi/tests/a/benchmarks.csv": b"rows\n"}
+
+
+def test_a_held_run_sends_only_the_shared_files(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    mocker.patch("transfer.store.ls", return_value=_listing(_KEY))
+    sync = mocker.patch("transfer.store.sync")
+    delivered = _s3().deliver(_payload(tmp_path))
+    assert delivered == Delivered(location=f"{_URI}/{_KEY}", uploaded=False)
+    sync.assert_not_called()  # no shared files either
+
+
+def test_a_failed_upload_is_a_delivery_error(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    mocker.patch("transfer.store.ls", return_value=[])
+    mocker.patch(
+        "transfer.store.sync",
+        side_effect=subprocess.CalledProcessError(
+            1, ["aws", "s3", "sync"], output="AccessDenied\n"
+        ),
+    )
+    with pytest.raises(
+        DeliveryError,
+        match=f"cannot upload to {_URI}/{_KEY}: aws s3 sync exited 1: AccessDenied",
+    ):
+        _s3().deliver(_payload(tmp_path))
+
+
+def test_a_directory_store_keeps_every_zip_and_shared_file(tmp_path: Path) -> None:
+    store = tmp_path / "store"
+    s3 = _s3(store=str(store))
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    history = tmp_path / "benchmarks.csv"
+    history.write_text("rows\n")
+    payload = _payload(scratch).model_copy(
+        update={"shared": [(history, Path("tests/a/benchmarks.csv"))]}
+    )
+    assert s3.deliver(payload).uploaded
+    assert (store / _KEY).read_bytes() == b"zip"
+    assert (store / f"roots/{_ROOT}/tests/a/benchmarks.csv").read_text() == "rows\n"
+    changed = payload.model_copy(update={"digest": "ba9876543210"})
+    assert _s3(store=str(store)).deliver(changed).uploaded
+    assert sorted(p.name for p in (store / "runs" / _RUN).iterdir()) == [
+        "assay-x.0123456789ab.zip",
+        "assay-x.ba9876543210.zip",
+    ]
+    assert not list(store.rglob(".*partial"))
 
 
 def _carried(

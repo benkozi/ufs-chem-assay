@@ -16,15 +16,16 @@ def location_key(kind: str) -> str:
     """The run-config key that makes `kind` a destination, for messages."""
     return {
         GitDestination.kind: "transfer.git.dir",
-        S3Destination.kind: "transfer.s3.uri",
+        S3Destination.kind: "transfer.s3.enabled",
     }[kind]
 
 
-def configured_destinations(section: TransferSection) -> list[Destination]:
-    """Every destination whose location is set."""
+def configured_destinations(section: TransferSection, store: str) -> list[Destination]:
+    """Every destination whose location is set (or, for the output store
+    `store`, that is enabled)."""
     destinations: list[Destination] = []
     if section.git.dir is not None:
         destinations.append(GitDestination(section.git))
-    if section.s3.uri is not None:
-        destinations.append(S3Destination(section.s3))
+    if section.s3.enabled:
+        destinations.append(S3Destination(section.s3, store))
     return destinations

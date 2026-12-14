@@ -1,0 +1,215 @@
+"""Run zips in the output store: the S3 side of `transfer` and the store
+side of `fetch-transfer`.
+
+A graph run's complete record is one zip,
+<store>/runs/<graph run id>/<name>.<digest>.zip, the digest being 12 hex
+characters of a SHA-256 over the zipped files' paths, sizes and
+modification times. The store says by its keys whether it holds a run's
+current files, so nothing is recorded locally: a run whose files changed
+gets a second zip beside the first. What runs on a root share (root.yaml,
+each tests root's benchmarks.csv) is copied as it is to
+<store>/roots/<root id>/, never deleted there.
+
+The store is an s3://bucket/prefix (one `aws s3 sync` per upload or
+download, one `aws s3 ls --recursive` per listing) or a local directory (a
+copy renamed into place)."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+
+from pydantic import Field
+
+from baselines.store import is_s3
+from models.base import StrictModel
+from models.conventions import CONVENTIONS
+from s3_sync import S3ListConfig, S3SyncConfig, check_reachable, ls, sync
+from transfer.payload import PayloadName, human_size
+
+DIGEST_CHARS = 12
+# <name>.<digest>.zip, the name a plain file name of its own.
+_RUN_ZIP = re.compile(
+    rf"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\.(?P<digest>[0-9a-f]{{{DIGEST_CHARS}}})\.zip"
+)
+ROOTS_DIRNAME = "roots"
+
+
+class StoredZip(StrictModel):
+    """One run zip the store holds."""
+
+    key: str = Field(
+        description="Its path below the store: runs/<id>/<name>.<digest>.zip"
+    )
+    location: str = Field(description="Where it is: <store>/<key>")
+    name: PayloadName = Field(
+        description="The payload name it unzips to (its top directory)"
+    )
+    run_id: str = Field(description="The graph run it is filed under")
+    digest: str = Field(description="The digest of the run's files it holds")
+    size: int = Field(description="Its size in bytes")
+    modified: datetime = Field(description="When the store last wrote it")
+
+    def describe(self) -> str:
+        """`<payload name> (<platform>, <time>): <location> (<size>)`."""
+        return f"{self.name.describe()}: {self.location} ({human_size(self.size)})"
+
+
+def files_digest(files: list[tuple[Path, Path]]) -> str:
+    """The digest of a payload's files: each one's path in the zip, size
+    and modification time (ns), sorted; DIGEST_CHARS hex characters."""
+    lines = sorted(
+        f"{under.as_posix()}\0{path.stat().st_size}\0{path.stat().st_mtime_ns}\n"
+        for path, under in files
+    )
+    return hashlib.sha256("".join(lines).encode()).hexdigest()[:DIGEST_CHARS]
+
+
+def run_zip_key(run_id: str, name: str, digest: str) -> str:
+    return f"{CONVENTIONS.runs_dirname}/{run_id}/{name}.{digest}.zip"
+
+
+def join(store: str, key: str) -> str:
+    return f"{store.rstrip('/')}/{key}" if is_s3(store) else str(Path(store) / key)
+
+
+def reachable(store: str) -> None:
+    """ConnectionError at once when the store is S3 and this machine has no
+    route to it; a directory store needs nothing."""
+    if is_s3(store):
+        check_reachable(store)
+
+
+def _parsed(key: str, size: int, modified: datetime, store: str) -> StoredZip | None:
+    parts = PurePosixPath(key).parts
+    if len(parts) != 3 or parts[0] != CONVENTIONS.runs_dirname:
+        return None  # a session's or a test run's zip, deeper under the run
+    match = _RUN_ZIP.fullmatch(parts[2])
+    if match is None:
+        return None
+    return StoredZip(
+        key=key,
+        location=join(store, key),
+        name=PayloadName.parse(match["name"]),
+        run_id=parts[1],
+        digest=match["digest"],
+        size=size,
+        modified=modified,
+    )
+
+
+def run_zips(
+    store: str, *, profile: str | None, run_id: str | None = None
+) -> list[StoredZip]:
+    """Every run zip under <store>/runs/ (or that one run's), newest first.
+    OSError or a subprocess error when the listing fails."""
+    runs = CONVENTIONS.runs_dirname
+    under = runs if run_id is None else f"{runs}/{run_id}"
+    found: list[StoredZip | None] = []
+    if is_s3(store):
+        prefix = f"{store.rstrip('/')}/"
+        for obj in ls(S3ListConfig(uri=f"{prefix}{under}", profile=profile)):
+            found.append(
+                _parsed(obj.uri.removeprefix(prefix), obj.size, obj.modified, store)
+            )
+    else:
+        base = Path(store)
+        for path in (base / under).rglob("*.zip") if (base / under).is_dir() else []:
+            stat = path.stat()
+            found.append(
+                _parsed(
+                    path.relative_to(base).as_posix(),
+                    stat.st_size,
+                    datetime.fromtimestamp(stat.st_mtime, tz=UTC),
+                    store,
+                )
+            )
+    zips = [z for z in found if z is not None]
+    return sorted(zips, key=lambda z: (z.modified, z.key), reverse=True)
+
+
+def put(store: str, key: str, file: Path, *, profile: str | None) -> str:
+    """`file` as <store>/<key>; its name must be the key's last part. A
+    directory store gets a copy renamed into place. Returns the location."""
+    name = PurePosixPath(key).name
+    assert file.name == name, "the file is uploaded under its own name"
+    location = join(store, key)
+    if is_s3(store):
+        sync(
+            S3SyncConfig(
+                source=file.parent,
+                destination=location.rsplit("/", 1)[0],
+                exclude=["*"],
+                include=[name],
+                only_show_errors=True,
+                profile=profile,
+            )
+        )
+        return location
+    target = Path(location)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(f".{name}.partial")
+    try:
+        shutil.copyfile(file, partial)
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
+    return location
+
+
+def get(store: str, key: str, target: Path, *, profile: str | None) -> None:
+    """<store>/<key> as `target`, written beside it and renamed into place."""
+    name = PurePosixPath(key).name
+    location = join(store, key)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".fetch-") as scratch:
+        fetched = Path(scratch) / name
+        if is_s3(store):
+            sync(
+                S3SyncConfig(
+                    source=location.rsplit("/", 1)[0],
+                    destination=Path(scratch),
+                    exclude=["*"],
+                    include=[name],
+                    only_show_errors=True,
+                    profile=profile,
+                )
+            )
+            if not fetched.is_file():
+                raise FileNotFoundError(f"{location} is not there")
+        else:
+            shutil.copyfile(location, fetched)
+        os.replace(fetched, target)
+
+
+def shared_key(root_id: str) -> str:
+    return f"{ROOTS_DIRNAME}/{root_id}"
+
+
+def put_shared(
+    store: str, root_id: str, files: list[tuple[Path, Path]], *, profile: str | None
+) -> str:
+    """Each (file, path) copied as it is to <store>/roots/<root id>/<path>,
+    replacing what is there; nothing there is ever deleted. Returns the
+    prefix."""
+    prefix = join(store, shared_key(root_id))
+    with tempfile.TemporaryDirectory() as staging:
+        for path, under in files:
+            target = (Path(staging) if is_s3(store) else Path(prefix)) / under
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+        if is_s3(store) and files:
+            sync(
+                S3SyncConfig(
+                    source=Path(staging),
+                    destination=prefix,
+                    only_show_errors=True,
+                    profile=profile,
+                )
+            )
+    return prefix

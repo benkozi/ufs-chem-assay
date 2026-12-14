@@ -194,6 +194,10 @@ class TaskGraph(StrictModel):
     created_at: datetime = Field(
         description="UTC timestamp when this graph was created"
     )
+    root_id: str | None = Field(
+        default=None,
+        description="The id of the root it ran on (<root_dir>/root.yaml); None in a graph written before roots had one",
+    )
     dry_run: bool = Field(
         default=False,
         description="True when written by `--dry-run`; dry-run graphs are never carried into previous_nodes",

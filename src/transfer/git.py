@@ -8,12 +8,11 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from pathlib import Path
 from typing import ClassVar
 
 from logs import get_logger
 from transfer.config import GitDestinationConfig
-from transfer.destinations import DeliveryError, Destination
+from transfer.destinations import Delivered, DeliveryError, Destination, Payload
 
 logger = get_logger("cli")
 
@@ -56,7 +55,8 @@ class GitDestination(Destination):
                 return f"{existing} already exists"
         return None
 
-    def plan(self, name: str) -> list[str]:
+    def plan(self, payload: Payload) -> list[str]:
+        name = payload.name
         return [
             f"would write {self._dir / f'{name}.zip'}",
             *(
@@ -66,17 +66,17 @@ class GitDestination(Destination):
             self.limit_line(),
         ]
 
-    def deliver(self, payload: Path) -> str:
-        target = self._dir / payload.name
+    def deliver(self, payload: Payload) -> Delivered:
+        target = self._dir / f"{payload.name}.zip"
         partial = target.with_name(f".{target.name}.partial")
         try:
-            shutil.copyfile(payload, partial)
+            shutil.copyfile(payload.archive, partial)
             os.replace(partial, target)
         except OSError as exc:
             partial.unlink(missing_ok=True)
             raise DeliveryError(
                 f"cannot write {target}: {exc.strerror or exc}"
             ) from exc
-        for command in self._commands(payload.stem):
+        for command in self._commands(payload.name):
             self._git(command, after=f"; the payload stays in {target}")
-        return str(target)
+        return Delivered(location=str(target))
