@@ -372,18 +372,21 @@ def self_scheduled_test_lines(
     section: ApplicationRunSection,
     checkout: Path,
     *,
-    tests_root: Path,
+    run_dir: str,
     out: str,
     selection: str,
     test_run: str,
     account: str | None,
     harness_command: Callable[[str], list[str]],
 ) -> list[str]:
-    """Login-node shell lines for running `tests/rt.sh` and evaluating its results."""
+    """Login-node shell lines for running `tests/rt.sh` and evaluating its
+    results, every file of the run in its own directory `run_dir` (a shell
+    word): prepare-wm-rt's rt.conf and wm-run-env.yaml, rt.sh's output and
+    the RUNDIR_ROOT record wm-rundir.txt."""
     wm = _as_wm(section)
     clock = "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    rt_conf = tests_root / "rt.conf"
-    rundir_record = tests_root / "wm-rundir.txt"
+    rt_conf = f"{run_dir}/rt.conf"
+    rundir_record = f"{run_dir}/wm-rundir.txt"
     variant_tag = wm.build_name if wm.build_name is not None else "default"
 
     rt_cmd: list[str] = ["./rt.sh"]
@@ -391,7 +394,7 @@ def self_scheduled_test_lines(
         rt_cmd.extend(["-a", q(account)])
     if wm.keep_rundir:
         rt_cmd.append("-k")
-    rt_cmd.extend(["-l", q(rt_conf)])
+    rt_cmd.extend(["-l", rt_conf])
     if wm.create_baseline:
         rt_cmd.append("-c")
     if wm.compare_new_baseline:
@@ -411,17 +414,17 @@ def self_scheduled_test_lines(
         f"rm -f {q(checkout / 'tests' / 'tests')}/__assay_{q(variant_tag)}_*"
     )
     return [
-        f"mkdir -p {q(tests_root)}",
         f"trap {q(wrapper_cleanup)} EXIT",
-        *harness_command(f"prepare-wm-rt {selection}"),
+        *harness_command(f"prepare-wm-rt {selection} {test_run}"),
         *export_lines,
         f"cd {q(checkout / 'tests')}",
-        f"rm -f {q(rundir_record)} {q(checkout / 'tests' / 'run_dir')}",
+        # The checkout's run_dir link is rt.sh's last run's: never this one's.
+        f"rm -f {q(checkout / 'tests' / 'run_dir')}",
         "status=0",
         f'echo "tic: {clock}" | tee {out}',
         f"{' '.join(rt_cmd)} 2>&1 | tee -a {out} || status=$?",
         f'echo "toc: {clock}" | tee -a {out}',
-        f"readlink -f {q(checkout / 'tests' / 'run_dir')} > {q(rundir_record)} 2>/dev/null || true",
+        f"readlink -f {q(checkout / 'tests' / 'run_dir')} > {rundir_record} 2>/dev/null || true",
         "eval_status=0",
         *harness_command(
             f"evaluate-tests {selection} {test_run} "

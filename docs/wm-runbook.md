@@ -340,8 +340,9 @@ build and run UFS Weather Model regression test targets (starting with
   `tests/rt.sh`, `tests/rt.conf`), and — with `fetch_deps: true` — runs
   `CECE/scripts/fetch_deps.sh` and `CATChem/util/fetch_deps.sh` so `rt.sh`'s
   compute-node compile succeeds offline against spack-stack 2.1.1.
-- **Test stage (self-scheduled `local` node)**: generates a per-run
-  `<tests_root>/rt.conf` via `ufs-chem-assay prepare-wm-rt` (never editing
+- **Test stage (self-scheduled `local` node)**: generates the test run's
+  `rt.conf` and `wm-run-env.yaml` in its directory via `ufs-chem-assay
+  prepare-wm-rt --test-run-id <id>` (never editing
   tracked checkout files), runs `tests/rt.sh -a <account> -k -l <rt.conf>`,
   and evaluates `RegressionTests_<platform>.log` + `sacct` (routing Gaea C7
   compile jobs to `-M es` and compute test jobs to `-M c7`) into standard
@@ -351,7 +352,8 @@ build and run UFS Weather Model regression test targets (starting with
 - **Curated transfer artifacts**: post-run evaluation stages
   `wm-summary.yaml`, `rt.conf`, `RegressionTests_<platform>.log`,
   `compile_*/{out,err}`, and per-target `{out,err,job_card,ufs.configure,fd_ufs.yaml,PET*.ESMF_LogFile,ESMF_Profile.summary}`
-  into `<tests_root>/wm-artifacts/` (excluding multi-GB NetCDF/restart files).
+  into the test run's `wm-artifacts/` (excluding multi-GB NetCDF/restart
+  files). Each test run keeps its own: a later run never replaces them.
   `ufs-chem-assay transfer` enforces `transfer.git.max_mb` (default `25.0` MiB;
   `null` disables) before committing or pushing.
 
@@ -404,7 +406,7 @@ or publishes weather-model baselines.
   beside the exact one. Format, dimensions, dtype and variable attributes
   do not decide the verdict (`rt.sh` passes no `-m`); they are reported as
   metadata changes.
-- **What it writes**, under `<tests_root>/wm-artifacts/<test>/`:
+- **What it writes**, under the test run's `wm-artifacts/<test>/`:
   - `baseline-comparison.csv`: one row per member and variable, with
     `rt.sh`'s own per-member verdict (`rt_verdict`, from its
     ` Comparing ...` lines), the harness's (`passed`), and `parity`;
@@ -439,7 +441,7 @@ verdict is still `rt.sh`'s.
 Useful overrides:
 
 ```bash
-# Bias maps of the differing variables, in <tests_root>/wm-plots/<test>/
+# Bias maps of the differing variables, in the test run's wm-plots/<test>/
 --override applications:ufs-weather-model:comparison:plot=differing
 # Only variables differing by more than 1e-6 + 1e-3 * |baseline max| are plotted
 --override applications:ufs-weather-model:comparison:plot_atol=1e-6 \
@@ -466,12 +468,14 @@ scale. `wm-plots/` is never part of a
 `transfer` payload. Follow-up: restart tiles are not drawn geographically;
 that needs each tile's grid file from the run's `INPUT/`.
 
-**Upload.** With `comparison.upload_evaluation: true`, each compared
-test's CSVs, nccmp logs and plots go to
-`<ASSAY_OUTPUT_STORE>/<test run id>/<test>/` (default store
-`s3://ufs-chem/assay-output`), the run id being the one `report` shows. A
-destination that already holds anything is refused; an unreachable store
-or a failed sync is `upload: failed (...)` in `report`. To see the plan
+**Upload.** With `comparison.upload_evaluation: true`, the test run's
+compared tests' CSVs, nccmp logs and plots go up as one zip at the run's
+own path,
+`<ASSAY_OUTPUT_STORE>/runs/<graph run id>/tests/<toolchain>/ufs-weather-model/<test run id>/comparison.zip`
+(default store `s3://ufs-chem/assay-output`), its members at their paths
+under the root; `aws s3 cp <key> .` and `unzip` give the plots before any
+transfer. A key that already exists is refused; an unreachable store or a
+failed sync is `comparison upload: failed (...)` in `report`. To see the plan
 without uploading, re-run the evaluation by hand with
 `uv run ufs-chem-assay evaluate-tests --application ufs-weather-model --toolchain oneapi --exit-status <rt.sh's status> --dry-run`.
 

@@ -891,7 +891,7 @@ def _test(
         custom = app.self_scheduled_test_lines(
             config,
             section,
-            tests_root=config.tests_root(app),
+            run_dir='"$TEST_RUN_DIR"',
             out=out,
             selection=selection,
             test_run='--test-run-id "$TEST_RUN_ID"',

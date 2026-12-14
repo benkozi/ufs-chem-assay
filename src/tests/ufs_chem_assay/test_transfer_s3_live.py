@@ -81,15 +81,18 @@ def test_a_payload_goes_to_s3_and_comes_back(
 def test_a_weather_model_comparison_goes_up_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The comparison output's upload against the real bucket: the listing
-    # finds an empty prefix, the sync uploads, the second upload is refused.
+    # The test run's comparison.zip against the real bucket: the listing
+    # finds no key, the sync uploads the zip alone, the second upload is
+    # refused.
     from applications.ufs_weather_model.summary import WmTestComparisonSummary
     from applications.ufs_weather_model.upload import upload_comparison
 
     store = f"{_TEST_PREFIX}/{ULID()}"
     monkeypatch.setenv("ASSAY_OUTPUT_STORE", store)
     test = "catchem_control_oneapi"
-    csv = tmp_path / "wm-artifacts" / test / "baseline-comparison.csv"
+    under = f"runs/{ULID()}/tests/ufs-weather-model/{ULID()}"
+    run_dir = tmp_path / under
+    csv = run_dir / "wm-artifacts" / test / "baseline-comparison.csv"
     csv.parent.mkdir(parents=True)
     csv.write_text("test,member\ncatchem_control_oneapi,atmf000.nc\n")
     comparison = WmTestComparisonSummary(
@@ -97,17 +100,16 @@ def test_a_weather_model_comparison_goes_up_once(
     )
     empty = tmp_path / "empty"
     empty.mkdir()
-    run_id = str(ULID())
-    destination = f"{store}/{run_id}/{test}/"
+    key = f"{store}/{under}/comparison.zip"
     body_passed = False
     try:
-        dry = upload_comparison(tmp_path, comparison, run_id, dry_run=True)
-        assert (dry.status, dry.destination) == ("dry_run", destination)
-        first = upload_comparison(tmp_path, comparison, run_id)
+        dry = upload_comparison(tmp_path, run_dir, [comparison], dry_run=True)
+        assert (dry.status, dry.destination) == ("dry_run", key)
+        first = upload_comparison(tmp_path, run_dir, [comparison])
         assert (first.status, first.files) == ("uploaded", 1)
-        again = upload_comparison(tmp_path, comparison, run_id)
+        again = upload_comparison(tmp_path, run_dir, [comparison])
         assert again.status == "refused"
-        assert again.detail == f"{destination} already holds 1 object(s)"
+        assert again.detail == f"{key} already exists"
         body_passed = True
     finally:
         try:

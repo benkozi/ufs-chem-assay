@@ -5,6 +5,7 @@ the skip and error paths (none changes the exit status), and `report`."""
 
 from __future__ import annotations
 
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -17,8 +18,12 @@ from pytest_mock import MockerFixture
 from applications.ufs_weather_model.baseline import read_rt_verdicts
 from applications.ufs_weather_model.evaluate import evaluate_wm_run
 from applications.ufs_weather_model.summary import (
+    WmTestComparisonSummary,
+    WmUploadSummary,
+    read_comparison_upload,
     read_comparisons,
 )
+from applications.ufs_weather_model.upload import write_comparison_zip
 from apptests import evaluate, record_local
 from cli.run_report import IssueKind, RunReport, TestsSummary, render, summarize_tests
 from models.suite_config import BiasColorScale
@@ -30,6 +35,8 @@ from tests.ufs_chem_assay.applications.wm_fixtures import (
     PROVENANCE,
     TEST,
     evaluate_one,
+    root_of,
+    wm_run_dir,
     wm_section,
     wm_tree,
 )
@@ -242,7 +249,7 @@ def test_a_test_that_is_not_a_configured_target_is_a_skip(tmp_path: Path) -> Non
     checkout, tests_root, _r, _b = wm_tree(tmp_path, regression_log=log)
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        root_dir=root_of(tests_root),
         run_dir=tests_root,
         platform=Platform.URSA,
         section=wm_section(),
@@ -357,6 +364,32 @@ def test_the_maps_use_the_configured_bias_scale(
 
 
 @pytest.mark.usefixtures("no_natural_earth")
+def test_each_test_run_keeps_its_own_artifacts_and_plots(tmp_path: Path) -> None:
+    # Two test runs of the lane, evaluated one after the other: the second
+    # writes into its own directory and leaves the first's files as they were.
+    checkout, first, _r, _b = wm_tree(tmp_path)
+    second = wm_run_dir(tmp_path / "root", "01JSECONDTESTRUN")
+    second.mkdir(parents=True)
+    for name in ("wm-rundir.txt", "wm-run-env.yaml"):
+        (second / name).write_text((first / name).read_text())
+    section = wm_section(plot="differing")
+    evaluate_one(checkout, first, section)
+    kept = {
+        p.relative_to(first): p.read_bytes() for p in first.rglob("*") if p.is_file()
+    }
+    evaluate_one(checkout, second, section)
+    for run_dir in (first, second):
+        assert (run_dir / "wm-artifacts" / "wm-summary.yaml").is_file()
+        assert (run_dir / "wm-artifacts" / TEST / "baseline-comparison.csv").is_file()
+        assert (run_dir / "wm-plots" / TEST / "atmf000.nc__so2.png").is_file()
+        assert (run_dir / "tests.xml").is_file()
+    assert {
+        p.relative_to(first): p.read_bytes() for p in first.rglob("*") if p.is_file()
+    } == kept
+    # Nothing of the weather model's is written into the lane's tests root.
+    assert not (tmp_path / "root" / "tests").exists()
+
+
 def test_the_plot_threshold_and_cap_choose_the_largest(tmp_path: Path) -> None:
     checkout, tests_root, rundir, _b = wm_tree(tmp_path)
     path = rundir / TEST / "RESTART" / "fv_core.res.tile1.nc"
@@ -549,6 +582,50 @@ def test_report_flags_parity_and_prints_skips_and_errors(tmp_path: Path) -> None
     assert "comparison e_oneapi: baseline /t/e_oneapi (rtpwd test_env)" in text
     quiet = render(_report(summary), quiet=True)
     assert not any("comparison" in line for line in quiet)
+
+
+def test_an_unreadable_summary_has_no_comparisons_and_no_upload(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    summary = tmp_path / "wm-artifacts" / "wm-summary.yaml"
+    summary.parent.mkdir()
+    summary.write_text(
+        yaml.safe_dump(
+            {"tests_comparison": {"test": TEST}, "comparison_upload": {"status": "x"}}
+        )
+    )
+    with caplog.at_level("WARNING"):
+        assert read_comparisons(tmp_path) == []
+        assert read_comparison_upload(tmp_path) is None
+    assert "cannot read tests_comparison: a list is expected, not dict" in caplog.text
+    assert "cannot read comparison_upload" in caplog.text
+    summary.write_text(
+        yaml.safe_dump({"comparison_upload": {"status": "dry_run", "files": 2}})
+    )
+    assert read_comparison_upload(tmp_path) == WmUploadSummary(
+        status="dry_run", files=2
+    )
+
+
+def test_the_comparison_zip_leaves_out_what_the_run_directory_lacks(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "wm-artifacts" / TEST).mkdir(parents=True)
+    (tmp_path / "wm-artifacts" / TEST / "baseline-comparison.csv").write_text("x\n")
+    comparison = WmTestComparisonSummary(
+        test=TEST,
+        status="compared",
+        csv=f"wm-artifacts/{TEST}/baseline-comparison.csv",
+        metadata_csv=f"wm-artifacts/{TEST}/metadata-changes.csv",
+    )
+    archive = tmp_path / "comparison.zip"
+    assert (
+        write_comparison_zip(tmp_path, "runs/R/tests/a/T", [comparison], archive) == 1
+    )
+    with zipfile.ZipFile(archive) as opened:
+        assert opened.namelist() == [
+            f"runs/R/tests/a/T/wm-artifacts/{TEST}/baseline-comparison.csv"
+        ]
 
 
 def test_a_ledger_without_a_wm_summary_has_no_comparisons(tmp_path: Path) -> None:

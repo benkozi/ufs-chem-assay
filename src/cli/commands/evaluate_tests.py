@@ -135,12 +135,11 @@ def handler(args: argparse.Namespace) -> int:
             if isinstance(section, UfsWeatherModelRunSection):
                 wm_result = evaluate_wm_run(
                     checkout=config.checkout_dir(app),
-                    tests_root=tests_root,
+                    root_dir=config.root_dir,
                     run_dir=run_dir,
                     platform=config.platform,
                     section=section,
                     exit_status=args.exit_status,
-                    run_id=run_dir.name,
                     dry_run=args.dry_run,
                 )
                 effective_exit = wm_result.exit_status

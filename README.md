@@ -960,14 +960,18 @@ builds under the docker runtime.
   `CECE` and `CATChem` submodules, and runs `CECE/scripts/fetch_deps.sh` and
   `CATChem/util/fetch_deps.sh` when `fetch_deps: true`. The `test` stage runs
   `tests/rt.sh -k` as a self-scheduled `local` node in `graph.json` (using
-  `ufs-chem-assay prepare-wm-rt` to generate a per-run `<tests_root>/rt.conf`
+  `ufs-chem-assay prepare-wm-rt` to generate the test run's `rt.conf` and
+  `wm-run-env.yaml` in its directory
   and temporary untracked `tests/tests/__assay_*` wrappers for `test_vars`
   overrides such as `THRD`), evaluates `RegressionTests_<platform>.log` and
   `sacct` (routing Gaea C7 compile/test jobs to `-M es` and `-M c7`) into
   standard `tests.xml`, `tests.yaml` and `benchmark.csv` in the test run's
   directory (and a row in the tests root's `benchmarks.csv`), and stages curated
-  text artifacts under `<tests_root>/wm-artifacts/` for `ufs-chem-assay
-  transfer`. Supports sweepable variants via `builds:` (`compile_args`,
+  text artifacts under the test run's `wm-artifacts/` for `ufs-chem-assay
+  transfer`. Every file of a weather-model test run (`rt.conf`,
+  `wm-run-env.yaml`, `wm-rundir.txt`, `tests.out`, `wm-artifacts/`,
+  `wm-plots/`) is in its own directory under its graph run, so a later
+  run never replaces an earlier one's. Supports sweepable variants via `builds:` (`compile_args`,
   `test_vars`, `test_env`, `keep_rundir` / `-k`, `create_baseline` / `-c`,
   `compare_new_baseline` / `-m`, `skip_baseline` / `-w`, `compile_only` / `-o`,
   `rt_args`),
@@ -1003,7 +1007,7 @@ builds under the docker runtime.
   `comparison.plot: differing`, each differing variable over
   `plot_atol + plot_rtol * baseline_abs_max` (at most `plot_max_variables`
   per member, largest difference first) gets a bias map in
-  `<tests_root>/wm-plots/<test>/<member, / as __>__<variable>.png`: the
+  `<test run dir>/wm-plots/<test>/<member, / as __>__<variable>.png`: the
   first time and lowest model level, on `lon`/`lat` for write-component
   files and on the index axes for restart tiles; anything else is logged
   and skipped. The color scale is symmetric at the exact max |difference|,
@@ -1011,15 +1015,19 @@ builds under the docker runtime.
   `plot_decades` (4) below it, so a few hotspot cells do not wash out the
   rest of the map, or `linear`. The CSV's `plotted` column marks them. `wm-plots/` is never
   part of a `transfer` payload. With `comparison.upload_evaluation: true`,
-  each compared test's CSVs, `nccmp` logs and plots (staged apart, so no
-  model output can go up) are copied to
-  `<output store>/<test run id>/<test>/` (`ASSAY_OUTPUT_STORE`: an S3
-  prefix, by default `s3://ufs-chem/assay-output`, or a local directory).
-  The test run id is the ledger's, the one `report` shows: `evaluate-tests`
-  mints it before evaluating. A destination that already holds anything is
+  the test run's comparison output — every compared test's CSVs, `nccmp`
+  logs and plots, nothing else and never model output — goes up as one
+  zip at the run's own path in the output store,
+  `<output store>/runs/<graph run id>/tests/[<toolchain>/]ufs-weather-model[/<build>]/<test run id>/comparison.zip`
+  (`ASSAY_OUTPUT_STORE`: an S3 prefix, by default
+  `s3://ufs-chem/assay-output`, or a local directory). Its members have the
+  paths they have under the root, `runs/<graph run id>/tests/.../wm-artifacts/<test>/…`
+  and `…/wm-plots/<test>/…` (the plots stored, the text deflated), so it
+  unpacks beside the run's other files. A key that already exists is
   refused; `evaluate-tests --dry-run` plans the upload without making it;
-  an unreachable store or a failed sync is recorded (`upload: failed
-  (...)` in `report`) and never changes the exit status.
+  an unreachable store or a failed sync is recorded (`comparison upload:
+  failed (...)` in `report`, once per test run) and never changes the exit
+  status. `aws s3 cp <key> .` fetches it.
   `transfer.git.max_mb` (default `25.0` MiB,
   `null` disables) guards `ufs-chem-assay transfer` against oversized payloads
   before anything is committed or pushed to the transfer git repository.

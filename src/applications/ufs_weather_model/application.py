@@ -4,7 +4,6 @@ and tested via `tests/rt.sh`; never swept by the pytest driver harness."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 from typing import ClassVar
 
 from applications.base import ApplicationRunSection, RunConfigView, Stage, TestPlan
@@ -34,7 +33,7 @@ class UfsWeatherModelApplication(NoDriverApplication):
         config: RunConfigView,
         section: ApplicationRunSection,
         *,
-        tests_root: Path,
+        run_dir: str,
         out: str,
         selection: str,
         test_run: str,
@@ -44,7 +43,7 @@ class UfsWeatherModelApplication(NoDriverApplication):
         return cli.self_scheduled_test_lines(
             section,
             config.checkout_dir(self),
-            tests_root=tests_root,
+            run_dir=run_dir,
             out=out,
             selection=selection,
             test_run=test_run,

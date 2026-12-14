@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from applications.base import Stage
 from applications.registry import get_application
+from cli.layout import RunLayout
 from platforms import Runtime
 from tests.ufs_chem_assay.run_configs import load_run_config, write_effective
 
@@ -258,12 +259,21 @@ def test_self_scheduled_test_stage_renders_local_rt_sh_under_slurm(
     rm_idx = next(
         i
         for i, line in enumerate(lines)
-        if line.startswith("rm -f ")
-        and "wm-rundir.txt" in line
-        and "tests/run_dir" in line
+        if line.startswith("rm -f ") and line.endswith("tests/run_dir")
     )
     rt_idx = next(i for i, line in enumerate(lines) if "./rt.sh" in line)
     assert rm_idx < rt_idx
+    # Every file of the run is in the test run's own directory: rt.conf and
+    # wm-run-env.yaml from prepare-wm-rt (told which run), rt.sh's output and
+    # the RUNDIR_ROOT record.
+    (prepare,) = [line for line in lines if "prepare-wm-rt " in line]
+    assert prepare.endswith('--test-run-id "$TEST_RUN_ID"')
+    assert ' -l "$TEST_RUN_DIR"/rt.conf ' in lines[rt_idx]
+    assert any(
+        line.endswith('> "$TEST_RUN_DIR"/wm-rundir.txt 2>/dev/null || true')
+        for line in lines
+    )
+    assert not any("/tests/ufs-weather-model" in line for line in lines)
     # The test run starts before rt.sh (begin-tests: its directory under the
     # graph run), rt.sh's output is teed there, and evaluate-tests names it.
     begin = next(i for i, line in enumerate(lines) if "begin-tests " in line)
@@ -295,21 +305,25 @@ def test_prepare_wm_rt_subcommand_writes_rt_conf_and_wrappers(tmp_path: Path) ->
     (checkout / "tests" / "tests").mkdir(parents=True)
     (checkout / "tests" / "rt.conf").write_text(SAMPLE_RT_CONF)
 
-    rc = main(
-        [
-            "prepare-wm-rt",
-            "--root-dir",
-            str(tmp_path),
-            "--application",
-            "ufs-weather-model",
-            "--toolchain",
-            "oneapi",
-            "--build",
-            "threaded",
-        ]
+    args = [
+        "prepare-wm-rt",
+        "--root-dir",
+        str(tmp_path),
+        "--application",
+        "ufs-weather-model",
+        "--toolchain",
+        "oneapi",
+        "--build",
+        "threaded",
+    ]
+    # Without a test run named, nor one on the lane's test node: refused.
+    assert main(args) == 1
+    assert main([*args, "--test-run-id=01JPREPARED"]) == 0
+    # The files are the test run's, in its directory under the graph run.
+    tests_root = RunLayout(root_dir=tmp_path, run_id="RUN1").test_run_dir(
+        "oneapi", "ufs-weather-model", "threaded", "01JPREPARED"
     )
-    assert rc == 0
-    tests_root = tmp_path / "oneapi" / "tests" / "ufs-weather-model" / "threaded"
+    assert not (tmp_path / "oneapi" / "tests").exists()
     rt_conf = (tests_root / "rt.conf").read_text()
     assert "COMPILE | catchem | oneapi |" in rt_conf
     assert "-DOPENMP=ON" in rt_conf
@@ -585,7 +599,7 @@ def test_applications_without_their_own_test_stage_render_no_self_scheduled_line
     lines = app.self_scheduled_test_lines(
         config,
         config.applications["cece"],
-        tests_root=tmp_path / "tests",
+        run_dir='"$TEST_RUN_DIR"',
         out='"$TEST_RUN_DIR"/tests.out',
         selection="--application cece",
         test_run='--test-run-id "$TEST_RUN_ID"',

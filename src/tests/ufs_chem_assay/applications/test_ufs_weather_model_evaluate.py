@@ -82,9 +82,9 @@ def _acct(
 
 def _begun(root: Path, tests_root: Path) -> Path:
     """What the rendered stage does before rt.sh: `begin-tests` starts the
-    test run (its directory, under the graph run, is printed); rt.sh's output
-    is then in the run's directory (here: the one _populate_wm_tree left in
-    the tests root)."""
+    test run (its directory, under the graph run, is printed); rt.sh's
+    output and the files prepare-wm-rt and the stage write are then in the
+    run's directory (here: copies of the ones _populate_wm_tree left)."""
     from cli.main import main
     from cli.sessions import current_layout
 
@@ -104,7 +104,9 @@ def _begun(root: Path, tests_root: Path) -> Path:
     run_dir = Path(printed.getvalue().strip())
     lane = current_layout(root).run_dir / "tests" / "oneapi" / "ufs-weather-model"
     assert run_dir.parent == lane
-    shutil.copy(tests_root / "tests.out", run_dir / "tests.out")
+    for name in ("tests.out", "rt.conf", "wm-rundir.txt", "wm-run-env.yaml"):
+        if (tests_root / name).is_file():
+            shutil.copy(tests_root / name, run_dir / name)
     return run_dir
 
 
@@ -202,7 +204,7 @@ def test_evaluate_wm_run_passing_writes_junit_accounting_and_curated_artifacts(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
@@ -274,7 +276,7 @@ def test_evaluate_wm_run_routes_gaea_c7_sacct_to_es_and_c7_clusters(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.GAEA_C7,
         section=section,
@@ -310,7 +312,7 @@ def test_evaluate_wm_run_catches_baseline_failure_even_when_rt_exits_zero(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
@@ -438,7 +440,7 @@ def test_evaluate_wm_run_skip_baseline_reads_weekly_log_over_stale_standard(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
@@ -474,7 +476,7 @@ def test_evaluate_wm_run_skip_baseline_missing_weekly_log_does_not_fallback(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
@@ -508,7 +510,7 @@ def test_evaluate_wm_run_rollup_preserves_first_non_completed_state(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
@@ -552,7 +554,7 @@ def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.GAEA_C7,
         section=section,
@@ -577,7 +579,7 @@ def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
     non_compile_only = section.model_copy(update={"compile_only": False})
     result_fb = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.GAEA_C7,
         section=non_compile_only,
@@ -695,7 +697,7 @@ def test_without_accounting_the_rollup_comes_from_rt_sh_reported_memory(
     checkout, tests_root, _ = _populate_wm_tree(tmp_path)
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.URSA,
         section=UfsWeatherModelRunSection(
@@ -779,11 +781,12 @@ def test_evaluate_tests_exits_with_a_failed_self_scheduled_runs_status(
     assert read_test_ledger(run_dir).exit_status == 1
 
 
-def test_evaluate_tests_uploads_under_the_ledgers_run_id(
+def test_evaluate_tests_evaluates_the_named_runs_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> None:
-    # The run id is minted before the evaluation, so the comparison output
-    # goes up under the same id the ledger (and `report`) carries.
+    # The stage names the run begin-tests started: the evaluation reads and
+    # writes that run's directory, and its comparison output goes up at the
+    # directory's own path in the store.
     from applications.registry import get_application
     from applications.ufs_weather_model import evaluate as wm_evaluate
     from cli.main import main
@@ -826,9 +829,10 @@ def test_evaluate_tests_uploads_under_the_ledgers_run_id(
     assert main([*argv, f"--test-run-id={first.name}", "--dry-run"]) == 0
     kwargs = spy.call_args.kwargs
     assert kwargs["dry_run"] is True
-    assert kwargs["run_id"] == read_test_ledger(first).run_id == first.name
-    assert kwargs["run_dir"] == first
+    # The upload goes to the run directory's own path under the root.
+    assert (kwargs["root_dir"], kwargs["run_dir"]) == (tmp_path, first)
+    assert read_test_ledger(first).run_id == first.name
     second = _begun(tmp_path, tests_root)
     assert main([*argv, f"--test-run-id={second.name}"]) == 0
     assert spy.call_args.kwargs["dry_run"] is False
-    assert spy.call_args.kwargs["run_id"] == read_test_ledger(second).run_id
+    assert spy.call_args.kwargs["run_dir"] == second

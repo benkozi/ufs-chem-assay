@@ -1,6 +1,7 @@
-"""The per-test comparison entries of `wm-artifacts/wm-summary.yaml`, apart
-from the evaluator so `report` can read them without importing it (they
-depend on nothing but the models)."""
+"""The per-test comparison entries and the comparison upload of a test
+run's `wm-artifacts/wm-summary.yaml`, apart from the evaluator so `report`
+can read them without importing it (they depend on nothing but the
+models)."""
 
 from __future__ import annotations
 
@@ -16,8 +17,8 @@ from models.base import StrictModel
 logger = get_logger("wm_eval")
 
 WM_SUMMARY = Path("wm-artifacts") / "wm-summary.yaml"
-# Bias plots of a weather-model run, under its tests root: uploaded with the
-# comparison output, never carried in a transfer payload.
+# Bias plots of a weather-model test run, in its directory: uploaded with
+# the comparison output, never carried in a transfer payload.
 WM_PLOTS_DIRNAME = "wm-plots"
 
 
@@ -47,19 +48,22 @@ class WmMemberDifference(StrictModel):
 
 
 class WmUploadSummary(StrictModel):
-    """The comparison output's upload to <output store>/<run id>/<test>/."""
+    """The test run's comparison output, one zip, uploaded to its own path
+    in the output store: <store>/runs/<graph run id>/tests/.../<test run
+    id>/comparison.zip."""
 
     status: Literal["uploaded", "dry_run", "refused", "failed"] = Field(
         description=(
-            "uploaded; dry_run (planned, nothing moved); refused (the destination "
-            "already holds something); failed (see detail)"
+            "uploaded; dry_run (planned, nothing moved); refused (the key "
+            "already exists); failed (see detail)"
         )
     )
     destination: str | None = Field(
-        default=None, description="Where it went or would go; None when unknown"
+        default=None, description="The zip's key; None when unknown"
     )
     files: int = Field(
-        default=0, description="Files staged: the CSVs, nccmp logs and plots"
+        default=0,
+        description="Files in the zip: the compared tests' CSVs, nccmp logs and plots",
     )
     detail: str | None = Field(
         default=None, description="Why it was refused or failed; None otherwise"
@@ -123,35 +127,54 @@ class WmTestComparisonSummary(StrictModel):
         description="The first few metadata changes, as `<member>: <variable> <check> '<baseline>' -> '<run>'`",
     )
     csv: str | None = Field(
-        default=None, description="baseline-comparison.csv, relative to the tests root"
+        default=None,
+        description="baseline-comparison.csv, relative to the test run directory",
     )
     metadata_csv: str | None = Field(
-        default=None, description="metadata-changes.csv, relative to the tests root"
+        default=None,
+        description="metadata-changes.csv, relative to the test run directory",
     )
     nccmp_logs: list[str] = Field(
         default_factory=list,
-        description="rt.sh's <member>_nccmp.log files staged, relative to the tests root",
+        description="rt.sh's <member>_nccmp.log files staged, relative to the test run directory",
     )
     plots: list[str] = Field(
         default_factory=list,
-        description="Bias plots made (comparison.plot: differing), relative to the tests root",
-    )
-    upload: WmUploadSummary | None = Field(
-        default=None,
-        description="The upload (comparison.upload_evaluation); None when not asked for",
+        description="Bias plots made (comparison.plot: differing), relative to the test run directory",
     )
 
 
-def read_comparisons(tests_root: Path) -> list[WmTestComparisonSummary]:
-    """The tests root's comparison entries; empty without a summary, or
-    with one that has none or cannot be read (logged)."""
-    path = tests_root / WM_SUMMARY
-    if not path.is_file():
-        return []
-    raw = yaml.safe_load(path.read_text())
-    entries = raw.get("tests_comparison", []) if isinstance(raw, dict) else []
+def _summary(run_dir: Path) -> dict[str, object]:
+    path = run_dir / WM_SUMMARY
+    raw = yaml.safe_load(path.read_text()) if path.is_file() else None
+    return raw if isinstance(raw, dict) else {}
+
+
+def read_comparisons(run_dir: Path) -> list[WmTestComparisonSummary]:
+    """The test run's comparison entries; empty without a summary, or with
+    one that has none or cannot be read (logged)."""
+    entries = _summary(run_dir).get("tests_comparison", [])
     try:
+        if not isinstance(entries, list):
+            raise ValueError(f"a list is expected, not {type(entries).__name__}")
         return [WmTestComparisonSummary.model_validate(entry) for entry in entries]
-    except ValidationError as exc:
-        logger.warning("%s: cannot read tests_comparison: %s", path, exc)
+    except ValueError as exc:  # a ValidationError too
+        logger.warning(
+            "%s: cannot read tests_comparison: %s", run_dir / WM_SUMMARY, exc
+        )
         return []
+
+
+def read_comparison_upload(run_dir: Path) -> WmUploadSummary | None:
+    """The test run's comparison upload; None without one, or when it
+    cannot be read (logged)."""
+    raw = _summary(run_dir).get("comparison_upload")
+    if raw is None:
+        return None
+    try:
+        return WmUploadSummary.model_validate(raw)
+    except ValidationError as exc:
+        logger.warning(
+            "%s: cannot read comparison_upload: %s", run_dir / WM_SUMMARY, exc
+        )
+        return None

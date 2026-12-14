@@ -517,17 +517,14 @@ def test_transfer_packages_wm_artifacts_and_report_reads_them_off_cluster(
 
     archive = tmp_path / "transfer" / "wm-run-1.zip"
     members = _members(archive)
-    assert (
-        "oneapi/tests/ufs-weather-model/wm-artifacts/RegressionTests_ursa.log"
-        in members
-    )
-    assert (
-        "oneapi/tests/ufs-weather-model/wm-artifacts/catchem_control_oneapi/PET0.ESMF_LogFile"
-        in members
-    )
-    assert not any(m.endswith(".nc") for m in members)
-    # The test run's own directory, under its graph run.
+    # The test run's own directory, under its graph run: its ledger, row and
+    # the weather model's staged artifacts.
     own = run_dir.relative_to(root_dir).as_posix()
+    assert f"{own}/wm-artifacts/RegressionTests_ursa.log" in members
+    assert f"{own}/wm-artifacts/catchem_control_oneapi/PET0.ESMF_LogFile" in members
+    assert f"{own}/wm-artifacts/wm-summary.yaml" in members
+    assert not any(m.endswith(".nc") for m in members)
+    assert not any("/wm-artifacts/" in m and not m.startswith(own) for m in members)
     assert f"{own}/tests.yaml" in members
     assert f"{own}/benchmark.csv" in members
 

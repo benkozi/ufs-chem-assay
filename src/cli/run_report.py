@@ -37,6 +37,8 @@ from ulid import ULID
 
 from applications.ufs_weather_model.summary import (
     WmTestComparisonSummary,
+    WmUploadSummary,
+    read_comparison_upload,
     read_comparisons,
 )
 from apptests import JunitFailure, captured_lines, junit_details, junit_reports
@@ -378,7 +380,15 @@ class TestsSummary(StrictModel):
         default_factory=list,
         description=(
             "A weather-model run's per-test comparisons against rt.sh's baseline "
-            "directory (wm-artifacts/wm-summary.yaml); empty for other applications"
+            "directory (the test run's wm-artifacts/wm-summary.yaml); empty for "
+            "other applications"
+        ),
+    )
+    comparison_upload: WmUploadSummary | None = Field(
+        default=None,
+        description=(
+            "A weather-model run's comparison.zip upload; None when not asked "
+            "for, nothing was compared, or for other applications"
         ),
     )
     issues: list[Issue] = Field(description="What is wrong with the run, if anything")
@@ -1292,7 +1302,7 @@ def summarize_tests(
                 paths=existing,
             )
         )
-    comparisons = read_comparisons(root)
+    comparisons = read_comparisons(run_dir)
     issues.extend(
         Issue(
             kind=IssueKind.TESTS_PARITY,
@@ -1345,6 +1355,7 @@ def summarize_tests(
             else None
         ),
         comparisons=comparisons,
+        comparison_upload=read_comparison_upload(run_dir),
         issues=issues,
     )
 
@@ -1497,14 +1508,6 @@ def _comparison_lines(summary: TestsSummary) -> list[str]:
         if comparison.plots:
             where = comparison.plots[0].rsplit("/", 1)[0]
             lines.append(f"    plots: {len(comparison.plots)} in {where}/")
-        upload = comparison.upload
-        if upload is not None:
-            lines.append(
-                f"    upload: {upload.status} -> {upload.destination} "
-                f"({upload.files} file(s))"
-                if upload.status in ("uploaded", "dry_run")
-                else f"    upload: {upload.status} ({upload.detail})"
-            )
         if comparison.metadata_changes:
             shown = comparison.metadata_examples
             more = ", ..." if comparison.metadata_changes > len(shown) else ""
@@ -1512,6 +1515,14 @@ def _comparison_lines(summary: TestsSummary) -> list[str]:
                 f"    metadata changed: {comparison.metadata_changes} "
                 f"({', '.join(shown)}{more})"
             )
+    upload = summary.comparison_upload
+    if upload is not None:
+        lines.append(
+            f"  comparison upload: {upload.status} -> {upload.destination} "
+            f"({upload.files} file(s))"
+            if upload.status in ("uploaded", "dry_run")
+            else f"  comparison upload: {upload.status} ({upload.detail})"
+        )
     return lines
 
 

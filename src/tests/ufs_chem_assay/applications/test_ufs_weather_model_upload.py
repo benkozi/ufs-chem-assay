@@ -1,11 +1,15 @@
-"""The comparison output's upload (comparison.upload_evaluation) to
-<output store>/<test run id>/<test>/: what is staged (never model output),
-refusal of an occupied destination, the dry run, failures recorded and never
-the run's verdict, and the report line."""
+"""The comparison output's upload (comparison.upload_evaluation): one zip
+per test run, comparison.zip, at the run's own path in the output store
+(<store>/runs/<graph run id>/tests/.../<test run id>/comparison.zip), its
+members the compared tests' CSVs, nccmp logs and plots at the paths they
+have under the root (the run zip's); never model output; refused when the
+key exists; the dry run; failures recorded and never the run's verdict; and
+the report line."""
 
 from __future__ import annotations
 
 import subprocess
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,22 +25,25 @@ from apptests import evaluate, record_local
 from cli.run_report import RunReport, render, summarize_tests
 from s3_sync import S3SyncConfig, S3SyncResult
 from tests.ufs_chem_assay.applications.wm_fixtures import (
+    GRAPH_RUN,
     PROVENANCE,
     TEST,
-    evaluate_one,
+    TEST_RUN,
+    evaluate_run,
     wm_section,
     wm_tree,
 )
-
-RUN_ID = "01JFZ0000000000000000000AB"
-STAGED = [
-    "baseline-comparison.csv",
-    "metadata-changes.csv",
-    "nccmp/RESTART/fv_core.res.tile1.nc_nccmp.log",
-    "nccmp/atmf000.nc_nccmp.log",
-    "plots/atmf000.nc__so2.png",
-]
 from tests.ufs_chem_assay.run_configs import make_test_run
+
+# The test run's directory under the root, as in the run zip.
+RUN_PATH = f"runs/{GRAPH_RUN}/tests/ufs-weather-model/{TEST_RUN}"
+MEMBERS = [
+    f"{RUN_PATH}/wm-artifacts/{TEST}/baseline-comparison.csv",
+    f"{RUN_PATH}/wm-artifacts/{TEST}/metadata-changes.csv",
+    f"{RUN_PATH}/wm-artifacts/{TEST}/nccmp/RESTART/fv_core.res.tile1.nc_nccmp.log",
+    f"{RUN_PATH}/wm-artifacts/{TEST}/nccmp/atmf000.nc_nccmp.log",
+    f"{RUN_PATH}/wm-plots/{TEST}/atmf000.nc__so2.png",
+]
 
 
 @pytest.fixture(autouse=True)
@@ -46,60 +53,67 @@ def no_natural_earth(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def _files(directory: Path) -> list[str]:
-    return sorted(
-        p.relative_to(directory).as_posix() for p in directory.rglob("*") if p.is_file()
-    )
+def _members(archive: Path) -> list[str]:
+    with zipfile.ZipFile(archive) as opened:
+        return sorted(opened.namelist())
 
 
 def _upload(
-    tmp_path: Path,
-    *,
-    run_id: str | None = RUN_ID,
-    dry_run: bool = False,
-    **options: object,
+    tmp_path: Path, *, dry_run: bool = False, **options: object
 ) -> tuple[int, WmUploadSummary | None]:
-    checkout, tests_root, _r, _b = wm_tree(tmp_path)
-    exit_status, comparison = evaluate_one(
+    checkout, run_dir, _r, _b = wm_tree(tmp_path)
+    result = evaluate_run(
         checkout,
-        tests_root,
+        run_dir,
         wm_section(**{"upload_evaluation": True, "plot": "differing", **options}),
-        run_id=run_id,
         dry_run=dry_run,
     )
-    return exit_status, comparison.upload
+    return result.exit_status, result.summary.comparison_upload
 
 
 # ── a directory store ───────────────────────────────────────────────────────
 
 
-def test_the_comparison_output_goes_to_the_store_under_the_run_and_test(
+def test_the_comparison_output_goes_to_the_store_as_one_zip_at_the_runs_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = tmp_path / "store"
     monkeypatch.setenv("ASSAY_OUTPUT_STORE", str(store))
     exit_status, upload = _upload(tmp_path)
     assert exit_status == 1  # rt.sh's verdict
-    destination = store / RUN_ID / TEST
+    key = store / RUN_PATH / "comparison.zip"
     assert upload == WmUploadSummary(
-        status="uploaded", destination=str(destination), files=len(STAGED)
+        status="uploaded", destination=str(key), files=len(MEMBERS)
     )
-    assert _files(destination) == STAGED
-    assert not list(store.rglob("*.nc"))
+    assert [
+        p.relative_to(store).as_posix() for p in store.rglob("*") if p.is_file()
+    ] == [f"{RUN_PATH}/comparison.zip"]
+    assert _members(key) == MEMBERS
+    # Text deflated, plots stored as they are.
+    with zipfile.ZipFile(key) as opened:
+        kinds = {
+            i.filename.rsplit(".", 1)[-1]: i.compress_type for i in opened.infolist()
+        }
+    assert kinds == {
+        "csv": zipfile.ZIP_DEFLATED,
+        "log": zipfile.ZIP_DEFLATED,
+        "png": zipfile.ZIP_STORED,
+    }
 
 
-def test_an_occupied_destination_is_refused(
+def test_an_existing_key_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = tmp_path / "store"
     monkeypatch.setenv("ASSAY_OUTPUT_STORE", str(store))
-    (store / RUN_ID / TEST).mkdir(parents=True)
-    (store / RUN_ID / TEST / "old.csv").write_text("x\n")
+    key = store / RUN_PATH / "comparison.zip"
+    key.parent.mkdir(parents=True)
+    key.write_text("an earlier upload\n")
     _s, upload = _upload(tmp_path)
     assert upload is not None
-    assert (upload.status, upload.files) == ("refused", 0)
-    assert upload.detail == f"{store / RUN_ID / TEST} already holds 1 file(s)"
-    assert _files(store / RUN_ID / TEST) == ["old.csv"]
+    assert (upload.status, upload.files) == ("refused", len(MEMBERS))
+    assert upload.detail == f"{key} already exists"
+    assert key.read_text() == "an earlier upload\n"
 
 
 def test_a_dry_run_plans_and_uploads_nothing(
@@ -109,26 +123,24 @@ def test_a_dry_run_plans_and_uploads_nothing(
     monkeypatch.setenv("ASSAY_OUTPUT_STORE", str(store))
     _s, upload = _upload(tmp_path, dry_run=True)
     assert upload is not None
-    assert (upload.status, upload.files) == ("dry_run", len(STAGED))
+    assert (upload.status, upload.files) == ("dry_run", len(MEMBERS))
     assert not store.exists()
 
 
-def test_without_a_run_id_or_the_option_nothing_is_uploaded(
+def test_without_the_option_or_a_compared_test_nothing_is_uploaded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ASSAY_OUTPUT_STORE", str(tmp_path / "store"))
-    _s, upload = _upload(tmp_path / "a", run_id=None)
-    assert upload == WmUploadSummary(
-        status="failed", detail="no test run id to upload under", files=0
-    )
-    checkout, tests_root, _r, _b = wm_tree(tmp_path / "b")
-    _s, comparison = evaluate_one(checkout, tests_root, wm_section(), run_id=RUN_ID)
-    assert comparison.upload is None
+    checkout, run_dir, _r, _b = wm_tree(tmp_path)
+    result = evaluate_run(checkout, run_dir, wm_section())
+    assert result.summary.comparison_upload is None
     # A skipped comparison has nothing to upload.
-    _s, comparison = evaluate_one(
-        checkout, tests_root, wm_section(enabled=False, upload_evaluation=True)
+    result = evaluate_run(
+        checkout, run_dir, wm_section(enabled=False, upload_evaluation=True)
     )
-    assert (comparison.status, comparison.upload) == ("skipped", None)
+    (comparison,) = result.summary.tests_comparison
+    assert (comparison.status, result.summary.comparison_upload) == ("skipped", None)
+    assert not (tmp_path / "store").exists()
 
 
 def test_an_unreadable_store_setting_is_a_failed_upload(
@@ -151,27 +163,27 @@ def test_only_comparison_output_is_ever_staged() -> None:
         plots=[f"wm-plots/{TEST}/atmf000.nc", f"wm-plots/{TEST}/a.png"],
     )
     assert staged_files(comparison) == [
-        (f"wm-artifacts/{TEST}/baseline-comparison.csv", "baseline-comparison.csv"),
-        (
-            f"wm-artifacts/{TEST}/nccmp/atmf000.nc_nccmp.log",
-            "nccmp/atmf000.nc_nccmp.log",
-        ),
-        (f"wm-plots/{TEST}/a.png", "plots/a.png"),
+        f"wm-artifacts/{TEST}/baseline-comparison.csv",
+        f"wm-artifacts/{TEST}/nccmp/atmf000.nc_nccmp.log",
+        f"wm-plots/{TEST}/a.png",
     ]
 
 
 # ── an S3 store ─────────────────────────────────────────────────────────────
 
+_STORE = "s3://ufs-chem/assay-output"
+_PREFIX = f"{_STORE}/{RUN_PATH}"
+
 
 class _FakeS3:
     """sync() stand-in: the listing prints `existing`, an upload records
-    what was staged."""
+    which files it was given and the zip's members."""
 
     def __init__(self, existing: list[str], fail: bool = False) -> None:
         self.existing = existing
         self.fail = fail
         self.calls: list[S3SyncConfig] = []
-        self.staged: list[str] = []
+        self.members: list[str] = []
 
     def __call__(self, config: S3SyncConfig) -> S3SyncResult:
         self.calls.append(config)
@@ -182,7 +194,7 @@ class _FakeS3:
         else:
             if self.fail:
                 raise subprocess.CalledProcessError(1, ["aws"], output="AccessDenied\n")
-            self.staged = _files(config.source)
+            self.members = _members(config.source / "comparison.zip")
             output = ""
         return S3SyncResult(
             argv=["aws"], returncode=0, output=output, dry_run=config.dry_run
@@ -191,25 +203,28 @@ class _FakeS3:
 
 @pytest.fixture
 def s3(monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture) -> _FakeS3:
-    monkeypatch.setenv("ASSAY_OUTPUT_STORE", "s3://ufs-chem/assay-output")
+    monkeypatch.setenv("ASSAY_OUTPUT_STORE", _STORE)
     mocker.patch("applications.ufs_weather_model.upload.check_reachable")
     fake = _FakeS3([])
+    mocker.patch("transfer.s3.sync", side_effect=fake)
     mocker.patch("applications.ufs_weather_model.upload.sync", side_effect=fake)
     return fake
 
 
-def test_an_s3_upload_lists_the_prefix_then_syncs_the_staging(
+def test_an_s3_upload_lists_the_key_then_uploads_the_zip_alone(
     tmp_path: Path, s3: _FakeS3
 ) -> None:
     _s, upload = _upload(tmp_path)
-    destination = f"s3://ufs-chem/assay-output/{RUN_ID}/{TEST}/"
+    key = f"{_PREFIX}/comparison.zip"
     assert upload == WmUploadSummary(
-        status="uploaded", destination=destination, files=len(STAGED)
+        status="uploaded", destination=key, files=len(MEMBERS)
     )
     listing, upload_call = s3.calls
-    assert (listing.source, listing.dry_run) == (destination, True)
-    assert (upload_call.destination, upload_call.dry_run) == (destination, False)
-    assert s3.staged == STAGED
+    assert (listing.source, listing.dry_run) == (_PREFIX, True)
+    assert listing.include == ["comparison.zip"]
+    assert (upload_call.destination, upload_call.dry_run) == (_PREFIX, False)
+    assert (upload_call.exclude, upload_call.include) == (["*"], ["comparison.zip"])
+    assert s3.members == MEMBERS
 
 
 def test_an_s3_dry_run_lists_and_plans(tmp_path: Path, s3: _FakeS3) -> None:
@@ -219,14 +234,19 @@ def test_an_s3_dry_run_lists_and_plans(tmp_path: Path, s3: _FakeS3) -> None:
     assert [call.dry_run for call in s3.calls] == [True, True]
 
 
-def test_an_occupied_s3_prefix_is_refused(tmp_path: Path, s3: _FakeS3) -> None:
-    s3.existing = [f"s3://ufs-chem/assay-output/{RUN_ID}/{TEST}/old.csv"]
-    _s, upload = _upload(tmp_path)
+def test_an_existing_s3_key_is_refused(tmp_path: Path, s3: _FakeS3) -> None:
+    # Another object under the run's prefix is not the zip: only the key is
+    # checked.
+    s3.existing = [f"{_PREFIX}/tests.yaml"]
+    _s, upload = _upload(tmp_path / "a")
+    assert upload is not None
+    assert upload.status == "uploaded"
+    s3.calls.clear()
+    s3.existing = [f"{_PREFIX}/comparison.zip"]
+    _s, upload = _upload(tmp_path / "b")
     assert upload is not None
     assert upload.status == "refused"
-    assert upload.detail == (
-        f"s3://ufs-chem/assay-output/{RUN_ID}/{TEST}/ already holds 1 object(s)"
-    )
+    assert upload.detail == f"{_PREFIX}/comparison.zip already exists"
     assert len(s3.calls) == 1
 
 
@@ -256,32 +276,28 @@ def test_s3_failures_are_recorded_and_never_the_verdict(
 # ── report ──────────────────────────────────────────────────────────────────
 
 
-def test_report_prints_the_upload(
+def test_report_prints_the_upload_once_for_the_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = tmp_path / "store"
     monkeypatch.setenv("ASSAY_OUTPUT_STORE", str(store))
-    checkout, tests_root, _r, _b = wm_tree(tmp_path)
-    destination = store / RUN_ID / TEST
+    checkout, run_dir, _r, _b = wm_tree(tmp_path)
+    key = store / RUN_PATH / "comparison.zip"
+    tests_root = tmp_path / "root" / "tests" / "ufs-weather-model"
     for expected in (
-        f"uploaded -> {destination} (4 file(s))",
-        f"refused ({destination} already holds 4 file(s))",
+        f"uploaded -> {key} (4 file(s))",
+        f"refused ({key} already exists)",
     ):
-        evaluate_one(
-            checkout,
-            tests_root,
-            wm_section(upload_evaluation=True),
-            run_id=RUN_ID,
-        )
+        evaluate_run(checkout, run_dir, wm_section(upload_evaluation=True))
         record_local(
-            make_test_run(tests_root),
+            make_test_run(run_dir, TEST_RUN),
             application="ufs-weather-model",
             toolchain=None,
             provenance=PROVENANCE,
         )
-        evaluate(tests_root, tests_root, exit_status=1)
+        evaluate(run_dir, tests_root, exit_status=1)
         summary = summarize_tests(
-            tests_root, run_dir=tests_root, application="ufs-weather-model"
+            tests_root, run_dir=run_dir, application="ufs-weather-model"
         )
         text = "\n".join(
             render(
@@ -293,4 +309,5 @@ def test_report_prints_the_upload(
                 )
             )
         )
-        assert f"    upload: {expected}" in text
+        assert text.count("comparison upload: ") == 1
+        assert f"  comparison upload: {expected}" in text

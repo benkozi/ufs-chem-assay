@@ -1,5 +1,6 @@
 """Shared by the weather-model comparison and upload tests: a fixture
-checkout, run directory and RTPWD for one test (`wm_tree`), the run-config
+checkout, test run directory (under a root, as `begin-tests` makes it),
+rt.sh run directory and RTPWD for one test (`wm_tree`), the run-config
 section, and one evaluation."""
 
 from __future__ import annotations
@@ -11,12 +12,19 @@ import xarray as xr
 import yaml
 
 from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
-from applications.ufs_weather_model.evaluate import evaluate_wm_run
+from applications.ufs_weather_model.evaluate import (
+    WmEvaluationResult,
+    evaluate_wm_run,
+)
 from applications.ufs_weather_model.summary import WmTestComparisonSummary
+from cli.layout import RunLayout
 from jobs import TestProvenance
 from platforms import Platform, Runtime
 
 TEST = "catchem_control_oneapi"
+# The graph run and the test run the fixture's evaluation belongs to.
+GRAPH_RUN = "01JGRAPHRUN"
+TEST_RUN = "01JFZ0000000000000000000AB"
 MEMBERS = ["atmf000.nc", "GFSPRS.GrbF00", "RESTART/fv_core.res.tile1.nc"]
 
 PASSING_LOG = f"""\
@@ -79,9 +87,12 @@ def wm_tree(
     verdicts: dict[str, str] | None = None,
     manifest: dict[str, object] | None = None,
     regression_log: str = FAILING_LOG,
+    test_run: str = TEST_RUN,
 ) -> tuple[Path, Path, Path, Path]:
-    """A checkout, tests root, RUNDIR_ROOT and RTPWD for one test whose
-    so2 in atmf000.nc differs (with `differ`) and whose units changed."""
+    """A checkout, the test run's directory (under the root
+    <tmp_path>/root, its graph run GRAPH_RUN, its id `test_run`), RUNDIR_ROOT
+    and RTPWD for one test whose so2 in atmf000.nc differs (with `differ`)
+    and whose units changed."""
     checkout = tmp_path / "ufs-weather-model"
     tests = checkout / "tests"
     (tests / "tests").mkdir(parents=True)
@@ -116,10 +127,10 @@ def wm_tree(
         rt_log(baseline, verdicts)
     )
 
-    tests_root = tmp_path / "tests-root"
-    tests_root.mkdir()
-    (tests_root / "wm-rundir.txt").write_text(f"{rundir}\n")
-    (tests_root / "wm-run-env.yaml").write_text(
+    run_dir = wm_run_dir(tmp_path / "root", test_run)
+    run_dir.mkdir(parents=True)
+    (run_dir / "wm-rundir.txt").write_text(f"{rundir}\n")
+    (run_dir / "wm-run-env.yaml").write_text(
         yaml.safe_dump(
             {
                 "compiler": "oneapi",
@@ -130,7 +141,21 @@ def wm_tree(
             }
         )
     )
-    return checkout, tests_root, rundir, rtpwd
+    return checkout, run_dir, rundir, rtpwd
+
+
+def wm_run_dir(root: Path, test_run: str = TEST_RUN) -> Path:
+    """The directory of the weather model's test run `test_run` under the
+    graph run GRAPH_RUN of root."""
+    return RunLayout(root_dir=root, run_id=GRAPH_RUN).test_run_dir(
+        None, "ufs-weather-model", None, test_run
+    )
+
+
+def root_of(run_dir: Path) -> Path:
+    """The root a test run directory without toolchain or build is under:
+    <root>/runs/<graph run>/tests/<application>/<test run>."""
+    return run_dir.parents[4]
 
 
 def wm_section(**comparison: object) -> UfsWeatherModelRunSection:
@@ -145,25 +170,36 @@ def wm_section(**comparison: object) -> UfsWeatherModelRunSection:
     )
 
 
-def evaluate_one(
+def evaluate_run(
     checkout: Path,
-    tests_root: Path,
+    run_dir: Path,
     section: UfsWeatherModelRunSection,
     exit_status: int = 1,
     *,
-    run_id: str | None = None,
     dry_run: bool = False,
-) -> tuple[int, WmTestComparisonSummary]:
-    result = evaluate_wm_run(
+) -> WmEvaluationResult:
+    """The evaluation of the test run in run_dir (a wm_tree's), under its
+    root."""
+    return evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
-        run_dir=tests_root,
+        root_dir=root_of(run_dir),
+        run_dir=run_dir,
         platform=Platform.URSA,
         section=section,
         exit_status=exit_status,
         accounting_fn=lambda *_a, **_k: None,
-        run_id=run_id,
         dry_run=dry_run,
     )
+
+
+def evaluate_one(
+    checkout: Path,
+    run_dir: Path,
+    section: UfsWeatherModelRunSection,
+    exit_status: int = 1,
+    *,
+    dry_run: bool = False,
+) -> tuple[int, WmTestComparisonSummary]:
+    result = evaluate_run(checkout, run_dir, section, exit_status, dry_run=dry_run)
     (comparison,) = result.summary.tests_comparison
     return result.exit_status, comparison

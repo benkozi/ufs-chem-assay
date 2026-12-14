@@ -1,8 +1,11 @@
 """Post-run evaluation for `ufs-weather-model`: parse `RegressionTests_<machine>.log`,
 query multi-cluster `sacct` accounting, synthesize standard JUnit XML (`tests.xml`),
-stage curated log/config artifacts into `<tests_root>/wm-artifacts/`, and compare
-each kept run directory against the baseline directory rt.sh used (reported
-beside rt.sh's verdict, never changing it)."""
+stage curated log/config artifacts into the test run directory's
+`wm-artifacts/`, and compare each kept run directory against the baseline
+directory rt.sh used (reported beside rt.sh's verdict, never changing it).
+Everything is read from and written to the test run's own directory
+(runs/<graph run id>/tests/.../<test run id>/), so an evaluation never
+touches an earlier test run's files."""
 
 from __future__ import annotations
 
@@ -32,6 +35,7 @@ from applications.ufs_weather_model.summary import (
     WmMemberDifference,
     WmTestComparisonSummary,
     WmTopVariable,
+    WmUploadSummary,
 )
 from applications.ufs_weather_model.upload import upload_comparison
 from benchmarks import SlurmAccounting, slurm_accounting
@@ -104,7 +108,7 @@ class WmEvalConventions(StrictModel):
             "fd_ufs.yaml",
             "ESMF_Profile.summary",
         ),
-        description="Curated per-target run files staged into <tests_root>/wm-artifacts/",
+        description="Curated per-target run files staged into <test run dir>/wm-artifacts/",
     )
     failure_tail_lines: int = Field(
         default=40,
@@ -165,7 +169,7 @@ class WmTargetVerdict(StrictModel):
 
 class WmRunSummary(StrictModel):
     """Structured summary of one `ufs-weather-model` `rt.sh` run, written to
-    `<tests_root>/wm-artifacts/wm-summary.yaml`."""
+    `<test run dir>/wm-artifacts/wm-summary.yaml`."""
 
     machine: str = Field(description="rt.sh MACHINE_ID (e.g. ursa, gaeac7)")
     rt_exit_status: int = Field(description="Raw process exit code of tests/rt.sh")
@@ -189,11 +193,18 @@ class WmRunSummary(StrictModel):
     )
     staged_artifacts: list[str] = Field(
         default_factory=list,
-        description="Relative paths staged under <tests_root>/wm-artifacts/",
+        description="Relative paths staged under <test run dir>/wm-artifacts/",
     )
     tests_comparison: list[WmTestComparisonSummary] = Field(
         default_factory=list,
         description="Per test: the harness's comparison against rt.sh's baseline directory, or why there is none",
+    )
+    comparison_upload: WmUploadSummary | None = Field(
+        default=None,
+        description=(
+            "The test run's comparison.zip upload (comparison.upload_evaluation); "
+            "None when not asked for or no test was compared"
+        ),
     )
 
 
@@ -230,8 +241,8 @@ def _parse_mem_mb(text: str) -> float | None:
     return float(match.group(1)) if match else None
 
 
-def _read_manifest(tests_root: Path) -> WmRunManifest | None:
-    path = tests_root / "wm-run-env.yaml"
+def _read_manifest(run_dir: Path) -> WmRunManifest | None:
+    path = run_dir / "wm-run-env.yaml"
     if not path.is_file():
         return None
     raw = yaml.safe_load(path.read_text())
@@ -240,8 +251,8 @@ def _read_manifest(tests_root: Path) -> WmRunManifest | None:
     return WmRunManifest.model_validate(raw)
 
 
-def _resolve_rundir(checkout: Path, tests_root: Path) -> Path | None:
-    record = tests_root / "wm-rundir.txt"
+def _resolve_rundir(checkout: Path, run_dir: Path) -> Path | None:
+    record = run_dir / "wm-rundir.txt"
     if record.is_file():
         text = record.read_text().strip()
         if text:
@@ -476,19 +487,19 @@ def _copy_if_file(src: Path, dst: Path, base: Path, staged: list[str]) -> None:
 
 
 def _stage_artifacts(
-    tests_root: Path,
+    run_dir: Path,
     rundir: Path | None,
     reg_log: Path | None,
     compile_ids: list[str],
     test_run_ids: list[str],
 ) -> list[str]:
-    art_root = tests_root / "wm-artifacts"
+    art_root = run_dir / "wm-artifacts"
     if art_root.exists():
         shutil.rmtree(art_root)
     art_root.mkdir(parents=True, exist_ok=True)
     staged: list[str] = []
 
-    _copy_if_file(tests_root / "rt.conf", art_root / "rt.conf", art_root, staged)
+    _copy_if_file(run_dir / "rt.conf", art_root / "rt.conf", art_root, staged)
     if reg_log is not None:
         _copy_if_file(reg_log, art_root / reg_log.name, art_root, staged)
 
@@ -590,26 +601,25 @@ def _with_rt_verdicts(
 
 class WmRunEvaluator:
     """Evaluates a completed `ufs-weather-model` `tests/rt.sh` run into JUnit
-    XML, Slurm accounting rollup, and curated `<tests_root>/wm-artifacts/`."""
+    XML, Slurm accounting rollup, and curated `wm-artifacts/`, all in the
+    test run's directory."""
 
     def __init__(
         self,
         *,
         checkout: Path,
-        tests_root: Path,
+        root_dir: Path,
         run_dir: Path,
         platform: Platform,
         section: UfsWeatherModelRunSection,
         exit_status: int,
         accounting_fn: AccountingFn | None = None,
-        run_id: str | None = None,
         dry_run: bool = False,
     ) -> None:
-        self._run_id = run_id
+        self._root_dir = root_dir
         self._run_dir = run_dir
         self._dry_run = dry_run
         self._checkout = checkout
-        self._tests_root = tests_root
         self._platform = platform
         self._section = section
         self._exit_status = exit_status
@@ -619,8 +629,8 @@ class WmRunEvaluator:
         self._machine = WM_EVAL_CONVENTIONS.platform_machine.get(
             platform, platform.value
         )
-        self._manifest = _read_manifest(tests_root)
-        self._rundir = _resolve_rundir(checkout, tests_root)
+        self._manifest = _read_manifest(run_dir)
+        self._rundir = _resolve_rundir(checkout, run_dir)
         self._skip_baseline = (
             self._manifest.skip_baseline
             if self._manifest is not None
@@ -840,7 +850,7 @@ class WmRunEvaluator:
             if options.plot == "differing"
             else (set(), [])
         )
-        art_root = self._tests_root / "wm-artifacts"
+        art_root = self._run_dir / "wm-artifacts"
         test_art = art_root / test_id
         test_art.mkdir(parents=True, exist_ok=True)
         csv_path = test_art / "baseline-comparison.csv"
@@ -863,7 +873,7 @@ class WmRunEvaluator:
         staged.extend(nccmp_logs)
 
         changes = result.metadata_changes()
-        summary = WmTestComparisonSummary(
+        return WmTestComparisonSummary(
             test=test_id,
             status="compared",
             reason=(
@@ -896,20 +906,14 @@ class WmRunEvaluator:
             nccmp_logs=[f"wm-artifacts/{path}" for path in nccmp_logs],
             plots=plots,
         )
-        if not options.upload_evaluation:
-            return summary
-        upload = upload_comparison(
-            self._tests_root, summary, self._run_id, dry_run=self._dry_run
-        )
-        return summary.model_copy(update={"upload": upload})
 
     def _plot(
         self, result: DirectoryComparison, test_id: str, run_dir: Path, baseline: Path
     ) -> tuple[set[tuple[str, str]], list[str]]:
         """Bias plots of each member's plot candidates into
-        <tests_root>/wm-plots/<test>/; a plot that fails is logged and left
+        <test run dir>/wm-plots/<test>/; a plot that fails is logged and left
         out. Returns the (member, variable) pairs plotted and their paths
-        relative to the tests root."""
+        relative to the test run directory."""
         options = self._section.comparison
         use_cartopy_data_dir(Settings().cartopy_data_dir)
         plotted: set[tuple[str, str]] = set()
@@ -933,7 +937,7 @@ class WmRunEvaluator:
                             options.plot_scale,
                             options.plot_decades,
                         ),
-                        self._tests_root / relative,
+                        self._run_dir / relative,
                     )
                 except Exception as exc:  # noqa: BLE001 - a plot never stops the evaluation
                     logger.error(
@@ -951,7 +955,7 @@ class WmRunEvaluator:
         """One entry per test: compared, skipped with the reason, or the
         error that stopped it (logged; never the run's verdict)."""
         # Plots are this evaluation's, or none: never an earlier one's.
-        shutil.rmtree(self._tests_root / WM_PLOTS_DIRNAME, ignore_errors=True)
+        shutil.rmtree(self._run_dir / WM_PLOTS_DIRNAME, ignore_errors=True)
         reason = self._skip_reason()
         manifest = self._manifest
         if reason is not None or manifest is None:
@@ -991,6 +995,19 @@ class WmRunEvaluator:
             summaries.append(summary)
         return summaries
 
+    def _upload(
+        self, comparisons: list[WmTestComparisonSummary]
+    ) -> WmUploadSummary | None:
+        """The run's comparison output as one zip to the output store, when
+        comparison.upload_evaluation asks and a test was compared."""
+        if not self._section.comparison.upload_evaluation or not any(
+            comparison.status == "compared" for comparison in comparisons
+        ):
+            return None
+        return upload_comparison(
+            self._root_dir, self._run_dir, comparisons, dry_run=self._dry_run
+        )
+
     def _write_summary(
         self,
         compiles: list[WmTargetVerdict],
@@ -999,6 +1016,7 @@ class WmRunEvaluator:
         staged: list[str],
         evaluated_status: int,
         comparisons: list[WmTestComparisonSummary],
+        upload: WmUploadSummary | None,
     ) -> WmRunSummary:
         summary = WmRunSummary(
             machine=self._machine,
@@ -1011,8 +1029,9 @@ class WmRunEvaluator:
             jobs=jobs,
             staged_artifacts=["wm-summary.yaml", *staged],
             tests_comparison=comparisons,
+            comparison_upload=upload,
         )
-        summary_path = self._tests_root / WM_SUMMARY
+        summary_path = self._run_dir / WM_SUMMARY
         summary_path.write_text(
             yaml.safe_dump(summary.model_dump(mode="json"), sort_keys=False)
         )
@@ -1044,11 +1063,17 @@ class WmRunEvaluator:
             junit_path, compiles, tests, self._checkout, self._rundir, self._machine
         )
         staged = _stage_artifacts(
-            self._tests_root, self._rundir, self._reg_log, compile_ids, test_run_ids
+            self._run_dir, self._rundir, self._reg_log, compile_ids, test_run_ids
         )
         comparisons = self._compare_tests(test_run_ids, staged)
         summary = self._write_summary(
-            compiles, tests, jobs, staged, evaluated_status, comparisons
+            compiles,
+            tests,
+            jobs,
+            staged,
+            evaluated_status,
+            comparisons,
+            self._upload(comparisons),
         )
         logger.info(
             "wm evaluation: %d compile(s), %d test(s), exit=%d, staged=%d file(s)",
@@ -1065,30 +1090,29 @@ class WmRunEvaluator:
 def evaluate_wm_run(
     *,
     checkout: Path,
-    tests_root: Path,
+    root_dir: Path,
     run_dir: Path,
     platform: Platform,
     section: UfsWeatherModelRunSection,
     exit_status: int,
     accounting_fn: AccountingFn | None = None,
-    run_id: str | None = None,
     dry_run: bool = False,
 ) -> WmEvaluationResult:
-    """Parse `rt.sh` results (its output, `tests.out`, in the test run's
-    directory `run_dir`), query Slurm accounting, write `tests.xml` there,
-    stage curated artifacts under `<tests_root>/wm-artifacts/`, and compare
-    each kept run directory against rt.sh's baseline directory. `run_id`:
-    the test run's (its directory's name), under which the comparison
-    output is uploaded (comparison.upload_evaluation); `dry_run` plans that
-    upload without making it."""
+    """Parse `rt.sh` results (its output, `tests.out`, and the rt.conf,
+    wm-run-env.yaml and wm-rundir.txt the stage left in the test run's
+    directory `run_dir`), query Slurm accounting, write `tests.xml`,
+    `wm-artifacts/` and `wm-plots/` there, and compare each kept run
+    directory against rt.sh's baseline directory. The comparison output is
+    uploaded as one zip at the run directory's path under `root_dir`
+    (comparison.upload_evaluation); `dry_run` plans that upload without
+    making it."""
     return WmRunEvaluator(
         checkout=checkout,
-        tests_root=tests_root,
+        root_dir=root_dir,
         run_dir=run_dir,
         platform=platform,
         section=section,
         exit_status=exit_status,
         accounting_fn=accounting_fn,
-        run_id=run_id,
         dry_run=dry_run,
     ).evaluate()
