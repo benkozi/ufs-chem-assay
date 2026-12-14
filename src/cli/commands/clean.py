@@ -66,15 +66,6 @@ def register(subparsers: Subparsers, name: str) -> None:
         ),
     )
     command.add_argument(
-        "--legacy",
-        action="store_true",
-        help=(
-            "also remove the layout from before runs had their own directory: the "
-            "root's logs/ and scripts/, and a tests root's ledger, outputs, reports, "
-            "wm-artifacts/ and wm-plots/ (never benchmarks.csv); not in the store"
-        ),
-    )
-    command.add_argument(
         "--working-state",
         action="append",
         choices=WORKING_STATE,
@@ -111,15 +102,8 @@ def _usage_problem(args: argparse.Namespace) -> str | None:
         args.application or args.toolchain or args.build
     ):
         return "--application, --toolchain and --build narrow --working-state"
-    if (
-        args.keep is None
-        and args.older_than is None
-        and not args.legacy
-        and args.working_state is None
-    ):
-        return (
-            "nothing to clean: pass --keep, --older-than, --legacy or --working-state"
-        )
+    if args.keep is None and args.older_than is None and args.working_state is None:
+        return "nothing to clean: pass --keep, --older-than or --working-state"
     return None
 
 
@@ -332,14 +316,6 @@ def handler(args: argparse.Namespace) -> int:
             assert decision.reason is not None
             plan.keep(decision.path, decision.reason, unsafe=decision.unsafe)
 
-    if args.legacy:
-        logger.info(
-            "clean: --legacy: the old layout was never in the store; not checked"
-        )
-        for path in clean.legacy_paths(
-            root, build_roots(root, list(config.toolchains))
-        ):
-            plan.remove(path)
     for path in working:
         plan.remove(path)
     return plan.close()

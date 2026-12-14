@@ -1905,8 +1905,6 @@ once the output store holds them:
 ```bash
 # after each run's transfer (which sends the run zip to the store):
 ufs-chem-assay clean --config-file <run config> --keep 3 --apply
-# once, after upgrading from the layout without runs/<graph run id>/:
-ufs-chem-assay clean --config-file <run config> --legacy --apply
 ```
 
 `--keep N` selects every graph run but the newest `N` (by graph run id),
@@ -1936,19 +1934,13 @@ the store does not hold, pass `--unmirrored`.
 
 `clean` never removes `root.yaml`, the root `graph.json`, any tests
 root's `benchmarks.csv`, checkouts, build trees or anything outside the
-root, and never deletes anything in the store. Two options remove more,
-only when given:
-
-- `--legacy`: the layout from before runs had their own directory, the
-  root's `logs/` and `scripts/`, and directly in a tests root its
-  `tests.yaml`, `tests*.out`, `tests*.xml`, `rt.conf`, `wm-run-env.yaml`,
-  `wm-rundir.txt`, `wm-artifacts/` and `wm-plots/`. These were never in the
-  store (old payloads hold them), so they are not checked.
-- `--working-state checkout|build` (repeatable): the checkouts (with their
-  `deps/`) or build trees of the selected applications, toolchains and
-  builds, narrowed by `--application`, `--toolchain` and `--build`;
-  refused while the current graph has a running or unstarted node or any
-  run is live. The next `run` clones and builds again.
+root, and never deletes anything in the store. One option removes more,
+only when given: `--working-state checkout|build` (repeatable) removes the
+checkouts (with their `deps/`) or build trees of the selected
+applications, toolchains and builds, narrowed by `--application`,
+`--toolchain` and `--build`; it is refused while the current graph has a
+running or unstarted node or any run is live. The next `run` clones and
+builds again.
 
 ## Benchmarks
 

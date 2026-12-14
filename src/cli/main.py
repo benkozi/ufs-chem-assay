@@ -60,7 +60,7 @@ transfer package). `ufs-chem-assay fetch-transfer [RUN ... | --latest |
 (cli/commands/fetch_transfer.py, transfer/fetch.py).
 
 `ufs-chem-assay clean --config-file=X [--keep N] [--older-than AGE]
-[--apply] [--unmirrored] [--legacy] [--working-state checkout|build ...]`:
+[--apply] [--unmirrored] [--working-state checkout|build ...]`:
 remove old graph runs' directories once the output store holds them,
 keeping the current, carried-over and live runs; a plan unless --apply
 (cli/commands/clean.py, cli/clean.py)."""

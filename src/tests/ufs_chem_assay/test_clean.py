@@ -290,7 +290,7 @@ def test_anything_else_is_not_an_age(text: str) -> None:
     [
         (
             [],
-            "nothing to clean: pass --keep, --older-than, --legacy or --working-state",
+            "nothing to clean: pass --keep, --older-than or --working-state",
         ),
         (["--keep=0"], "--keep must be at least 1"),
         (["--keep=1", "--application=catchem"], "narrow --working-state"),
@@ -630,48 +630,11 @@ def test_a_listing_that_fails_keeps_the_run(
     )
 
 
-# ── --legacy ─────────────────────────────────────────────────────────────────
-
-
-def test_legacy_removes_only_the_old_layout(
-    tmp_path: Path, runs: list[str], caplog: pytest.LogCaptureFixture
+def test_there_is_no_legacy_option(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    root = tmp_path / "root"
-    old = [
-        root / "logs" / "01-source.log",
-        root / "scripts" / "01-source.sh",
-        root / "oneapi" / "tests" / "catchem" / "compute" / "tests.yaml",
-        root / "oneapi" / "tests" / "catchem" / "compute" / "tests-123.out",
-        root / "oneapi" / "tests" / "catchem" / "compute" / "tests-123.xml",
-        root / "oneapi" / "tests" / "ufs-weather-model" / "rt.conf",
-        root / "oneapi" / "tests" / "ufs-weather-model" / "wm-run-env.yaml",
-        root / "oneapi" / "tests" / "ufs-weather-model" / "wm-rundir.txt",
-        root
-        / "oneapi"
-        / "tests"
-        / "ufs-weather-model"
-        / "wm-artifacts"
-        / "t"
-        / "a.csv",
-        root / "oneapi" / "tests" / "ufs-weather-model" / "wm-plots" / "t" / "a.png",
-    ]
-    for path in old:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("old\n")
-    stays = root / "oneapi" / "tests" / "ufs-weather-model" / "benchmarks.csv"
-    stays.write_text("history\n")
-    code, plan = _clean(tmp_path, caplog, "--legacy")
-    assert code == 0
-    assert "clean: --legacy: the old layout was never in the store; not checked" in plan
-    code, messages = _clean(tmp_path, caplog, "--legacy", "--apply")
-    assert code == 0
-    assert not any(path.exists() for path in old)
-    assert stays.is_file()
-    assert (
-        root / "oneapi" / "tests" / "catchem" / "compute" / "benchmarks.csv"
-    ).is_file()
-    assert all(_run_dir(tmp_path, r).is_dir() for r in runs)
-    assert messages[-1].startswith("clean: removed 10 path(s), ")
+    with pytest.raises(SystemExit):
+        _clean(tmp_path, caplog, "--legacy")
 
 
 # ── --working-state ──────────────────────────────────────────────────────────

@@ -14,9 +14,8 @@ driver sessions, once nothing argues for keeping them:
   listing that fails, keeps the run.
 
 The root's own state (`root.yaml`, `graph.json`, every `benchmarks.csv`,
-checkouts and build trees) is never removed with a run. `--legacy` removes
-the layout from before runs had their own directory, and `--working-state`
-a checkout or build tree, each only when asked."""
+checkouts and build trees) is never removed with a run; `--working-state`
+removes a checkout or build tree, only when asked."""
 
 from __future__ import annotations
 
@@ -47,19 +46,6 @@ logger = get_logger("cli")
 
 _AGE = re.compile(r"(?P<count>[1-9][0-9]*)(?P<unit>[dh])")
 _GRAPH_RUN = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
-
-# The layout from before runs had their own directory: at the root, and
-# directly in a tests root ([<toolchain>/]tests/<application>[/<build>]/).
-LEGACY_ROOT_DIRS = ("logs", "scripts")
-LEGACY_TESTS_ROOT_FILES = (
-    "tests.yaml",
-    "tests*.out",
-    "tests*.xml",
-    "rt.conf",
-    "wm-run-env.yaml",
-    "wm-rundir.txt",
-)
-LEGACY_TESTS_ROOT_DIRS = ("wm-artifacts", "wm-plots")
 
 
 def parse_age(text: str) -> timedelta:
@@ -294,21 +280,6 @@ def decide(
         )
         for run_id in candidates
     ]
-
-
-def legacy_paths(root: Path, build_roots: list[Path]) -> list[Path]:
-    """What is left of the layout from before runs had their own directory:
-    the root's logs/ and scripts/, and in each tests root its ledger,
-    outputs, reports and weather-model files (never benchmarks.csv)."""
-    found = [root / name for name in LEGACY_ROOT_DIRS if (root / name).is_dir()]
-    for build_root in build_roots:
-        tests = build_root / CONVENTIONS.tests_dirname
-        for depth in ("*", "*/*"):
-            for pattern in LEGACY_TESTS_ROOT_FILES:
-                found += [p for p in tests.glob(f"{depth}/{pattern}") if p.is_file()]
-            for name in LEGACY_TESTS_ROOT_DIRS:
-                found += [p for p in tests.glob(f"{depth}/{name}") if p.is_dir()]
-    return sorted(set(found))
 
 
 def remove(path: Path) -> None:
