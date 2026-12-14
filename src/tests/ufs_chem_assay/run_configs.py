@@ -4,11 +4,14 @@ template, tweak it, write it to tmp_path, load it with the real registry."""
 import copy
 import re
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
 
 from applications.registry import get_application
+from cli.graph import TaskGraph, read_graph, write_graph
+from cli.layout import RunLayout
 from cli.run_config import RunConfig
 from platforms import Platform
 
@@ -53,16 +56,21 @@ def load_run_config(
     platform: Platform | None = None,
     root_dir: Path | None = None,
     overrides: Iterable[str] = (),
+    run_id: str | None = "RUN1",
 ) -> RunConfig:
     """RunConfig.from_yaml with the registry's get_application resolving the
-    adapters, as `ufs-chem-assay run` does (cli/main.py)."""
-    return RunConfig.from_yaml(
+    adapters, given a graph run id, as `ufs-chem-assay run` does
+    (cli/commands/run.py); run_id=None keeps the file's own."""
+    config = RunConfig.from_yaml(
         path,
         platform=platform,
         root_dir=root_dir,
         overrides=overrides,
         resolve_application=get_application,
     )
+    if run_id is None:
+        return config
+    return config.model_copy(update={"run_id": run_id})
 
 
 def uncommented_sessions(template: Path) -> str:
@@ -110,3 +118,21 @@ TOOLCHAIN_OVERRIDES: dict[str, object] = {
     "toolchains": TOOLCHAINS,
     "applications.cece.modulefile": None,
 }
+
+
+def write_effective(root: Path, config: RunConfig) -> RunLayout:
+    """What `run` leaves on a root for its harness commands, without
+    rendering anything: the config's effective config in its graph run's
+    directory (run id RUN1 unless the config has one) and, when the root has
+    no graph.json yet, one naming that run."""
+    layout = RunLayout(root_dir=root, run_id=config.run_id or "RUN1")
+    layout.scripts_dir.mkdir(parents=True, exist_ok=True)
+    config.model_copy(update={"run_id": layout.run_id}).to_yaml(layout.effective_config)
+    if read_graph(root) is None:
+        write_graph(
+            root,
+            TaskGraph(
+                run_id=layout.run_id, created_at=datetime(2026, 12, 1, tzinfo=UTC)
+            ),
+        )
+    return layout

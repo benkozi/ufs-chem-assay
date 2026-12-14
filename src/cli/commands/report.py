@@ -36,6 +36,7 @@ from cli.sessions import (
     harness_node,
     lane_outcomes,
     load_effective,
+    session_logs_dir,
     session_started,
     stage_summaries,
     tests_started,
@@ -64,7 +65,7 @@ def register(subparsers: Subparsers, name: str) -> None:
         default=None,
         help=(
             "the run root `run` used: its effective config names the sessions, its "
-            "logs/ supplies the details (default: the harness checkout's parent)"
+            "runs/<run id>/logs/ supply the details (default: the harness checkout's parent)"
         ),
     )
     roots.add_argument(
@@ -181,7 +182,8 @@ def register(subparsers: Subparsers, name: str) -> None:
 
 def handler(args: argparse.Namespace) -> int:
     """The run report: the sessions of the effective config under --root-dir
-    (every configured one, submit-only or not; logs from <root_dir>/logs),
+    (every configured one, submit-only or not; logs from the session's run
+    under <root_dir>/runs/),
     or the one root --output-root names (application from its run.yaml, the
     directory name as the session, no logs). Exit 0 when every session is
     evaluated, exited 0 and has no issue; 1 otherwise."""
@@ -258,14 +260,16 @@ def handler(args: argparse.Namespace) -> int:
                     application=w.application,
                     session=w.session,
                     toolchain=w.toolchain,
-                    logs_dir=root_dir / "logs",
+                    logs_dir=session_logs_dir(
+                        root_dir, graph, w.toolchain, w.application, w.session
+                    ),
                     tail=args.tail,
                     node=harness_node(graph, w.toolchain, w.application, w.session),
                     all_nodes=nodes,
                 )
                 for build in builds
                 for w in configured_sessions(
-                    build, applications, sessions, root_dir / "scripts"
+                    build, applications, sessions, config.layout.scripts_dir
                 )
                 if session_started(config, graph, w)
             ]

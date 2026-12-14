@@ -15,6 +15,7 @@ from apptests import parse_junit
 from benchmarks import SlurmAccounting, read_test_benchmarks_csv
 from jobs import read_test_ledger
 from platforms import Platform
+from tests.ufs_chem_assay.run_configs import write_effective
 
 PASSING_RT_LOG = """\
 ====START OF URSA REGRESSION TESTING LOG====
@@ -319,8 +320,7 @@ def test_evaluate_tests_cli_handles_self_scheduled_wm_under_slurm(
     cfg_path = tmp_path / "wm.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg_data, sort_keys=False))
     config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
-    (tmp_path / "scripts").mkdir(parents=True, exist_ok=True)
-    config.to_yaml(tmp_path / "scripts" / "run-config.yaml")
+    write_effective(tmp_path, config)
 
     def fake_slurm_acct(job_id: str, *, clusters: str | None = None) -> SlurmAccounting:
         _ = clusters
@@ -711,8 +711,7 @@ def test_evaluate_tests_exits_with_a_failed_self_scheduled_runs_status(
         )
     )
     config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
-    (tmp_path / "scripts").mkdir(parents=True, exist_ok=True)
-    config.to_yaml(tmp_path / "scripts" / "run-config.yaml")
+    write_effective(tmp_path, config)
     monkeypatch.setattr(
         "applications.ufs_weather_model.evaluate.slurm_accounting",
         _completed,
@@ -765,8 +764,7 @@ def test_evaluate_tests_uploads_under_the_ledgers_run_id(
         )
     )
     config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
-    (tmp_path / "scripts").mkdir(parents=True, exist_ok=True)
-    config.to_yaml(tmp_path / "scripts" / "run-config.yaml")
+    write_effective(tmp_path, config)
     monkeypatch.setattr(wm_evaluate, "slurm_accounting", _completed)
     spy = mocker.patch(
         "cli.commands.evaluate_tests.evaluate_wm_run", wraps=wm_evaluate.evaluate_wm_run

@@ -18,6 +18,7 @@ from pathlib import Path
 from pydantic import Field
 
 from applications.base import Application, BuildNode, Stage
+from cli.layout import RunLayout
 from cli.run_config import ConcurrencySection, ResolvedSession, RunConfig
 from cli.selectors import build_configs
 from cli.shell import write_script
@@ -141,7 +142,11 @@ class GraphNode(StrictModel):
         default=None, description="UTC timestamp when execution finished"
     )
     log: Path | None = Field(
-        default=None, description="Path to the node's log file under <root_dir>/logs"
+        default=None,
+        description=(
+            "Path to the node's log file under its graph run's "
+            "<root_dir>/runs/<run id>/logs"
+        ),
     )
     host: str | None = Field(
         default=None, description="Hostname where a local node process was launched"
@@ -216,13 +221,24 @@ def read_graph(root_dir: Path) -> TaskGraph | None:
 
 
 def write_graph(root_dir: Path, graph: TaskGraph) -> Path:
-    """Atomically write `graph` as pretty-printed JSON to `<root_dir>/graph.json`."""
+    """Atomically write `graph` as pretty-printed JSON to the run's own copy,
+    `<root_dir>/runs/<run id>/graph.json`, then to the pointer
+    `<root_dir>/graph.json`; returns the pointer. The copy is always the
+    run's latest state, so it holds the graph as the run ended."""
+    text = json.dumps(graph.model_dump(mode="json"), indent=2) + "\n"
+    _write_atomically(
+        RunLayout(root_dir=root_dir, run_id=graph.run_id).graph_copy, text
+    )
     path = graph_path(root_dir)
+    _write_atomically(path, text)
+    return path
+
+
+def _write_atomically(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(graph.model_dump(mode="json"), indent=2) + "\n")
+    tmp.write_text(text)
     os.replace(tmp, path)
-    return path
 
 
 def target_closure(graph: TaskGraph, selected_ids: set[str]) -> set[str]:

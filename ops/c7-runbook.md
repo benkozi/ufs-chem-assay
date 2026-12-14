@@ -63,7 +63,7 @@ ops/assay run --config-file config/c7.local.yaml --dry-run
 ```
 
 It should say `applications: cece, catchem, ufs-chem-coupling-protos; ... stages: source, build, test;
-toolchains: oneapi` and write the scripts under `<root>/scripts/`. Then
+toolchains: oneapi` and write the scripts under `<root>/runs/<run id>/scripts/`. Then
 `ls .uv` shows `cache` and `python`.
 
 ## Daily
@@ -83,7 +83,7 @@ ops/assay-run.sh config/c7.local.yaml
 ```
 
 The last line is `run: stages exit N, watch exit M`. The transcript is
-`<root>/logs/assay-run-<YYYYmmdd-HHMMSS>.log`; each stage's own output is in
+`<root>/runs/<run id>/logs/assay-run.log` (the newest run is the last directory under `<root>/runs/`); each stage's own output is in
 its stage log beside it.
 
 Send it to the transfer repo (zips the logs, scripts, records, tests roots,
@@ -132,7 +132,7 @@ It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` dire
   config; to test another, override it in your file:
   `applications: {ufs-chem-coupling-protos: {ref: <branch>}}`.
 - **Rerun exactly what a root ran:**
-  `ops/assay-run.sh <root>/scripts/run-config.yaml`.
+  `ops/assay-run.sh <root>/runs/<run id>/scripts/run-config.yaml`.
 - **A one-off flag** (no module reset or git pull):
   `ops/assay run --config-file config/c7.local.yaml --watch --stage test`.
 

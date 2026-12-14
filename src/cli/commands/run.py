@@ -7,7 +7,6 @@ import argparse
 import os
 import socket
 from contextlib import ExitStack
-from datetime import datetime
 from pathlib import Path
 
 from ulid import ULID
@@ -32,7 +31,6 @@ from cli.sessions import load_effective
 from cli.stages import tests_enabled
 from identity import harness_commit, harness_version
 from logs import get_logger, log_to_file
-from models.conventions import CONVENTIONS
 from platforms import Platform
 
 logger = get_logger("cli")
@@ -211,6 +209,9 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
             overrides=args.override,
             resolve_application=get_application,
         )
+        # The run's id, first: everything it writes goes under its own
+        # <root>/runs/<id>/, and the stage scripts are rendered with it.
+        config = config.model_copy(update={"run_id": str(ULID())})
         applications = selected_applications(config, args.application)
         sessions = selected_sessions(config, args.session)
         stages = selected_stages(args.stage, config.selected_stages)
@@ -267,13 +268,13 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
             return 1
 
     toolchains = [build.toolchain for build in builds if build.toolchain is not None]
-    scripts_dir = config.root_dir / "scripts"
-    logs_dir = config.root_dir / "logs"
+    layout = config.layout
+    scripts_dir = layout.scripts_dir
 
     # A bad root_dir: say so instead of tracing back from mkdir.
     try:
         scripts_dir.mkdir(parents=True, exist_ok=True)
-        logs_dir.mkdir(parents=True, exist_ok=True)
+        layout.logs_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         logger.error(
             "cannot create root_dir %s: %s (edit root_dir in the run config or pass --root-dir)",
@@ -281,12 +282,12 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
             exc.strerror,
         )
         return 1
-    stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")  # local, as `date`
-    transcript.enter_context(log_to_file(logs_dir / f"assay-run-{stamp}.log"))
+    transcript.enter_context(log_to_file(layout.transcript))
     for fact in _start_facts(args.config_file):
         logger.info("%s", fact)
     logger.info(
-        "platform %s / runtime %s; root %s; applications: %s; sessions: %s; stages: %s%s",
+        "run %s: platform %s / runtime %s; root %s; applications: %s; sessions: %s; stages: %s%s",
+        layout.run_id,
         config.platform.value,
         config.runtime.value,
         config.root_dir,
@@ -302,7 +303,7 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
     # validated, and the toolchains this run selected — beside the scripts
     # it produced: re-runs the same run with no override list, and `watch`
     # and `report` read it for the sessions' and the tests' roots.
-    effective = scripts_dir / CONVENTIONS.effective_config
+    effective = layout.effective_config
     config.model_copy(
         update={
             "selected_toolchains": toolchains,
@@ -329,7 +330,7 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
             app_name,
         )
 
-    run_id = str(ULID())
+    run_id = layout.run_id
     graph = build_task_graph(
         config,
         builds,

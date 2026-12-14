@@ -590,10 +590,16 @@ uv run ufs-chem-assay run --config-file=config/local.yaml --application "monetio
 uv run ufs-chem-assay watch                                           # evaluate as jobs finish
 ```
 
-Every invocation, dry runs included, writes the effective configuration
-— the file with every override merged in, as validated — to
-`<root_dir>/scripts/run-config.yaml` beside the rendered scripts, and
-writes the persisted DAG task graph to `<root_dir>/graph.json`; the
+Every invocation, dry runs included, is one graph run with its own id
+(a ULID) and its own directory, `<root_dir>/runs/<run id>/`: everything
+the run produces as evidence goes there and nowhere else, so runs on one
+root never overwrite or mix with each other. It writes the effective
+configuration — the file with every override merged in, as validated,
+plus the `run_id` — to `<root_dir>/runs/<run id>/scripts/run-config.yaml`
+beside the rendered scripts, and writes the persisted DAG task graph to
+`<root_dir>/graph.json`, the pointer to the current run that `watch`,
+`cancel`, `report` and `transfer` read, and to the run's own copy,
+`<root_dir>/runs/<run id>/graph.json`; the
 effective config re-runs the same configuration with no override list,
 and it is the way to check that an override landed. Without `--dry-run`,
 `run` starts the first ready wave of nodes within `concurrency.local`
@@ -628,9 +634,15 @@ The effective config is the merged result without `extends`, so passing
 it back as `--config-file` reruns that root's run. `run --watch` drives
 and watches the task graph to completion after starting the first wave,
 and exits with watch's status; every `run` writes its transcript to
-`<root_dir>/logs/assay-run-<YYYYmmdd-HHMMSS>.log`.
+`<root_dir>/runs/<run id>/logs/assay-run.log`. The newest run is the last
+directory under `runs/` (ULIDs sort by time), or the `run_id` in
+`<root_dir>/graph.json`. Harness commands that a stage script calls
+(`submit-tests`, `evaluate-tests`, `prepare-wm-rt`) carry `--run-id <run
+id>`, so they read their own run's effective config even after a later
+`run` has moved the pointer; typed by hand without it, they read the
+current run's. A toolchain cannot be named `runs`.
 `ufs-chem-assay transfer --config-file=<file> [--to KIND ...] [--name NAME] [--dry-run]`
-zips the root's logs, rendered scripts, `<root_dir>/graph.json`, tests
+zips the root's run directories (logs, rendered scripts, effective configs, task-graph copies), `<root_dir>/graph.json`, tests
 roots, CMake caches and report into one payload, `<name>.zip`, which
 unzips to `<name>/` (default `assay-<platform>-<YYYYmmdd-HHMM>`, e.g.
 `assay-gaea-c7-20261211-1049`; a plain file name of letters, digits, `.`,
@@ -696,12 +708,12 @@ build, for applications with `tests.enabled`; below), `data`
 selects, under that session's exports, plus the plots' map data, downloaded
 into `data.cartopy_dir` — `<root_dir>/cartopy` unless named), `harness`
 (the pytest session), and `resume` (the second half of a submit-only
-session, below; rendered by default, executed only when named). Each renders to `<root_dir>/scripts/<NN>-<stage>-<application>.sh` —
+session, below; rendered by default, executed only when named). Each renders to `<root_dir>/runs/<run id>/scripts/<NN>-<stage>-<application>.sh` —
 `<NN>-<stage>-<application>-<session>.sh` for the harness and resume
 stages of a named session, plus `00-modulefiles-<toolchain>.sh` once per
 toolchain with `modulefiles_repo` and `02-build-finish-*` for a
 compute-node build's login-node finish — and is tracked as a node in
-`<root_dir>/graph.json`; logs land in `<root_dir>/logs/`. Each log's
+`<root_dir>/graph.json`; logs land in `<root_dir>/runs/<run id>/logs/`. Each log's
 first line says what wrote it — `# ufs-chem-assay run:
 04-test-cece-oneapi.sh (run <ULID>, harness <version> <commit>, started
 <time>)`, or `watch` for a node started during watch — and every harness
@@ -814,11 +826,11 @@ every node's script (and `.sbatch` attachment when it is a Slurm build
 or test job), its stage, application, toolchain, build variant, session,
 dependencies (`needs`), execution kind (`local` or `slurm`), state
 (`pending` / `running` / `passed` / `failed` / `blocked`), exit status,
-Slurm job id, timestamps, log under `<root_dir>/logs/`, and the
+Slurm job id, timestamps, log under `<root_dir>/runs/<run id>/logs/`, and the
 upstream failure that blocked it (`blocked_by`). A dry run writes
 `graph.json` with `dry_run: true` and every node `pending`, starting
 nothing. `run` and `watch` update `graph.json` atomically on every tick,
-and `report` reads it:
+together with the run's own copy, and `report` reads it:
 
 - a line per selected modulefiles, source, build, build-finish and data
   node (`build catchem/oneapi/musica  failed (exit 2)  2026-11-20 16:43
@@ -1155,7 +1167,7 @@ own build: its checkouts, build directories and tests roots are under
 `<root_dir>/<toolchain>/`, its scripts are
 `<NN>-<stage>-<application>-<toolchain>[-<session>].sh`, and its session
 output roots gain a `/<toolchain>` segment, so two toolchains never
-share anything but the harness checkout, `scripts/`, `logs/` and the uv
+share anything but the harness checkout, the run directory and the uv
 cache. With several selected, every script of every toolchain is
 rendered into `<root_dir>/graph.json` up front; toolchains share zero
 edges, so their independent branches advance concurrently up to
@@ -1371,7 +1383,7 @@ open: `.out`, `cece.log`, the combination directory, the resume log), and
 `not-submitted`, `submission-incomplete`, `not-evaluated`,
 `pipeline-error` (benchmarks, publish, upload) for a session. Pytest's
 `FAILED … - message` lines and the pipeline's `ERROR` lines are read from
-the newest `06-resume-*` (or `05-harness-*`) log under `<root_dir>/logs/`
+the newest `06-resume-*` (or `05-harness-*`) log in the logs directory of the run that last ran the session (`<root_dir>/runs/<run id>/logs/`)
 to decorate what the files already say; a skipped comparison is never an
 issue, but it is counted. `--session`/`--application` narrow it,
 `--output-root PATH` reports one root instead (a downloaded one works;

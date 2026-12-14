@@ -8,18 +8,38 @@ failing does not stop the others."""
 import logging
 import shutil
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from pytest_mock import MockerFixture
 
 from benchmarks import read_test_benchmarks_csv
+from cli.graph import TaskGraph, write_graph
+from cli.layout import RunLayout
 from cli.main import main
 from logs import LOGGER_NAME
 from models.conventions import CONVENTIONS
 from tests.ufs_chem_assay.test_stage_scope import _evaluated
 
 _CLI_LOGGER = f"{LOGGER_NAME}.cli"
+
+
+def _payload_top(top: Path) -> None:
+    """What makes `top` a transfer payload: graph.json naming its run, and
+    that run's effective config."""
+    layout = RunLayout(root_dir=top, run_id="01JRUN1")
+    layout.scripts_dir.mkdir(parents=True)
+    layout.effective_config.write_text("{}\n")
+    write_graph(
+        top,
+        TaskGraph(
+            run_id=layout.run_id,
+            created_at=datetime(2026, 12, 1, tzinfo=UTC),
+            dry_run=False,
+            nodes={},
+        ),
+    )
 
 
 @pytest.fixture
@@ -35,8 +55,7 @@ def transfer(tmp_path: Path) -> Path:
     """A transfer directory: CATChem's two builds and CECE evaluated, and a
     tests root that holds output but no ledger (never recorded)."""
     top = tmp_path / "transfer" / "assay-x"
-    (top / "scripts").mkdir(parents=True)
-    (top / "scripts" / CONVENTIONS.effective_config).write_text("{}\n")
+    _payload_top(top)
     tests = top / "oneapi" / "tests"
     for build in ("compute", "musica"):
         root = tests / "catchem" / build
@@ -112,8 +131,7 @@ def test_a_transfer_without_a_test_run_records_nothing(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     top = tmp_path / "assay-y"
-    (top / "scripts").mkdir(parents=True)
-    (top / "scripts" / CONVENTIONS.effective_config).write_text("{}\n")
+    _payload_top(top)
     code, messages = _record(caplog, f"--transfer={top}")
     assert code == 0
     assert messages == [f"{top} holds no test run (no tests root with a ledger)"]
@@ -201,8 +219,7 @@ def test_a_transfer_of_a_root_without_toolchains_is_recorded(
     # Without toolchains the tests roots are tests/<application>[/<build>],
     # with no toolchain directory above them.
     top = tmp_path / "transfer" / "assay-y"
-    (top / "scripts").mkdir(parents=True)
-    (top / "scripts" / CONVENTIONS.effective_config).write_text("{}\n")
+    _payload_top(top)
     (top / "tests" / "cece").mkdir(parents=True)
     _evaluated(top / "tests" / "cece", "cece")
     (top / "tests" / "catchem" / "compute").mkdir(parents=True)

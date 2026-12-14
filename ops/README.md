@@ -93,9 +93,10 @@ bootstrap (no `module reset` or `git pull`), the harness's flags are
 overrides on the file, each replacing only its own key:
 `ops/assay run --config-file config/c7.local.yaml --build musica --watch`.
 
-`<root>/scripts/run-config.yaml`, which `run` writes, is the run merged,
-selected and complete: `ops/assay-run.sh <root>/scripts/run-config.yaml`
-reruns exactly what that root ran, and every transfer carries it.
+`<root>/runs/<run id>/scripts/run-config.yaml`, which `run` writes, is the run merged,
+selected and complete: `ops/assay-run.sh <root>/runs/<run id>/scripts/run-config.yaml`
+reruns exactly what that run ran (as a new run, with its own id), and every
+transfer carries it. The newest run is the last directory under `<root>/runs/`.
 
 ## What `run --watch` does
 
@@ -107,7 +108,7 @@ reruns exactly what that root ran, and every transfer carries it.
 - The last line says both: `run: stages exit N, watch exit M`. The exit
   status is the stages' when they failed, else watch's.
 
-Every `run` writes its transcript, `<root>/logs/assay-run-<YYYYmmdd-HHMMSS>.log`:
+Every `run` writes its transcript, `<root>/runs/<run id>/logs/assay-run.log`:
 the harness's lines (`[run]`, then `[watch]`), opening with the host, the
 harness's version and commit, the config file and each one it extends, and
 `LD_LIBRARY_PATH`/`PYTHONPATH`. The stage scripts' output is in their own

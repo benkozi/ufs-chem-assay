@@ -11,6 +11,7 @@ import pytest
 from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
 from cli.graph import NodeKind, read_graph
 from cli.main import main
+from cli.sessions import current_layout
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR, load_run_config
 
 
@@ -54,7 +55,7 @@ def test_wm_rt_templates_load_and_pass_dry_run(
     )
     assert rc == 0
 
-    scripts = tmp_path / "scripts"
+    scripts = current_layout(tmp_path).scripts_dir
     assert (scripts / "01-source-ufs-weather-model-oneapi.sh").is_file()
     test_script = scripts / "04-test-ufs-weather-model-oneapi.sh"
     assert test_script.is_file()

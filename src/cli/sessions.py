@@ -1,5 +1,6 @@
 """The sessions and test runs of a run as `watch` and `report` see them: the
-effective config `run` wrote (`<root_dir>/scripts/run-config.yaml` — never a
+effective config `run` wrote (`<root_dir>/runs/<run id>/scripts/run-config.yaml`,
+the current run the one graph.json names — never a
 config file and overrides of their own, so the resume session's exports cannot
 drift from the submit session's), each (application, session) with its output
 root and rendered resume script, and TaskGraph lane/stage helpers. No command
@@ -14,7 +15,8 @@ from pydantic import Field
 
 from applications.base import Application, Stage
 from applications.registry import get_application
-from cli.graph import GraphNode, NodeRole, TaskGraph
+from cli.graph import GraphNode, NodeRole, TaskGraph, graph_path, read_graph
+from cli.layout import RunLayout
 from cli.run_config import ResolvedSession, RunConfig
 from cli.run_report import DEFAULT_TAIL, StageSummary, summarize_stage
 from cli.selectors import build_configs
@@ -167,6 +169,31 @@ def harness_node(
         ):
             return node
     return None
+
+
+def session_logs_dir(
+    root_dir: Path,
+    graph: TaskGraph | None,
+    toolchain: str | None,
+    application: str,
+    session: str | None,
+) -> Path | None:
+    """The logs directory of the graph run that last ran the session: its
+    resume node's run, else its harness node's, else the current run's (a
+    dry run runs nothing); None without a graph."""
+    if graph is None:
+        return None
+    nodes = all_nodes(graph).values()
+    for role in (NodeRole.RESUME, NodeRole.HARNESS):
+        for node in nodes:
+            if (
+                node.role is role
+                and node.toolchain == toolchain
+                and node.application == application
+                and node.session == session
+            ):
+                return RunLayout(root_dir=root_dir, run_id=node.run_id).logs_dir
+    return RunLayout(root_dir=root_dir, run_id=graph.run_id).logs_dir
 
 
 def session_started(
@@ -328,10 +355,28 @@ def tests_line(ledger: TestLedger) -> str:
     )
 
 
-def load_effective(root_dir: Path) -> RunConfig:
-    """The effective config `run` wrote under root_dir; ValueError naming
-    the command that writes it when absent."""
-    effective = root_dir / "scripts" / CONVENTIONS.effective_config
+def current_layout(root_dir: Path) -> RunLayout:
+    """The current run's layout: the run <root_dir>/graph.json names;
+    ValueError naming the command that writes it when absent."""
+    graph = read_graph(root_dir)
+    if graph is None:
+        raise ValueError(
+            f"{graph_path(root_dir)} does not exist: `ufs-chem-assay run "
+            "--config-file=... [--dry-run]` writes it (pass the same --root-dir)"
+        )
+    return RunLayout(root_dir=root_dir, run_id=graph.run_id)
+
+
+def load_effective(root_dir: Path, run_id: str | None = None) -> RunConfig:
+    """The effective config `run` wrote for the graph run `run_id` (a stage
+    script's harness command passes its own), else for the current run;
+    ValueError naming the command that writes it when absent."""
+    layout = (
+        current_layout(root_dir)
+        if run_id is None
+        else RunLayout(root_dir=root_dir, run_id=run_id)
+    )
+    effective = layout.effective_config
     if not effective.is_file():
         raise ValueError(
             f"{effective} does not exist: `ufs-chem-assay run --config-file=... "

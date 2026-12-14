@@ -7,7 +7,7 @@ harness from a login node, one Slurm job per driver call. The
 gcafs-anthro configuration has its own runbook on top of this one:
 [gcafs-anthro-runbook.md](gcafs-anthro-runbook.md).
 `ufs-chem-assay run --config-file=config/ursa.yaml` automates the same
-sequence (each stage renders to a script under `<root_dir>/scripts/`, so
+sequence (each stage renders to a script under `<root_dir>/runs/<run id>/scripts/`, so
 the two are the same commands).
 
 Set these once in your shell; every step below uses them:
@@ -142,7 +142,8 @@ TESTS=(
 )
 uv run ufs-chem-assay run --config-file=config/ursa.yaml --application cece \
     --stage build --stage test --dry-run --override "${TESTS[@]}"
-less $ROOT/scripts/04-test-cece.sh $ROOT/scripts/04-test-cece.sbatch
+RUN=$(ls -d $ROOT/runs/* | tail -1)   # the newest run (ULIDs sort by time)
+less $RUN/scripts/04-test-cece.sh $RUN/scripts/04-test-cece.sbatch
 uv run ufs-chem-assay run --config-file=config/ursa.yaml --application cece \
     --stage build --stage test --override "${TESTS[@]}"
 uv run ufs-chem-assay watch --only tests     # evaluates the job when it leaves the queue
@@ -190,15 +191,16 @@ and override any other key from the command line instead of editing —
 `--override applications:cece:ref=<branch or full commit id>` for another
 CECE ref (a commit is checked out detached and never pulled). The
 effective configuration (file plus overrides) is written to
-`$ROOT/scripts/run-config.yaml` and the DAG task graph to
-`$ROOT/graph.json` on every invocation.
+`$ROOT/runs/<run id>/scripts/run-config.yaml` and the DAG task graph to
+`$ROOT/graph.json` (and the run's own copy, `$ROOT/runs/<run id>/graph.json`)
+on every invocation; each invocation is a new run with its own directory.
 
 ```bash
 cd $ROOT/ufs-chem-assay
 uv run ufs-chem-assay run --config-file=config/ursa.yaml --dry-run
 ```
 
-The dry run renders every stage to `$ROOT/scripts/<NN>-<stage>-<application>.sh`
+The dry run renders every stage to `$ROOT/runs/<run id>/scripts/<NN>-<stage>-<application>.sh`
 — per session for the harness stage and its second half:
 `05-harness-cece-simple-maccity.sh` and `06-resume-cece-simple-maccity.sh`,
 and the same pair for `gcafs-anthro` (`config/ursa.yaml` ships two
@@ -233,11 +235,12 @@ pins `dask_nworkers` to 2.
 cd $ROOT/ufs-chem-assay
 uv run ufs-chem-assay run --config-file=config/ursa.yaml --stage harness --session simple-maccity
 uv run ufs-chem-assay watch --session simple-maccity
-uv run ufs-chem-assay report --session simple-maccity --write $ROOT/logs/report-$(date +%Y%m%d-%H%M%S).yaml
+RUN=$(ls -d $ROOT/runs/* | tail -1)   # the newest run (ULIDs sort by time)
+uv run ufs-chem-assay report --session simple-maccity --write $RUN/report-$(date +%Y%m%d-%H%M%S).yaml
 ```
 
 The harness stage returns within minutes: it logs to
-`$ROOT/logs/05-harness-cece-simple-maccity-<timestamp>.log`, and
+`$RUN/logs/05-harness-cece-simple-maccity-<timestamp>.log`, and
 `squeue -u $USER` shows the per-combo jobs (`ufs-chem-assay-<combo_id>`)
 queued together. `watch` polls `squeue` every `slurm.poll_s` seconds (30
 as shipped; `--interval`), reports each session's jobs as `queued`,
@@ -245,7 +248,7 @@ as shipped; `--interval`), reports each session's jobs as `queued`,
 runs its `06-resume-*` script — the pytest session that evaluates every
 combination (its verdict from `sacct`) and runs the session-end pipeline
 (benchmarks, publish, plots, upload) — one session at a time, logging to
-`$ROOT/logs/06-resume-cece-simple-maccity-<timestamp>.log`; it exits with
+`$RUN/logs/06-resume-cece-simple-maccity-<timestamp>.log`; it exits with
 the sessions' pytest statuses. Kill it and run it again whenever you
 like: a dropped SSH connection loses nothing, so `tmux` is optional;
 `watch --once` is a status report, and `uv run ufs-chem-assay run

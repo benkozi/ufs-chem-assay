@@ -21,6 +21,7 @@ from applications.ufs_chem_coupling_protos.settings import (
 )
 from cli.main import main
 from cli.run_config import HARNESS_ROOT, RunConfig
+from cli.sessions import current_layout
 from cli.stages import (
     BUILD_OK_MARKER,
     HARNESS_VENV_OFF,
@@ -427,7 +428,7 @@ def test_test_stage_is_one_job_for_both_runners(
     assert f"[ -f {_BUILD}/protos/CTestTestfile.cmake ]" in lines[_BODY]
     assert lines[-1] == (
         f"uv run --no-sync ufs-chem-assay submit-tests --root-dir {_ROOT} "
-        f"--application {_NAME}"
+        f"--application {_NAME} --run-id RUN1"
     )
     job = script.attachments[".sbatch"].splitlines()
     assert f"#SBATCH --job-name=ufs-chem-assay-tests-{_NAME}" in job
@@ -582,7 +583,7 @@ def test_the_gaea_c7_template_builds_and_tests_the_prototypes(
         == 0
     )
     tick.assert_not_called()
-    scripts = root / "scripts"
+    scripts = current_layout(root).scripts_dir
     assert sorted(p.name for p in scripts.glob(f"*{_NAME}*")) == [
         f"01-source-{_NAME}-oneapi.sh",
         f"02-build-{_NAME}-oneapi.sbatch",

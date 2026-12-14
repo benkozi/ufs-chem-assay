@@ -24,11 +24,10 @@ from platforms import Platform
 # from the run config, never by a wildcard: without toolchains a checkout
 # sits directly under the root, and `*/tests` would be its source tree's.
 COPIES: tuple[tuple[str, str], ...] = (
-    ("logs", "."),  # stage logs and run transcripts
-    ("scripts/run-config.yaml", "."),  # the effective run config
-    ("graph.json", "."),  # the DAG task graph and node outcomes
-    ("scripts/*.sh", "."),  # the rendered scripts
-    ("scripts/*.sbatch", "."),
+    # every graph run's directory: its transcript and stage logs, rendered
+    # scripts, effective run config and task-graph copy
+    (CONVENTIONS.runs_dirname, "."),
+    ("graph.json", "."),  # the pointer: the current run's task graph
 )
 BUILD_COPIES: tuple[tuple[str, str], ...] = (
     (CONVENTIONS.tests_dirname, "."),  # the tests roots

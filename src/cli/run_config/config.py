@@ -29,6 +29,7 @@ from applications.base import (
     Stage,
     ToolchainSection,
 )
+from cli.layout import RunLayout
 from cli.override import apply_overrides
 from cli.run_config.sections import (
     BaselinesSection,
@@ -79,8 +80,8 @@ class RunConfig(StrictModel):
     )
     root_dir: Path = Field(
         description=(
-            "Directory holding everything the CLI creates: the checkouts, logs/, "
-            "scripts/, uv caches. Optional in the file: from_yaml resolves "
+            "Directory holding everything the CLI creates: the checkouts, one "
+            "runs/<graph run id>/ per run (its logs and scripts), uv caches. Optional in the file: from_yaml resolves "
             "--root-dir > the file > the harness checkout's parent directory"
         )
     )
@@ -167,6 +168,15 @@ class RunConfig(StrictModel):
             "the effective config reruns the same run"
         ),
     )
+    run_id: str | None = Field(
+        default=None,
+        description=(
+            "The graph run this effective config belongs to: `run` records the "
+            "ULID it minted, and its scripts, logs and task-graph copy live under "
+            "<root_dir>/runs/<run_id>/. Null in a run config file; a value there "
+            "is replaced by the next `run`"
+        ),
+    )
     # The toolchain a derived config (for_toolchain) builds with; None for
     # the config as loaded. Never read from or written to a file.
     _toolchain: str | None = PrivateAttr(default=None)
@@ -182,12 +192,13 @@ class RunConfig(StrictModel):
                 if (
                     not isinstance(name, str)
                     or not SESSION_NAME.match(name)
-                    or name == "all"
+                    or name in ("all", CONVENTIONS.runs_dirname)
                 ):
                     raise ValueError(
                         f"toolchains: {name!r} is not a toolchain name (lower-case "
-                        "letters, digits and dashes, and not 'all': it names a "
-                        "directory and a script)"
+                        "letters, digits and dashes, and not 'all' or "
+                        f"{CONVENTIONS.runs_dirname!r}: it names a directory "
+                        "beside the run directories, and a script)"
                     )
         return value
 
@@ -542,6 +553,16 @@ class RunConfig(StrictModel):
         derived._toolchain = self._toolchain
         derived._loaded = loaded
         return derived
+
+    @property
+    def layout(self) -> RunLayout:
+        """Where this config's graph run keeps its evidence; ValueError for a
+        config `run` has not given a run id."""
+        if self.run_id is None:
+            raise ValueError(
+                f"{self.root_dir}: this run config has no run id (`run` mints one)"
+            )
+        return RunLayout(root_dir=self.root_dir, run_id=self.run_id)
 
     @property
     def _build_root(self) -> Path:

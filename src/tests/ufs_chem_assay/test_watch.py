@@ -15,8 +15,10 @@ import yaml
 from pytest_mock import MockerFixture
 
 from cli.graph import NodeRole, NodeState, read_graph, write_graph
+from cli.layout import RunLayout
 from cli.main import main
 from cli.run_report import RunReport
+from cli.sessions import current_layout
 from jobs import JobLedger, SubmittedJob, read_ledger, write_ledger
 from logs import LOGGER_NAME
 from models.conventions import CONVENTIONS
@@ -103,7 +105,7 @@ def _fake_local_resume(
 
         assert isinstance(graph, TaskGraph)
         assert isinstance(node, GraphNode)
-        logs_dir = root_dir / "logs"
+        logs_dir = RunLayout(root_dir=root_dir, run_id=graph.run_id).logs_dir
         logs_dir.mkdir(parents=True, exist_ok=True)
         exit_file = logs_dir / f".{node.id}-{graph.run_id}.exit"
         rc = 0
@@ -266,7 +268,7 @@ def test_watch_chains_local_workers_with_subsecond_polling(
     assert graph is not None
     graph.dry_run = False
     now = datetime.now(UTC)
-    exit_file = rendered / "logs" / ".01-source-cece.exit"
+    exit_file = current_layout(rendered).logs_dir / ".01-source-cece.exit"
     node = graph.nodes["01-source-cece"]
     node.state = NodeState.RUNNING
     node.host = socket.gethostname()
@@ -299,11 +301,11 @@ def test_watch_clean_errors(
 ) -> None:
     mocker.patch("cli.scheduler.queue_states", return_value={})
     mocker.patch("cli.commands.watch.time.sleep")
-    # No effective config: `run` writes it.
+    # No task graph (so no run): `run` writes it.
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(tmp_path / "elsewhere") == 1
     assert "ufs-chem-assay run" in caplog.records[-1].getMessage()
-    assert CONVENTIONS.effective_config in caplog.records[-1].getMessage()
+    assert CONVENTIONS.task_graph in caplog.records[-1].getMessage()
     # A dry-run graph is refused with instructions to drop --dry-run.
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered) == 1
@@ -430,7 +432,7 @@ def test_report_reads_the_logs_and_writes_yaml(
     rows = report_rows(bilinear, failed=("test_nc_file_count",))
     write_outcomes(root, rows, [benchmark(bilinear, "100")])
     log = write_log(
-        rendered / "logs",
+        current_layout(rendered).logs_dir,
         "06-resume-cece-simple-maccity-20261105-073000.log",
         f"FAILED test_driver_combos.py::test_nc_file_count[{bilinear.name}] - "
         "AssertionError: 2 != 3\n",
@@ -494,7 +496,7 @@ def test_report_clean_errors(
 ) -> None:
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _report(tmp_path / "elsewhere") == 1
-    assert CONVENTIONS.effective_config in caplog.records[-1].getMessage()
+    assert CONVENTIONS.task_graph in caplog.records[-1].getMessage()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _report(rendered, "--session", "nope") == 1
     assert "nope" in caplog.records[-1].getMessage()

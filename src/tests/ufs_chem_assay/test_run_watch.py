@@ -15,9 +15,9 @@ from pytest_mock import MockerFixture
 import logs
 from cli.graph import NodeState, TaskGraph, read_graph, write_graph
 from cli.main import main
+from cli.sessions import current_layout
 from cli.stages import BUILD_OK_MARKER
 from logs import LOGGER_NAME
-from models.conventions import CONVENTIONS
 from tests.ufs_chem_assay.run_configs import REMOVE, TEMPLATES_DIR, run_config_file
 
 _CLI_LOGGER = f"{LOGGER_NAME}.cli"
@@ -189,7 +189,7 @@ def test_the_real_watch_lands_in_the_transcript_under_its_own_tag(
     code, _messages = _run(_daily(tmp_path, ["test"]), caplog, "--watch")
     assert code == 1
     assert logs.current_command() == "run"  # restored after the watch
-    (transcript,) = (tmp_path / "root" / "logs").glob("assay-run-*.log")
+    (transcript,) = current_layout(tmp_path / "root").logs_dir.glob("assay-run.log")
     lines = transcript.read_text().splitlines()
     assert any("[watch]" in line for line in lines)
     assert re.search(r"\[run\]: run: watch exit 1$", lines[-1])
@@ -252,7 +252,7 @@ def test_live_root_guard_reconciles_against_existing_effective_config(
     # 3. Effective run-config.yaml missing: falls back to incoming monetio
     # config, catches KeyError in live_running_nodes, and refuses cleanly.
     _seed_running_cece_build()
-    (root / "scripts" / CONVENTIONS.effective_config).unlink()
+    current_layout(root).effective_config.unlink()
     mocker.patch("cli.scheduler.queue_states", return_value={})
     mocker.patch("cli.scheduler.slurm_accounting", return_value=None)
     code, messages = _run(monetio_cfg, caplog, "--dry-run")

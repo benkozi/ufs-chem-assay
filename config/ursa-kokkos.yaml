@@ -8,7 +8,7 @@
 #   ufs-chem-assay watch --only tests  # drives the task graph and evaluates each test job
 #   ufs-chem-assay report --only tests
 # Each toolchain is its own build under <root_dir>/<toolchain>/ (checkouts, build directories, tests roots); its
-# scripts are <root_dir>/scripts/<NN>-<stage>-<application>-<toolchain>.sh (plus 02-build-*.sbatch and
+# scripts are <root_dir>/runs/<run id>/scripts/<NN>-<stage>-<application>-<toolchain>.sh (plus 02-build-*.sbatch and
 # 02-build-finish-cece-<toolchain>.sh). The CECE driver sessions are not part
 # of the standard run — the build here is Debug — and run against one toolchain's build when asked for:
 #   ufs-chem-assay run --config-file=config/ursa-kokkos.yaml --application cece --toolchain oneapi \

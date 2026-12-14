@@ -101,7 +101,7 @@ cd $ROOT/ufs-chem-assay
 uv run ufs-chem-assay run --config-file=config/ursa.yaml --dry-run --session gcafs-anthro
 ```
 
-`$ROOT/scripts/run-config.yaml` shows the effective configuration;
+`$ROOT/runs/<run id>/scripts/run-config.yaml` (the newest directory under `$ROOT/runs/`) shows the effective configuration;
 `05-harness-cece-gcafs-anthro.sh` exports
 `ASSAY_SBATCH_ARGS='-A epic -q debug -p u1-compute -N 1 -n 1 -c 1 --mem=0'`,
 `ASSAY_SRUN_ARGS='--ntasks=1 --cpu-bind=cores'`, `ASSAY_RUN_TIMEOUT_S=28800`

@@ -7,7 +7,7 @@
 #
 #   ops/assay-run.sh <run config yaml>   e.g. config/c7.local.yaml
 #
-# run writes its transcript, <root>/logs/assay-run-<YYYYmmdd-HHMMSS>.log; the
+# run writes its transcript, <root>/runs/<run id>/logs/assay-run.log; the
 # exit status is run's.
 set -euo pipefail
 

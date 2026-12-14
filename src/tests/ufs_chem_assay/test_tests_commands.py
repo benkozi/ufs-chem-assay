@@ -13,6 +13,7 @@ from applications.base import TestPlan
 from applications.cece.application import CeceApplication
 from benchmarks import SlurmAccounting, read_test_benchmarks_csv
 from cli.main import COMMANDS, Command, main
+from cli.sessions import current_layout
 from jobs import (
     JobRef,
     SlurmSubmissionError,
@@ -113,7 +114,10 @@ def test_submit_tests_submits_the_rendered_job_and_records_it(rendered: Path) ->
     # Everything comes from the effective config the run wrote: the job
     # script beside the stage script, the limit from tests.minutes, the
     # queue allowance from slurm.queue_wait_s.
-    assert ledger.job.script == rendered / "scripts" / "04-test-cece.sbatch"
+    assert (
+        ledger.job.script
+        == current_layout(rendered).scripts_dir / "04-test-cece.sbatch"
+    )
     assert ledger.job.timeout_s == 7 * 60
     assert ledger.job.queue_wait_s == 3600
     provenance = ledger.provenance
@@ -200,7 +204,7 @@ def test_submit_tests_clean_errors(
     assert "submit-tests is the slurm runtime's" in refused(local)
     # The job script is rendered by `run`; without it there is nothing to submit.
     ursa = _render(tmp_path / "ursa", mocker)
-    (ursa / "scripts" / "04-test-cece.sbatch").unlink()
+    (current_layout(ursa).scripts_dir / "04-test-cece.sbatch").unlink()
     assert "04-test-cece.sbatch does not exist" in refused(ursa)
     submit.assert_not_called()
 
@@ -344,7 +348,10 @@ def test_submit_tests_records_the_pass_marker_of_a_reportless_suite(
     ledger = read_test_ledger(root / "tests" / "kokkos-smoke")
     assert ledger.passed_marker == "SMOKE TEST PASSED"
     assert ledger.job is not None
-    assert ledger.job.script == root / "scripts" / "04-test-kokkos-smoke.sbatch"
+    assert (
+        ledger.job.script
+        == current_layout(root).scripts_dir / "04-test-kokkos-smoke.sbatch"
+    )
     # The project is the harness's own: no checkout commit, and no warning
     # about one.
     assert ledger.provenance.application_commit is None

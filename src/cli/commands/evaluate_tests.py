@@ -14,7 +14,7 @@ import apptests
 from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
 from applications.ufs_weather_model.evaluate import evaluate_wm_run
 from benchmarks import SlurmAccounting
-from cli.commands import Subparsers
+from cli.commands import Subparsers, add_run_id_argument
 from cli.run_config import HARNESS_ROOT
 from cli.selectors import one_build_config, one_toolchain_config, selected_applications
 from cli.sessions import load_effective, provenance_for_tests, tests_line
@@ -42,6 +42,7 @@ def register(subparsers: Subparsers, name: str) -> None:
         default=None,
         help="the run root `run` used (default: the harness checkout's parent directory)",
     )
+    add_run_id_argument(evaluate)
     evaluate.add_argument(
         "--application",
         required=True,
@@ -94,7 +95,9 @@ def handler(args: argparse.Namespace) -> int:
     ERROR line and exit 1."""
     root_dir = args.root_dir or HARNESS_ROOT.parent
     try:
-        config = one_toolchain_config(load_effective(root_dir), args.toolchain)
+        config = one_toolchain_config(
+            load_effective(root_dir, args.run_id), args.toolchain
+        )
         (app,) = selected_applications(config, [args.application])
         config = one_build_config(config, app, args.build)
         if not tests_enabled(config, app):

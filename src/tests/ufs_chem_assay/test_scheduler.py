@@ -25,6 +25,7 @@ from cli.graph import (
     read_graph,
     write_graph,
 )
+from cli.layout import GRAPH_RUN_ID_ENV
 from cli.run_config import ConcurrencySection, RunConfig
 from cli.scheduler import (
     cancel_graph,
@@ -136,7 +137,7 @@ def _graph(
 
 
 def _write_exec_script(root_dir: Path, name: str, body: str) -> Path:
-    scripts_dir = root_dir / "scripts"
+    scripts_dir = root_dir / "runs" / "RUN1" / "scripts"
     scripts_dir.mkdir(parents=True, exist_ok=True)
     path = scripts_dir / name
     path.write_text(f"#!/bin/bash\n{body}\n")
@@ -252,9 +253,12 @@ def _wait_for_exit_file(path: Path, timeout_s: float = 5.0) -> None:
 class TestLocalWorkers:
     def test_spawn_and_reap_passing_local_worker(self, tmp_path: Path) -> None:
         config = _make_config(tmp_path)
-        _write_exec_script(tmp_path, "01-source-cece.sh", "echo hello-from-worker")
+        # The worker knows its graph run: harness commands it calls take it.
+        _write_exec_script(
+            tmp_path, "01-source-cece.sh", f"echo hello-from-${GRAPH_RUN_ID_ENV}"
+        )
         # Stale exit file must be unlinked on spawn.
-        stale = tmp_path / "logs" / ".01-source-cece-RUN1.exit"
+        stale = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece-RUN1.exit"
         stale.parent.mkdir(parents=True, exist_ok=True)
         stale.write_text("99\n")
 
@@ -285,7 +289,7 @@ class TestLocalWorkers:
         assert not stale.exists()
         log_lines = node.log.read_text().splitlines()
         assert log_lines[0].startswith("# ufs-chem-assay ")
-        assert "hello-from-worker" in log_lines
+        assert "hello-from-RUN1" in log_lines
 
     def test_spawn_and_reap_failing_local_worker(self, tmp_path: Path) -> None:
         config = _make_config(tmp_path)
@@ -305,7 +309,7 @@ class TestLocalWorkers:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         config = _make_config(tmp_path)
-        exit_file = tmp_path / "logs" / ".01-source-cece-RUN1.exit"
+        exit_file = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece-RUN1.exit"
         node = _node(
             "01-source-cece",
             state=NodeState.RUNNING,
@@ -333,7 +337,7 @@ class TestLocalWorkers:
     ) -> None:
         """Review Focus #2: if os.kill raises ProcessLookupError, re-check exit_file once."""
         config = _make_config(tmp_path)
-        exit_file = tmp_path / "logs" / ".01-source-cece-RUN1.exit"
+        exit_file = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece-RUN1.exit"
         exit_file.parent.mkdir(parents=True, exist_ok=True)
         node = _node(
             "01-source-cece",
@@ -362,7 +366,7 @@ class TestLocalWorkers:
     ) -> None:
         config = _make_config(tmp_path)
         host = socket.gethostname()
-        exit_file = tmp_path / "logs" / ".01-source-cece-RUN1.exit"
+        exit_file = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece-RUN1.exit"
         node = _node(
             "01-source-cece",
             state=NodeState.RUNNING,
@@ -435,7 +439,7 @@ class TestLocalWorkers:
     ) -> None:
         """Review Focus #1: never call os.kill for a PID launched on another host."""
         config = _make_config(tmp_path)
-        exit_file = tmp_path / "logs" / ".01-source-cece-RUN1.exit"
+        exit_file = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece-RUN1.exit"
         node = _node(
             "01-source-cece",
             state=NodeState.RUNNING,
@@ -470,7 +474,7 @@ class TestLocalWorkers:
 
         # 1. rc == 0 and ledger evaluated with exit_status == 0 -> PASSED
         _make_job_ledger(sroot, [], evaluated_at=T0, exit_status=0)
-        ef1 = tmp_path / "logs" / ".resume1.exit"
+        ef1 = tmp_path / "runs" / "RUN1" / "logs" / ".resume1.exit"
         ef1.parent.mkdir(parents=True, exist_ok=True)
         ef1.write_text("0\n")
         n1 = _node(
@@ -489,7 +493,7 @@ class TestLocalWorkers:
 
         # 2. rc == 0 but ledger evaluated with nonzero exit_status -> FAILED
         _make_job_ledger(sroot, [], evaluated_at=T0, exit_status=3)
-        ef2 = tmp_path / "logs" / ".resume2.exit"
+        ef2 = tmp_path / "runs" / "RUN1" / "logs" / ".resume2.exit"
         ef2.write_text("0\n")
         n2 = _node(
             "06-resume-cece",
@@ -507,7 +511,7 @@ class TestLocalWorkers:
 
         # 3. rc == 0 but ledger missing (ValueError) -> FAILED with exit_status 1
         (sroot / "jobs.yaml").unlink()
-        ef3 = tmp_path / "logs" / ".resume3.exit"
+        ef3 = tmp_path / "runs" / "RUN1" / "logs" / ".resume3.exit"
         ef3.write_text("0\n")
         n3 = _node(
             "06-resume-cece",
@@ -524,7 +528,7 @@ class TestLocalWorkers:
         assert n3.exit_status == 1
 
         # 4. rc == 5 and ledger missing -> FAILED with exit_status 5
-        ef4 = tmp_path / "logs" / ".resume4.exit"
+        ef4 = tmp_path / "runs" / "RUN1" / "logs" / ".resume4.exit"
         ef4.write_text("5\n")
         n4 = _node(
             "06-resume-cece",
@@ -835,7 +839,7 @@ class TestSlurmPollingAndJudging:
         sroot = session_root(config, app, resolved)
 
         # 1. Phase A fails (rc != 0) -> FAILED
-        ef_fail = tmp_path / "logs" / ".h-fail.exit"
+        ef_fail = tmp_path / "runs" / "RUN1" / "logs" / ".h-fail.exit"
         ef_fail.parent.mkdir(parents=True, exist_ok=True)
         ef_fail.write_text("2\n")
         h_fail = _node(
@@ -858,7 +862,7 @@ class TestSlurmPollingAndJudging:
 
         # 2. Phase A succeeds with empty ledger.jobs -> PASSED immediately
         _make_job_ledger(sroot, [])
-        ef_empty = tmp_path / "logs" / ".h-empty.exit"
+        ef_empty = tmp_path / "runs" / "RUN1" / "logs" / ".h-empty.exit"
         ef_empty.write_text("0\n")
         h_empty = _node(
             "05-harness-cece",
@@ -892,7 +896,7 @@ class TestSlurmPollingAndJudging:
                 )
             ],
         )
-        ef_ok = tmp_path / "logs" / ".h-ok.exit"
+        ef_ok = tmp_path / "runs" / "RUN1" / "logs" / ".h-ok.exit"
         ef_ok.write_text("0\n")
         h_ok = _node(
             "05-harness-cece",
@@ -1080,7 +1084,10 @@ class TestStartReadyNodesAndConcurrency:
         assert b1.state is NodeState.RUNNING
         assert b1.job_id == "501"
         assert b1.cluster == "c6"
-        assert b1.log == tmp_path / "logs" / "02-build-cece-oneapi-501.log"
+        assert (
+            b1.log
+            == tmp_path / "runs" / "RUN1" / "logs" / "02-build-cece-oneapi-501.log"
+        )
         assert b2.state is NodeState.PENDING  # QOS debug capped at 1
 
         # Now b1 passes, b2 tries to submit and gets SlurmSubmissionError -> child BLOCKED
@@ -1097,7 +1104,14 @@ class TestStartReadyNodesAndConcurrency:
         assert graph.nodes[b2.id].state is NodeState.FAILED
         assert b2.exit_status == 2
         assert b2.detail == "QOS limit"
-        assert b2.log == tmp_path / "logs" / "02-build-cece-gnu-submit-error.log"
+        assert (
+            b2.log
+            == tmp_path
+            / "runs"
+            / "RUN1"
+            / "logs"
+            / "02-build-cece-gnu-submit-error.log"
+        )
         assert b2.log.read_text().strip() == "QOS limit"
         assert child.state is NodeState.BLOCKED
         assert child.blocked_by == "02-build-cece-gnu"
@@ -1300,14 +1314,14 @@ class TestLiveHelpersAndCancel:
             state=NodeState.RUNNING,
             host=socket.gethostname(),
             pid=os.getpid(),
-            exit_file=tmp_path / "logs" / ".none.exit",
+            exit_file=tmp_path / "runs" / "RUN1" / "logs" / ".none.exit",
         )
         n_other = _node(
             "n-other",
             state=NodeState.RUNNING,
             host="other-host",
             pid=1234,
-            exit_file=tmp_path / "logs" / ".none2.exit",
+            exit_file=tmp_path / "runs" / "RUN1" / "logs" / ".none2.exit",
         )
         n_pending = _node("n-pending", state=NodeState.PENDING)
         graph = _graph([n_here, n_other, n_pending])
@@ -1360,21 +1374,21 @@ class TestLiveHelpersAndCancel:
             state=NodeState.RUNNING,
             host=socket.gethostname(),
             pid=44444,
-            exit_file=tmp_path / "logs" / ".here.exit",
+            exit_file=tmp_path / "runs" / "RUN1" / "logs" / ".here.exit",
         )
         n_local_dead = _node(
             "01-source-dead",
             state=NodeState.RUNNING,
             host=socket.gethostname(),
             pid=55555,
-            exit_file=tmp_path / "logs" / ".dead.exit",
+            exit_file=tmp_path / "runs" / "RUN1" / "logs" / ".dead.exit",
         )
         n_local_remote = _node(
             "01-source-remote",
             state=NodeState.RUNNING,
             host="remote-node",
             pid=66666,
-            exit_file=tmp_path / "logs" / ".remote.exit",
+            exit_file=tmp_path / "runs" / "RUN1" / "logs" / ".remote.exit",
         )
         n_child = _node("06-resume-cece", needs=["05-harness-cece"])
         graph = _graph(

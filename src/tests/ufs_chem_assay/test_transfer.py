@@ -111,12 +111,17 @@ def test_the_evidence_is_copied_with_the_report(
     # One payload, and nothing else in the transfer directory.
     assert sorted(p.name for p in (tmp_path / "transfer").iterdir()) == ["assay-x.zip"]
     files = _members(archive)
-    assert "scripts/run-config.yaml" in files
     assert "graph.json" in files
+    # The run's own directory: its effective config, scripts, transcript and
+    # its copy of the graph.
+    run = r"runs/[0-9A-Z]{26}"
+    assert any(re.fullmatch(rf"{run}/scripts/run-config\.yaml", f) for f in files)
+    assert any(re.fullmatch(rf"{run}/graph\.json", f) for f in files)
     assert any(
-        re.fullmatch(r"scripts/\d\d-build-catchem-oneapi-compute\.sh", f) for f in files
+        re.fullmatch(rf"{run}/scripts/\d\d-build-catchem-oneapi-compute\.sh", f)
+        for f in files
     )
-    assert any(re.fullmatch(r"logs/assay-run-\d{8}-\d{6}\.log", f) for f in files)
+    assert any(re.fullmatch(rf"{run}/logs/assay-run\.log", f) for f in files)
     assert "oneapi/tests/catchem/compute/tests.out" in files
     assert "cmake/oneapi/CATChem/build-compute/CMakeCache.txt" in files
     assert not any(f.endswith("src.F90") for f in files)

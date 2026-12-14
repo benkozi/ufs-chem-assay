@@ -1064,14 +1064,14 @@ def test_compute_build_renders_sbatch_job_and_wrapper(tmp_path: Path) -> None:
     # The .sh script is a thin manual-submission wrapper.
     wrapper = script.text.splitlines()
     assert wrapper[_BODY:] == [
-        f"mkdir -p {clone} {_URSA_ROOT}/logs",
-        f"sbatch --parsable {_URSA_ROOT}/scripts/02-build-cece.sbatch",
+        f"mkdir -p {clone} {_URSA_ROOT}/runs/RUN1/logs",
+        f"sbatch --parsable {_URSA_ROOT}/runs/RUN1/scripts/02-build-cece.sbatch",
     ]
     # The .sbatch attachment holds the pure compute-node build without srun.
     job = script.attachments[".sbatch"].splitlines()
     for directive in (
         "#SBATCH --job-name=ufs-chem-assay-build-cece",
-        f"#SBATCH --output={_URSA_ROOT}/logs/02-build-cece-%j.log",
+        f"#SBATCH --output={_URSA_ROOT}/runs/RUN1/logs/02-build-cece-%j.log",
         f"#SBATCH --chdir={clone}",
         "#SBATCH --time=10",
         "#SBATCH -A epic",
@@ -1405,7 +1405,7 @@ def test_slurm_test_stage_guards_then_submits_through_the_harness(
     # environment, from the harness checkout — as the data stage calls fetch.
     assert lines[-1] == (
         "uv run --no-sync ufs-chem-assay submit-tests "
-        f"--root-dir {config.root_dir} --application cece"
+        f"--root-dir {config.root_dir} --application cece --run-id RUN1"
     )
     assert lines[-2] == f"cd {HARNESS_ROOT}"
     assert lines.index("module purge") + 1 == lines.index("unset PYTHONPATH")
@@ -1519,7 +1519,7 @@ def test_native_test_stage_runs_ctest_in_place_and_records_it(tmp_path: Path) ->
     assert run < lines.index("unset PYTHONPATH") < lines.index(f"cd {HARNESS_ROOT}")
     assert lines[-2] == (
         "uv run --no-sync ufs-chem-assay evaluate-tests "
-        f'--root-dir {config.root_dir} --application cece --exit-status "$status"'
+        f'--root-dir {config.root_dir} --application cece --run-id RUN1 --exit-status "$status"'
     )
     assert lines[-1] == 'exit "$status"'
     assert "sbatch" not in script.text

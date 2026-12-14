@@ -41,11 +41,12 @@ uv run ufs-chem-assay run --config-file=config/ursa-wm.yaml \
   --stage source --stage build --stage test --dry-run
 uv run ufs-chem-assay run --config-file=config/ursa-wm.yaml \
   --application wm-tree --toolchain all --stage build --dry-run
-ls $ROOT/scripts
+ls $ROOT/runs/*/scripts
 ```
 
-A dry run writes the scripts and `$ROOT/graph.json`, and executes
-nothing. Per toolchain: `00-modulefiles-oneapi.sh` (the weather model's
+A dry run writes the scripts under its own run directory,
+`$ROOT/runs/<run id>/scripts/` (one per `run`), and `$ROOT/graph.json`,
+and executes nothing. Per toolchain: `00-modulefiles-oneapi.sh` (the weather model's
 modulefiles), `01-source-cece-oneapi.sh` and
 `01-source-catchem-oneapi.sh` (the clone and fetch script),
 `02-build-cece-oneapi.sh` (and its compute job

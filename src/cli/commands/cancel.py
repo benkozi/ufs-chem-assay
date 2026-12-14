@@ -59,13 +59,13 @@ def register(subparsers: Subparsers, name: str) -> None:
 def _cancel_root(root_dir: Path, *, dry_run: bool) -> int:
     resolved = root_dir.resolve()
     try:
-        config = load_effective(resolved)
         graph = read_graph(resolved)
+        if graph is None:
+            logger.info("%s: no task graph; nothing to cancel", resolved)
+            return 0
+        config = load_effective(resolved, graph.run_id)
     except ValueError as exc:
         logger.info("%s; nothing to cancel", exc)
-        return 0
-    if graph is None:
-        logger.info("%s: no task graph; nothing to cancel", resolved)
         return 0
     slurm_ids, local_ids = cancel_graph(resolved, config, graph, dry_run=dry_run)
     if not slurm_ids and not local_ids:

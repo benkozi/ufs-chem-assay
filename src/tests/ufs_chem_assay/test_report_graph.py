@@ -32,6 +32,7 @@ from cli.run_report import (
     summarize_stage,
     summarize_tests,
 )
+from cli.sessions import current_layout
 from jobs import TestProvenance
 from logs import LOGGER_NAME
 from platforms import Platform, Runtime
@@ -543,7 +544,7 @@ def test_report_shows_modulefiles_and_blocked_downstream_from_graph(
     )
     graph = read_graph(root)
     assert isinstance(graph, TaskGraph)
-    log = root / "logs" / "00-modulefiles-oneapi.log"
+    log = current_layout(root).logs_dir / "00-modulefiles-oneapi.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("git fetch failed\n")
     mod = graph.nodes["00-modulefiles-oneapi"]
@@ -625,10 +626,11 @@ def test_report_includes_previous_nodes_for_started_and_handles_missing_graph(
     header = _messages(caplog)[0]
     assert "2 session(s), 1 test run(s)" in header
 
-    # Without graph.json at all, `report` still works (0 stages).
+    # Without graph.json there is no current run to report: `report` names
+    # the command that writes it.
     (root / "graph.json").unlink()
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(["report", f"--root-dir={root}"])
-    assert code == 0
-    assert _messages(caplog)[0].startswith("report: 0 session(s) under ")
+    assert code == 1
+    assert "graph.json does not exist" in _messages(caplog)[-1]

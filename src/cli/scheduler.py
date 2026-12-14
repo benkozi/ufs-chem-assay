@@ -31,6 +31,7 @@ from cli.graph import (
     TaskGraph,
     write_graph,
 )
+from cli.layout import GRAPH_RUN_ID_ENV, RunLayout
 from cli.run_config import RunConfig
 from cli.sessions import job_script_for_tests, provenance_for_tests, session_root
 from cli.shell import log_header, log_path
@@ -381,9 +382,9 @@ def reconcile_graph(
 def _spawn_local_worker(
     root_dir: Path, graph: TaskGraph, node: GraphNode, clock: Clock
 ) -> None:
-    scripts_dir = root_dir / "scripts"
-    logs_dir = root_dir / "logs"
-    script_path = scripts_dir / node.script
+    layout = RunLayout(root_dir=root_dir, run_id=graph.run_id)
+    logs_dir = layout.logs_dir
+    script_path = layout.scripts_dir / node.script
     log_file = log_path(logs_dir, node.id)
     exit_file = logs_dir / f".{node.id}-{graph.run_id}.exit"
     exit_file.unlink(missing_ok=True)
@@ -400,6 +401,7 @@ def _spawn_local_worker(
                 str(exit_file),
             ],
             start_new_session=True,
+            env={**os.environ, GRAPH_RUN_ID_ENV: graph.run_id},
             stdin=subprocess.DEVNULL,
             stdout=log_handle,
             stderr=subprocess.STDOUT,
@@ -461,8 +463,9 @@ def _active_counts(
 def _start_slurm_build(
     root_dir: Path, config: RunConfig, node: GraphNode, clock: Clock
 ) -> bool:
-    scripts_dir = root_dir / "scripts"
-    logs_dir = root_dir / "logs"
+    layout = RunLayout(root_dir=root_dir, run_id=node.run_id)
+    scripts_dir = layout.scripts_dir
+    logs_dir = layout.logs_dir
     variant, app = _variant_and_app(config, node)
     section = variant.applications[app.name]
     checkout = variant.checkout_dir(app)
@@ -493,7 +496,7 @@ def _start_slurm_build(
 def _start_slurm_test(
     root_dir: Path, config: RunConfig, node: GraphNode, clock: Clock
 ) -> bool:
-    scripts_dir = root_dir / "scripts"
+    scripts_dir = RunLayout(root_dir=root_dir, run_id=node.run_id).scripts_dir
     variant, app = _variant_and_app(config, node)
     section = variant.applications[app.name]
     checkout = variant.checkout_dir(app)

@@ -14,3 +14,18 @@ if TYPE_CHECKING:
 # argparse's subparsers action: what `register` adds a parser to (a string
 # alias: the class is generic for the type checker only).
 Subparsers: TypeAlias = "argparse._SubParsersAction[argparse.ArgumentParser]"
+
+
+def add_run_id_argument(parser: argparse.ArgumentParser) -> None:
+    """`--run-id`: the graph run whose effective config a command reads. A
+    rendered stage script passes its own run's; without it, the run
+    <root_dir>/graph.json names."""
+    parser.add_argument(
+        "--run-id",
+        default=None,
+        metavar="ULID",
+        help=(
+            "the graph run whose effective config to read (the rendered stage "
+            "passes its own); default: the run <root_dir>/graph.json names"
+        ),
+    )

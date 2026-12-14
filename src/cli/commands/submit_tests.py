@@ -8,7 +8,7 @@ import argparse
 from pathlib import Path
 
 import apptests
-from cli.commands import Subparsers
+from cli.commands import Subparsers, add_run_id_argument
 from cli.run_config import HARNESS_ROOT
 from cli.selectors import one_build_config, one_toolchain_config, selected_applications
 from cli.sessions import job_script_for_tests, load_effective, provenance_for_tests
@@ -36,6 +36,7 @@ def register(subparsers: Subparsers, name: str) -> None:
         default=None,
         help="the run root `run` used (default: the harness checkout's parent directory)",
     )
+    add_run_id_argument(submit)
     submit.add_argument(
         "--application",
         required=True,
@@ -78,7 +79,9 @@ def handler(args: argparse.Namespace) -> int:
     exit 1; nothing is submitted then."""
     root_dir = args.root_dir or HARNESS_ROOT.parent
     try:
-        config = one_toolchain_config(load_effective(root_dir), args.toolchain)
+        config = one_toolchain_config(
+            load_effective(root_dir, args.run_id), args.toolchain
+        )
         (app,) = selected_applications(config, [args.application])
         config = one_build_config(config, app, args.build)
         if not tests_enabled(config, app):
@@ -93,7 +96,7 @@ def handler(args: argparse.Namespace) -> int:
             )
         section = config.applications[app.name]
         script = job_script_for_tests(
-            root_dir / "scripts", app, config.toolchain, section.build_name
+            config.layout.scripts_dir, app, config.toolchain, section.build_name
         )
         if not script.is_file():
             raise ValueError(

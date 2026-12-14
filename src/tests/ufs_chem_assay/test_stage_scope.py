@@ -16,6 +16,7 @@ from pytest_mock import MockerFixture
 import apptests
 from cli.graph import NodeState, read_graph, write_graph
 from cli.main import main
+from cli.sessions import current_layout
 from jobs import TestProvenance
 from logs import LOGGER_NAME
 from platforms import Platform, Runtime
@@ -93,7 +94,7 @@ def _watch(
 
 
 def _effective(root: Path) -> dict[str, object]:
-    data = yaml.safe_load((root / "scripts" / "run-config.yaml").read_text())
+    data = yaml.safe_load(current_layout(root).effective_config.read_text())
     assert isinstance(data, dict)
     return data
 

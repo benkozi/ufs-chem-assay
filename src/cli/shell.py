@@ -1,5 +1,5 @@
 """Writing rendered scripts and naming/heading their timestamped logs under
-<root>/logs/, whose first line names the command that ran them."""
+<root>/runs/<run id>/logs/, whose first line names the command that ran them."""
 
 from __future__ import annotations
 

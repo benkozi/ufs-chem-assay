@@ -2,7 +2,7 @@
 harness and resume stages — rendered from a RunConfig.
 
 The scripts are the deliverable as much as their execution: they are written
-under <root_dir>/scripts/ for review, `--dry-run` stops after rendering, and
+under <root_dir>/runs/<run id>/scripts/ for review, `--dry-run` stops after rendering, and
 the Ursa runbook (docs/ursa-runbook.md) is the same commands by hand — when
 one changes, the other does. Every stage runs where the CLI runs; under the
 slurm runtime the harness stage's pytest session submits every driver job
@@ -840,6 +840,10 @@ def _test(
     stem = CONVENTIONS.tests_stem
     runtime = config.runtime
     selection = f"--root-dir {q(config.root_dir)} --application {q(app.name)}"
+    if config.run_id is not None:
+        # The harness command reads this run's effective config, whatever
+        # run graph.json names by the time it runs.
+        selection += f" --run-id {q(config.run_id)}"
     if config.toolchain is not None:
         selection += f" --toolchain {q(config.toolchain)}"
     if section.build_name is not None:
@@ -969,8 +973,9 @@ def _build(
     assert config.slurm is not None, "slurm runtime needs a slurm: section"
     cpus = section.build_jobs if isinstance(section, CMakeRunSection) else 1
     stem = f"{SCRIPT_INDEX[Stage.BUILD]:02d}-{name}"
-    logs_dir = config.root_dir / "logs"
-    scripts_dir = config.root_dir / "scripts"
+    layout = config.layout
+    logs_dir = layout.logs_dir
+    scripts_dir = layout.scripts_dir
     checkout = config.checkout_dir(app)
     job = render_job_script(
         job_name="-".join(

@@ -7,7 +7,7 @@
 #   ufs-chem-assay watch --only tests  # drives the task graph and evaluates each test job
 #   ufs-chem-assay report --only tests
 # Everything is under <root_dir>/oneapi/ (checkouts, build directories, tests roots); the scripts are
-# <root_dir>/scripts/<NN>-<stage>-<application>-oneapi[-<build>].sh (plus 02-build-*.sbatch and
+# <root_dir>/runs/<run id>/scripts/<NN>-<stage>-<application>-oneapi[-<build>].sh (plus 02-build-*.sbatch and
 # 02-build-finish-cece-oneapi.sh) and the DAG lives in <root_dir>/graph.json. Single-node jobs are moved to the
 # batch-shared partition by the scheduler ("Single node Jobs are redirected"): the compute build jobs and the test
 # jobs are one node each, so that message is expected.

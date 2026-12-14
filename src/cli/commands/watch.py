@@ -39,6 +39,7 @@ from cli.sessions import (
     harness_node,
     lane_outcomes,
     load_effective,
+    session_logs_dir,
     session_root,
     stage_summaries,
 )
@@ -231,7 +232,6 @@ def _wait_tick(interval: int, graph: TaskGraph) -> None:
 def _build_report(
     root_dir: Path, config: RunConfig, graph: TaskGraph, targets: set[str]
 ) -> RunReport:
-    logs_dir = root_dir / "logs"
     nodes = all_nodes(graph)
     target_nodes = [node for node_id, node in graph.nodes.items() if node_id in targets]
 
@@ -270,7 +270,13 @@ def _build_report(
                         application=node.application,
                         session=node.session,
                         toolchain=node.toolchain,
-                        logs_dir=logs_dir,
+                        logs_dir=session_logs_dir(
+                            root_dir,
+                            graph,
+                            node.toolchain,
+                            node.application,
+                            node.session,
+                        ),
                         node=harness_node(
                             graph, node.toolchain, node.application, node.session
                         ),
@@ -309,13 +315,13 @@ def handler(args: argparse.Namespace) -> int:
     a terminal state, then render the run report."""
     root_dir = args.root_dir or HARNESS_ROOT.parent
     try:
-        config = load_effective(root_dir)
         graph = read_graph(root_dir)
         if graph is None:
             raise ValueError(
                 f"{root_dir}: no task graph (graph.json); "
                 "run `ufs-chem-assay run` first"
             )
+        config = load_effective(root_dir)
         if graph.dry_run:
             raise ValueError(
                 f"{root_dir}: task graph was written with --dry-run; "

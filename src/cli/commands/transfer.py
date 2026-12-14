@@ -18,6 +18,7 @@ from applications.registry import get_application
 from cli.commands import Subparsers
 from cli.commands.report import report_to
 from cli.run_config import RunConfig
+from cli.sessions import current_layout
 from logs import get_logger
 from models.conventions import CONVENTIONS
 from transfer.destinations import DeliveryError, DeliveryOutcome, Destination
@@ -140,10 +141,16 @@ def handler(args: argparse.Namespace) -> int:
     if destinations is None:
         return 1
     root = config.root_dir
-    if not (root / "scripts" / CONVENTIONS.effective_config).is_file():
+    try:
+        effective = current_layout(root).effective_config
+    except ValueError:
+        effective = None
+    if effective is None or not effective.is_file():
         logger.error(
-            "transfer: nothing to transfer: %s holds no run (no scripts/%s)",
+            "transfer: nothing to transfer: %s holds no run (no %s naming a "
+            "run with its %s)",
             root,
+            CONVENTIONS.task_graph,
             CONVENTIONS.effective_config,
         )
         return 1

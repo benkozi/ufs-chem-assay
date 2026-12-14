@@ -1,7 +1,7 @@
 """Which harness command wrote a log: every harness log line carries the
 command in brackets (`ufs-chem-assay.cli [watch]: ...`, `[pytest]` for the
 pytest session), and every stage log `run` or `watch` writes under
-<root>/logs starts with a header line naming the command, the script, the
+<root>/runs/<run id>/logs starts with a header line naming the command, the script, the
 run and the harness."""
 
 import logging

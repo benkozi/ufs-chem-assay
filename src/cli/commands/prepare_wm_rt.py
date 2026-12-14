@@ -15,7 +15,7 @@ from applications.ufs_weather_model.rt_conf import (
     generate_rt_conf,
     write_rt_conf_and_wrappers,
 )
-from cli.commands import Subparsers
+from cli.commands import Subparsers, add_run_id_argument
 from cli.run_config import HARNESS_ROOT
 from cli.selectors import one_build_config, one_toolchain_config, selected_applications
 from cli.sessions import load_effective
@@ -38,6 +38,7 @@ def register(subparsers: Subparsers, name: str) -> None:
         default=None,
         help="the run root `run` used (default: the harness checkout's parent directory)",
     )
+    add_run_id_argument(prepare)
     prepare.add_argument(
         "--application",
         required=True,
@@ -61,7 +62,7 @@ def register(subparsers: Subparsers, name: str) -> None:
 def handler(args: argparse.Namespace) -> int:
     root_dir = HARNESS_ROOT.parent if args.root_dir is None else args.root_dir.resolve()
     try:
-        config = load_effective(root_dir)
+        config = load_effective(root_dir, args.run_id)
         (app,) = selected_applications(config, [args.application])
         tc_config = one_toolchain_config(config, args.toolchain)
         variant = one_build_config(tc_config, app, args.build)

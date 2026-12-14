@@ -324,7 +324,7 @@ def test_test_stage_is_one_single_rank_ctest_job(
     assert script.name == "test-catchem"
     assert script.text.splitlines()[-1] == (
         f"uv run --no-sync ufs-chem-assay submit-tests --root-dir {_ROOT} "
-        "--application catchem"
+        "--application catchem --run-id RUN1"
     )
     job = script.attachments[".sbatch"].splitlines()
     assert "#SBATCH --job-name=ufs-chem-assay-tests-catchem" in job

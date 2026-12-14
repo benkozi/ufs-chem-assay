@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from applications.base import Stage
 from applications.registry import get_application
 from platforms import Runtime
+from tests.ufs_chem_assay.run_configs import write_effective
 
 SAMPLE_RT_CONF = """\
 # Sample rt.conf excerpt
@@ -280,9 +281,7 @@ def test_prepare_wm_rt_subcommand_writes_rt_conf_and_wrappers(tmp_path: Path) ->
         },
     )
     config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
-    scripts_dir = tmp_path / "scripts"
-    scripts_dir.mkdir(parents=True, exist_ok=True)
-    config.to_yaml(scripts_dir / "run-config.yaml")
+    write_effective(tmp_path, config)
 
     checkout = tmp_path / "oneapi" / "ufs-weather-model"
     (checkout / "tests" / "tests").mkdir(parents=True)
@@ -496,8 +495,7 @@ def test_prepare_wm_rt_rejects_unrecognized_toolchain_compiler(
     cfg_path = tmp_path / "wm-custom-tc.yaml"
     cfg_path.write_text(yaml.safe_dump(data, sort_keys=False))
     config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
-    (tmp_path / "scripts").mkdir(parents=True, exist_ok=True)
-    config.to_yaml(tmp_path / "scripts" / "run-config.yaml")
+    write_effective(tmp_path, config)
 
     checkout = tmp_path / "oneapi-dev" / "ufs-weather-model"
     (checkout / "tests" / "tests").mkdir(parents=True)
@@ -606,8 +604,7 @@ def _prepared_root(tmp_path: Path, **wm_overrides: object) -> Path:
     config = RunConfig.from_yaml(
         _wm_run_config(tmp_path, **wm_overrides), resolve_application=get_application
     )
-    (tmp_path / "scripts").mkdir(parents=True, exist_ok=True)
-    config.to_yaml(tmp_path / "scripts" / "run-config.yaml")
+    write_effective(tmp_path, config)
     checkout = tmp_path / "oneapi" / "ufs-weather-model"
     (checkout / "tests" / "tests").mkdir(parents=True)
     (checkout / "tests" / "rt.conf").write_text(SAMPLE_RT_CONF)
@@ -638,7 +635,7 @@ def test_prepare_wm_rt_needs_a_run_in_the_root(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     assert _prepare(tmp_path, caplog, "ufs-weather-model") == 1
-    assert "run-config.yaml" in caplog.text
+    assert "graph.json does not exist" in caplog.text
 
 
 def test_prepare_wm_rt_refuses_another_application(
@@ -651,8 +648,7 @@ def test_prepare_wm_rt_refuses_another_application(
         run_config_file(tmp_path, "gaea-c7.yaml", root_dir=tmp_path),
         resolve_application=get_application,
     )
-    (tmp_path / "scripts").mkdir()
-    config.to_yaml(tmp_path / "scripts" / "run-config.yaml")
+    write_effective(tmp_path, config)
     assert _prepare(tmp_path, caplog, "catchem", "--build", "compute") == 1
     assert "catchem is not a ufs-weather-model application" in caplog.text
 

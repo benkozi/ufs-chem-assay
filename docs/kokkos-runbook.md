@@ -61,8 +61,9 @@ cd $ROOT/ufs-chem-assay
 KOKKOS=(--config-file=config/ursa-kokkos.yaml --application all --toolchain all
         --stage source --stage build --stage test)
 uv run ufs-chem-assay run "${KOKKOS[@]}" --dry-run
-ls $ROOT/scripts/
-less $ROOT/scripts/02-build-cece-oneapi.sh $ROOT/scripts/04-test-cece-gnu.sbatch
+RUN=$(ls -d $ROOT/runs/* | tail -1)   # the newest run (ULIDs sort by time)
+ls $RUN/scripts/
+less $RUN/scripts/02-build-cece-oneapi.sh $RUN/scripts/04-test-cece-gnu.sbatch
 ```
 
 A dry run writes every script of every toolchain and executes nothing.
@@ -170,7 +171,7 @@ cmake --build $ROOT/oneapi/CECE/build --target all --parallel 8
 
 # the tests (the rendered job script; or, inside an allocation with the
 # modules loaded: cd $ROOT/oneapi/CECE && ctest --test-dir build --output-on-failure)
-sbatch $ROOT/scripts/04-test-cece-oneapi.sbatch
+sbatch $RUN/scripts/04-test-cece-oneapi.sbatch
 ```
 
 A job submitted with `sbatch` by hand is not recorded in `tests.yaml`,
@@ -290,7 +291,7 @@ build on C7, count the `YAML::` symbols the environment's ESMF exports
 For the everyday loop, a personal run config extending
 `config/gaea-c7.yaml` names the root, the selection and the transfer
 directory; `ops/assay-run.sh <run config>` runs it and then `watch`, with a
-transcript in `<root>/logs`, and `ops/assay-transfer.sh <run config>`
+transcript in `<root>/runs/<run id>/logs`, and `ops/assay-transfer.sh <run config>`
 sends the root's logs, records and report to the transfer repo
 (`ops/assay` keeps uv's cache and Pythons in the checkout's `.uv/`; see
 `ops/README.md` and `ops/c7-runbook.md`).

@@ -115,8 +115,28 @@ class Conventions(StrictModel):
         "graph.json",
         description=(
             "Written at <root_dir>/graph.json by `run`: the persisted DAG task "
-            "graph and node outcomes"
+            "graph and node outcomes of the current run, copied into the run's "
+            "own directory on every write"
         ),
+    )
+    runs_dirname: str = Field(
+        "runs",
+        description=(
+            "The directory under <root_dir> holding one directory per graph "
+            "run, named by its ULID: everything the run produces as evidence"
+        ),
+    )
+    logs_dirname: str = Field(
+        "logs",
+        description="A graph run's stage logs and transcript, under its run directory",
+    )
+    scripts_dirname: str = Field(
+        "scripts",
+        description="A graph run's rendered stage scripts and effective config, under its run directory",
+    )
+    run_transcript: str = Field(
+        "assay-run.log",
+        description="The `run` transcript, one per graph run, in the run's logs directory",
     )
 
     # ── transfers ────────────────────────────────────────────────────────

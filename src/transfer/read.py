@@ -5,7 +5,8 @@ own records (`report --transfer`).
 
 Every path a payload's records hold is the remote root's: a stage's log, a
 test run's output and junit report. Each is read by its name where the
-payload keeps it (logs/, the tests root), never where the record says.
+payload keeps it (runs/<run id>/logs/, the tests root), never where the
+record says.
 The payload's run config is read as plain YAML and never validated: a
 payload outlives the harness version that wrote it.
 """
@@ -25,6 +26,7 @@ from pydantic import Field
 from apptests import JunitCase, captured_lines, junit_details
 from benchmarks import TestBenchmarkRow, read_test_benchmarks_csv
 from cli.graph import GraphNode, NodeRole, TaskGraph, read_graph
+from cli.layout import RunLayout
 from cli.run_report import (
     Issue,
     RunReport,
@@ -70,13 +72,26 @@ def opened(payload: Path) -> Iterator[tuple[Path, str]]:
 
 
 def _checked(transfer: Path, label: str) -> tuple[Path, str]:
-    if not (transfer / "scripts" / CONVENTIONS.effective_config).is_file():
+    if _effective_config(transfer) is None:
         raise ValueError(
-            f"{label} is not a transfer directory (no scripts/"
-            f"{CONVENTIONS.effective_config}): pass the payload "
-            "`ufs-chem-assay transfer` wrote, or the directory it unzips to"
+            f"{label} is not a transfer directory (no {CONVENTIONS.task_graph} "
+            f"naming a run with its {CONVENTIONS.effective_config}): pass the "
+            "payload `ufs-chem-assay transfer` wrote, or the directory it unzips to"
         )
     return transfer, label
+
+
+def _effective_config(transfer: Path) -> Path | None:
+    """The effective config of the run the payload's graph.json names; None
+    without a readable graph or that run's config."""
+    try:
+        graph = read_graph(transfer)
+    except ValueError:
+        return None
+    if graph is None:
+        return None
+    path = RunLayout(root_dir=transfer, run_id=graph.run_id).effective_config
+    return path if path.is_file() else None
 
 
 def roots_with_tests(transfer: Path) -> list[Path]:
@@ -99,7 +114,9 @@ def roots_with_tests(transfer: Path) -> list[Path]:
 def run_config(transfer: Path) -> dict[str, object]:
     """The payload's effective run config as plain YAML; empty when it is
     not a mapping."""
-    with open(transfer / "scripts" / CONVENTIONS.effective_config) as f:
+    path = _effective_config(transfer)
+    assert path is not None, "a checked transfer has its effective config"
+    with open(path) as f:
         raw = yaml.safe_load(f)
     return raw if isinstance(raw, dict) else {}
 
@@ -107,8 +124,13 @@ def run_config(transfer: Path) -> dict[str, object]:
 def _remap_log(transfer: Path, log: Path | None) -> Path | None:
     if log is None:
         return None
-    if log.parent.name == "logs":
-        return transfer / "logs" / log.name
+    # <root>/runs/<run id>/logs/<name> on the remote machine.
+    runs = log.parent.parent.parent
+    if (
+        log.parent.name == CONVENTIONS.logs_dirname
+        and runs.name == CONVENTIONS.runs_dirname
+    ):
+        return transfer / log.relative_to(runs.parent)
     return log
 
 
@@ -120,11 +142,10 @@ def _remap_nodes(transfer: Path, nodes: dict[str, GraphNode]) -> dict[str, Graph
 
 
 def task_graph(transfer: Path) -> TaskGraph:
-    """The payload's task graph with each log under logs/ remapped into the
-    payload; an empty TaskGraph when the payload predates graph.json."""
+    """The payload's task graph with each log under a run's logs/ remapped
+    into the payload."""
     graph = read_graph(transfer)
-    if graph is None:
-        return TaskGraph(run_id="", created_at=datetime.now(UTC))
+    assert graph is not None, "a checked transfer has its task graph"
     return graph.model_copy(
         update={
             "nodes": _remap_nodes(transfer, graph.nodes),

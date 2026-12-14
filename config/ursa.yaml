@@ -7,7 +7,7 @@
 # how to add one. From a runbook-layout checkout:
 #   ufs-chem-assay run --config-file=config/ursa.yaml [--dry-run] [--session NAME]...
 #   ufs-chem-assay watch  # evaluates each session when its jobs are done
-# Every stage renders to <root_dir>/scripts/<NN>-<stage>-<application>[-<session>].sh
+# Every stage renders to <root_dir>/runs/<run id>/scripts/<NN>-<stage>-<application>[-<session>].sh
 # and <root_dir>/graph.json; `run` starts the first ready wave and `watch` drives
 # the graph to completion. With harness.submit_only, the harness stage submits the
 # driver jobs and 06-resume-* finishes the session once they leave the queue.

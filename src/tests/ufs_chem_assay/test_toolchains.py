@@ -18,7 +18,12 @@ from cli.main import main
 from cli.run_config import HARNESS_ROOT, RunConfig
 from cli.run_report import newest_log, summarize_session
 from cli.selectors import build_configs, toolchain_configs
-from cli.sessions import configured_sessions, configured_tests, job_script_for_tests
+from cli.sessions import (
+    configured_sessions,
+    configured_tests,
+    current_layout,
+    job_script_for_tests,
+)
 from cli.stages import render_build_finish, render_stage
 from jobs import JobRef, read_test_ledger
 from logs import LOGGER_NAME
@@ -382,7 +387,7 @@ def test_the_test_job_is_the_toolchains_own(tmp_path: Path) -> None:
     assert script.name == "test-cece-gnu"
     assert script.text.splitlines()[-1] == (
         "uv run --no-sync ufs-chem-assay submit-tests "
-        f"--root-dir {_ROOT} --application cece --toolchain gnu"
+        f"--root-dir {_ROOT} --application cece --run-id RUN1 --toolchain gnu"
     )
     job = script.attachments[".sbatch"].splitlines()
     assert "#SBATCH --job-name=ufs-chem-assay-tests-cece-gnu" in job
@@ -459,7 +464,9 @@ def _cli(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 
 def _scripts(tmp_path: Path) -> list[str]:
-    return sorted(p.name for p in (tmp_path / "root" / "scripts").glob("*.sh"))
+    return sorted(
+        p.name for p in current_layout(tmp_path / "root").scripts_dir.glob("*.sh")
+    )
 
 
 def test_run_needs_a_toolchain_when_the_config_names_several(
@@ -498,7 +505,7 @@ def test_run_renders_every_selected_toolchain_before_anything_executes(
         "02-build-cece-gnu.sh",
         "02-build-cece-oneapi.sh",
     ]
-    scripts = tmp_path / "root" / "scripts"
+    scripts = current_layout(tmp_path / "root").scripts_dir
     assert "module load ufs_ursa.gnu" in (scripts / "02-build-cece-gnu.sh").read_text()
     assert (
         f"{tmp_path}/root/oneapi/CECE"
@@ -605,7 +612,10 @@ def test_submit_tests_takes_the_toolchain(
     ledger = read_test_ledger(rendered / "gnu" / "tests" / "cece")
     assert ledger.toolchain == "gnu"
     assert ledger.job is not None
-    assert ledger.job.script == rendered / "scripts" / "04-test-cece-gnu.sbatch"
+    assert (
+        ledger.job.script
+        == current_layout(rendered).scripts_dir / "04-test-cece-gnu.sbatch"
+    )
     assert ledger.provenance.modulefile == "ufs_ursa.gnu"
     assert not (rendered / "oneapi" / "tests").exists()
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
@@ -832,7 +842,7 @@ def test_the_kokkos_template_renders_every_toolchain(
         == 0
     )
     tick.assert_not_called()
-    scripts = tmp_path / "root" / "scripts"
+    scripts = current_layout(tmp_path / "root").scripts_dir
     expected = []
     for toolchain in ("oneapi", "gnu"):
         # kokkos-smoke ships with the harness: no source stage; CATChem is
@@ -880,6 +890,8 @@ def test_the_kokkos_template_renders_every_toolchain(
         )
         == 0
     )
+    # The second run renders into its own run directory.
+    scripts = current_layout(tmp_path / "root").scripts_dir
     harness = (scripts / "05-harness-cece-oneapi-simple-maccity.sh").read_text()
     assert f"export CECE_ROOT_DIR={tmp_path}/root/oneapi/CECE" in harness
     assert "export CECE_MODULEFILE=ufs_ursa.oneapi" in harness
@@ -980,7 +992,7 @@ def test_the_gaea_c7_template_renders_the_build_and_test_stages(
         == 0
     )
     tick.assert_not_called()
-    scripts = root / "scripts"
+    scripts = current_layout(root).scripts_dir
     assert sorted(p.name for p in scripts.glob("*.sh")) == [
         "01-source-cece-oneapi.sh",
         "02-build-cece-oneapi.sh",
@@ -1121,7 +1133,7 @@ def test_the_gaea_c7_template_builds_catchem_twice(
         == 0
     )
     tick.assert_not_called()
-    scripts = root / "scripts"
+    scripts = current_layout(root).scripts_dir
     assert sorted(p.name for p in scripts.glob("*catchem*")) == [
         "01-source-catchem-oneapi.sh",
         "02-build-catchem-oneapi-compute.sbatch",

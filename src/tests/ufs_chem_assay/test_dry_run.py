@@ -18,6 +18,7 @@ import yaml
 from benchmarks import BENCHMARK_COLUMNS
 from cli.graph import read_graph
 from cli.main import main
+from cli.sessions import current_layout
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR
 
 _RUNNER_ROOT = Path(__file__).resolve().parents[3]  # <repo root>/
@@ -639,4 +640,6 @@ def test_shipped_templates_dry_run_graph_matches_rendered_scripts(
     graph = read_graph(root)
     assert graph is not None
     assert graph.dry_run is True
-    assert {p.stem for p in (root / "scripts").glob("*.sh")} == set(graph.nodes)
+    assert {p.stem for p in current_layout(root).scripts_dir.glob("*.sh")} == set(
+        graph.nodes
+    )

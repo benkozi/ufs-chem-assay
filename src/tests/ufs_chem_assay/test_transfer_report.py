@@ -25,7 +25,9 @@ from cli.graph import (
     read_graph,
     write_graph,
 )
+from cli.layout import RunLayout
 from cli.main import main
+from cli.sessions import current_layout
 from jobs import TestJob, TestProvenance
 from platforms import Platform, Runtime
 from tests.ufs_chem_assay.test_tests_watch import (
@@ -45,6 +47,16 @@ from tests.ufs_chem_assay.test_tests_watch import (
 _T0 = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
 
 
+def _graph_run(root: Path, run_id: str) -> RunLayout:
+    """The graph run `run_id` on root, given its own copy of the current
+    run's effective config and scripts when it has none: another `run`."""
+    layout = RunLayout(root_dir=root, run_id=run_id)
+    if not layout.effective_config.is_file():
+        shutil.copytree(current_layout(root).scripts_dir, layout.scripts_dir)
+    layout.logs_dir.mkdir(parents=True, exist_ok=True)
+    return layout
+
+
 def _set_node(
     root: Path,
     node_id: str,
@@ -57,6 +69,7 @@ def _set_node(
     started_at: datetime = _T0,
     replace_graph_run: bool = False,
 ) -> None:
+    _graph_run(root, run_id)
     graph = read_graph(root)
     assert graph is not None
     graph.dry_run = False
@@ -114,8 +127,8 @@ def _root(
     mocker.patch("apptests.queue_states", return_value={})
     (tmp_path / name).mkdir()
     root = _render(tmp_path / name, mocker, {**_TESTS_ENABLED, **(overrides or {})})
-    (root / "logs").mkdir(exist_ok=True)
-    (root / "logs" / "02-build-cece-1.log").write_text("configuring\nbuilt\n")
+    layout = _graph_run(root, "01JRUN1")
+    (layout.logs_dir / "02-build-cece-1.log").write_text("configuring\nbuilt\n")
     write_graph(
         root,
         TaskGraph(run_id="01JRUN1", created_at=_T0, dry_run=False, nodes={}),
@@ -126,7 +139,7 @@ def _root(
         "02-build-cece",
         NodeRole.BUILD,
         Stage.BUILD,
-        log=root / "logs" / "02-build-cece-1.log",
+        log=layout.logs_dir / "02-build-cece-1.log",
     )
     _set_node(
         root,
@@ -142,7 +155,7 @@ def _root(
         capture=capture or [],
         job=TestJob(
             job_id=job_id,
-            script=root / "scripts" / "04-test-cece.sbatch",
+            script=layout.scripts_dir / "04-test-cece.sbatch",
             timeout_s=300,
             queue_wait_s=3600,
             submitted_at=_SUBMITTED,
@@ -162,7 +175,7 @@ def _payload(root: Path, name: str, *, zipped: bool = False) -> Path:
     """What `transfer` copies of a root, as <name>/ beside it; the root is
     removed, so nothing can be read where the records say it is."""
     payload = root.parent / name
-    for part in ("scripts", "logs", "tests"):
+    for part in ("runs", "tests"):
         shutil.copytree(root / part, payload / part)
     if (root / "graph.json").is_file():
         shutil.copy2(root / "graph.json", payload / "graph.json")
@@ -239,7 +252,8 @@ def test_a_failed_stages_log_is_read_from_the_payload(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     root = _root(tmp_path, mocker, "a", _PASSING, failed=False)
-    (root / "logs" / "02-build-cece-2.log").write_text("configuring\nerror: no ESMF\n")
+    second = _graph_run(root, "01JRUN2").logs_dir / "02-build-cece-2.log"
+    second.write_text("configuring\nerror: no ESMF\n")
     _set_node(
         root,
         "02-build-cece",
@@ -247,7 +261,7 @@ def test_a_failed_stages_log_is_read_from_the_payload(
         Stage.BUILD,
         run_id="01JRUN2",
         state=NodeState.FAILED,
-        log=root / "logs" / "02-build-cece-2.log",
+        log=second,
         started_at=_T0 + timedelta(hours=1),
         replace_graph_run=True,
     )
@@ -255,7 +269,7 @@ def test_a_failed_stages_log_is_read_from_the_payload(
     messages = _report(caplog, f"--transfer={payload}", expect=1)
     assert any(m.startswith("  [stage-failed] 02-build-cece.sh") for m in messages)
     assert "      | error: no ESMF" in messages
-    assert f"    see: {payload}/logs/02-build-cece-2.log" in messages
+    assert f"    see: {payload}/runs/01JRUN2/logs/02-build-cece-2.log" in messages
     # The test run on the root is the run before's: the last run recorded
     # there (the failed build's) did not run the tests.
     line = next(i for i, m in enumerate(messages) if m.startswith("tests cece  run"))
@@ -318,10 +332,14 @@ def test_what_is_not_a_transfer_is_refused(
         out.writestr("b/x", "x")
     empty = tmp_path / "empty"
     empty.mkdir()
+    garbled = tmp_path / "garbled"
+    garbled.mkdir()
+    (garbled / "graph.json").write_text("not json")
     for path, said in (
+        (garbled, "is not a transfer directory (no graph.json"),
         (not_zip, "is not a zip file"),
         (two_tops, "is not a transfer payload: it must hold one top directory"),
-        (empty, "is not a transfer directory (no scripts/run-config.yaml)"),
+        (empty, "is not a transfer directory (no graph.json"),
         (tmp_path / "nowhere.zip", "does not exist"),
     ):
         assert said in "\n".join(_report(caplog, f"--transfer={path}", expect=1))
@@ -385,7 +403,7 @@ _AFTER = (
 
 def _edit_config(payload: Path, **tests: object) -> None:
     """Change the payload's effective config as another run would have had it."""
-    path = payload / "scripts" / "run-config.yaml"
+    path = current_layout(payload).effective_config
     raw = yaml.safe_load(path.read_text())
     raw["applications"]["cece"]["ref"] = "feature/x"
     raw["applications"]["cece"]["tests"].update(tests)
@@ -611,10 +629,12 @@ def test_payloads_that_lack_things_are_still_read_and_compared(
     new = _payload(
         _root(tmp_path, mocker, "new", _PASSING, failed=False), "new-payload"
     )
-    # The newer payload: no task graph (pre-DAG payload: nothing says which run
-    # was last, 0 stages), a run twice as long with twice the memory, and a
-    # second tests root whose ledger cannot be read.
-    (new / "graph.json").unlink()
+    # The newer payload: a task graph without nodes (nothing says which
+    # stages ran, 0 stages), a run twice as long with twice the memory, and
+    # a second tests root whose ledger cannot be read.
+    graph = read_graph(new)
+    assert graph is not None
+    write_graph(new, graph.model_copy(update={"nodes": {}, "previous_nodes": {}}))
     rows = new / "tests" / "cece" / "benchmarks.csv"
     rows.write_text(
         rows.read_text().replace(",60.0,", ",120.0,").replace(",1000,", ",2000,")
