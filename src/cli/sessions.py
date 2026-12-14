@@ -171,18 +171,15 @@ def harness_node(
     return None
 
 
-def session_logs_dir(
-    root_dir: Path,
+def session_log(
     graph: TaskGraph | None,
     toolchain: str | None,
     application: str,
     session: str | None,
 ) -> Path | None:
-    """The logs directory of the graph run that last ran the session: its
-    resume node's run, else its harness node's, else the current run's (a
-    dry run runs nothing); None without a graph."""
-    if graph is None:
-        return None
+    """The session's stage log, as its graph nodes name it: its resume
+    node's (the evaluation), else its harness node's (a session evaluated
+    in place, or one not resumed yet); None when neither has run."""
     nodes = all_nodes(graph).values()
     for role in (NodeRole.RESUME, NodeRole.HARNESS):
         for node in nodes:
@@ -191,9 +188,10 @@ def session_logs_dir(
                 and node.toolchain == toolchain
                 and node.application == application
                 and node.session == session
+                and node.log is not None
             ):
-                return RunLayout(root_dir=root_dir, run_id=node.run_id).logs_dir
-    return RunLayout(root_dir=root_dir, run_id=graph.run_id).logs_dir
+                return node.log
+    return None
 
 
 def session_started(

@@ -30,7 +30,7 @@ from cli.sessions import (
     all_nodes,
     current_layout,
     load_effective,
-    session_logs_dir,
+    session_log,
 )
 from models.conventions import CONVENTIONS
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR
@@ -193,9 +193,9 @@ def test_a_bad_root_dir_is_one_error(tmp_path: Path, mocker: MockerFixture) -> N
     assert _run(mocker, _daily(tmp_path), "--dry-run") == 1
 
 
-def _session_node(role: NodeRole, run_id: str, session: str = "s") -> GraphNode:
+def _session_node(role: NodeRole, log: Path | None, session: str = "s") -> GraphNode:
     return GraphNode(
-        id=f"{role.value}-{session}-{run_id}",
+        id=f"{role.value}-{session}",
         script=f"{role.value}.sh",
         role=role,
         stage=Stage.RESUME if role is NodeRole.RESUME else Stage.HARNESS,
@@ -205,32 +205,31 @@ def _session_node(role: NodeRole, run_id: str, session: str = "s") -> GraphNode:
         session=session,
         kind=NodeKind.LOCAL,
         state=NodeState.PASSED,
-        run_id=run_id,
+        log=log,
+        run_id="01RUN",
     )
 
 
-def test_a_sessions_logs_are_where_its_last_run_wrote_them(tmp_path: Path) -> None:
-    def logs(run_id: str) -> Path:
-        return RunLayout(root_dir=tmp_path, run_id=run_id).logs_dir
-
+def test_a_sessions_log_is_the_one_its_node_names(tmp_path: Path) -> None:
+    harness = tmp_path / "runs" / "01HARNESS" / "logs" / "05-harness-cece-s.log"
+    resume = tmp_path / "runs" / "02RESUME" / "logs" / "06-resume-cece-s.log"
     t0 = datetime(2026, 12, 14, tzinfo=UTC)
-    assert session_logs_dir(tmp_path, None, None, "cece", "s") is None
+    assert session_log(None, None, "cece", "s") is None
     assert all_nodes(None) == {}
-    # A dry run ran nothing: the current run's logs.
-    dry = TaskGraph(run_id="03NOW", created_at=t0, dry_run=True)
-    assert session_logs_dir(tmp_path, dry, None, "cece", "s") == logs("03NOW")
-    # The harness node's run, unless a resume node ran the session since.
     graph = TaskGraph(
         run_id="03NOW",
         created_at=t0,
-        previous_nodes={"h": _session_node(NodeRole.HARNESS, "01HARNESS")},
+        previous_nodes={"h": _session_node(NodeRole.HARNESS, harness)},
     )
-    assert session_logs_dir(tmp_path, graph, None, "cece", "s") == logs("01HARNESS")
-    graph.previous_nodes["r"] = _session_node(NodeRole.RESUME, "02RESUME")
-    assert session_logs_dir(tmp_path, graph, None, "cece", "s") == logs("02RESUME")
-    # Another session's nodes are not this one's.
-    assert session_logs_dir(tmp_path, graph, None, "cece", "other") == logs("03NOW")
-    assert session_logs_dir(tmp_path, graph, "gnu", "cece", "s") == logs("03NOW")
+    # The harness node's log, unless a resume node has run the session since.
+    assert session_log(graph, None, "cece", "s") == harness
+    graph.previous_nodes["r"] = _session_node(NodeRole.RESUME, None)
+    assert session_log(graph, None, "cece", "s") == harness  # not started yet
+    graph.previous_nodes["r"] = _session_node(NodeRole.RESUME, resume)
+    assert session_log(graph, None, "cece", "s") == resume
+    # Another session's or toolchain's nodes are not this one's.
+    assert session_log(graph, None, "cece", "other") is None
+    assert session_log(graph, "gnu", "cece", "s") is None
 
 
 def test_a_harness_command_reads_the_run_it_is_given(

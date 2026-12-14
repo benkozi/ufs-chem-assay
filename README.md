@@ -713,7 +713,11 @@ session, below; rendered by default, executed only when named). Each renders to 
 stages of a named session, plus `00-modulefiles-<toolchain>.sh` once per
 toolchain with `modulefiles_repo` and `02-build-finish-*` for a
 compute-node build's login-node finish — and is tracked as a node in
-`<root_dir>/graph.json`; logs land in `<root_dir>/runs/<run id>/logs/`. Each log's
+`<root_dir>/graph.json`; logs land in `<root_dir>/runs/<run id>/logs/`,
+a local stage's as `<node id>-<stamp>.log` (created exclusively: a node
+started twice in one second gets `<node id>-<stamp>-2.log`, and so on; the
+node's `log` names the one it wrote, and readers go by that, never by the
+name), with its exit status in the sidecar `.<node id>.exit`. Each log's
 first line says what wrote it — `# ufs-chem-assay run:
 04-test-cece-oneapi.sh (run <ULID>, harness <version> <commit>, started
 <time>)`, or `watch` for a node started during watch — and every harness
@@ -1383,7 +1387,8 @@ open: `.out`, `cece.log`, the combination directory, the resume log), and
 `not-submitted`, `submission-incomplete`, `not-evaluated`,
 `pipeline-error` (benchmarks, publish, upload) for a session. Pytest's
 `FAILED … - message` lines and the pipeline's `ERROR` lines are read from
-the newest `06-resume-*` (or `05-harness-*`) log in the logs directory of the run that last ran the session (`<root_dir>/runs/<run id>/logs/`)
+the session's stage log as its graph node names it: the `06-resume-*` log
+of its resume node, else the `05-harness-*` log of its harness node
 to decorate what the files already say; a skipped comparison is never an
 issue, but it is counted. `--session`/`--application` narrow it,
 `--output-root PATH` reports one root instead (a downloaded one works;

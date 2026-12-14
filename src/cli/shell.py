@@ -1,4 +1,4 @@
-"""Writing rendered scripts and naming/heading their timestamped logs under
+"""Writing rendered scripts and creating/heading their timestamped logs under
 <root>/runs/<run id>/logs/, whose first line names the command that ran them."""
 
 from __future__ import annotations
@@ -24,10 +24,23 @@ def write_script(script: ShellScript, scripts_dir: Path, index: int) -> Path:
     return path
 
 
-def log_path(logs_dir: Path, name: str) -> Path:
+def create_log(logs_dir: Path, name: str, now: datetime) -> Path:
+    """A new, empty `<name>-<stamp>.log` under logs_dir, the stamp `now` in
+    local time; created exclusively, so a name is never reused: when it is
+    taken (two starts in one second), `<name>-<stamp>-2.log`, `-3`, ….
+    Readers take a log from the graph node that names it, never by name."""
     logs_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")  # local, aware
-    return logs_dir / f"{name}-{stamp}.log"
+    stem = f"{name}-{now.astimezone().strftime('%Y%m%d-%H%M%S')}"
+    path = logs_dir / f"{stem}.log"
+    attempt = 1
+    while True:
+        try:
+            path.open("xb").close()
+        except FileExistsError:
+            attempt += 1
+            path = logs_dir / f"{stem}-{attempt}.log"
+        else:
+            return path
 
 
 def log_header(path: Path, run_id: str | None) -> str:

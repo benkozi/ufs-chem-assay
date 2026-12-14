@@ -39,7 +39,7 @@ from cli.sessions import (
     harness_node,
     lane_outcomes,
     load_effective,
-    session_logs_dir,
+    session_log,
     session_root,
     stage_summaries,
 )
@@ -270,12 +270,8 @@ def _build_report(
                         application=node.application,
                         session=node.session,
                         toolchain=node.toolchain,
-                        logs_dir=session_logs_dir(
-                            root_dir,
-                            graph,
-                            node.toolchain,
-                            node.application,
-                            node.session,
+                        log=session_log(
+                            graph, node.toolchain, node.application, node.session
                         ),
                         node=harness_node(
                             graph, node.toolchain, node.application, node.session

@@ -16,7 +16,7 @@ from applications.registry import get_application
 from benchmarks import read_test_benchmarks_csv
 from cli.main import main
 from cli.run_config import HARNESS_ROOT, RunConfig
-from cli.run_report import newest_log, summarize_session
+from cli.run_report import summarize_session
 from cli.selectors import build_configs, toolchain_configs
 from cli.sessions import (
     configured_sessions,
@@ -724,20 +724,12 @@ def test_watch_and_report_cover_the_runs_toolchains(
         )
 
 
-def test_the_report_finds_a_toolchains_logs(tmp_path: Path) -> None:
-    logs = tmp_path / "logs"
-    logs.mkdir()
-    mine = logs / "06-resume-cece-gnu-simple-maccity-20261116-120000.log"
-    mine.write_text("")
-    (logs / "06-resume-cece-oneapi-simple-maccity-20261116-130000.log").write_text("")
-    (logs / "06-resume-cece-simple-maccity-20261116-140000.log").write_text("")
-    assert newest_log(logs, "cece", "simple-maccity", "gnu") == mine
+def test_the_report_labels_a_toolchains_session(tmp_path: Path) -> None:
     summary = summarize_session(
         tmp_path / "nowhere",
         application="cece",
         session="simple-maccity",
         toolchain="gnu",
-        logs_dir=logs,
     )
     assert summary.toolchain == "gnu"
     assert summary.label == "gnu/simple-maccity"

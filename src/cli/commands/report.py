@@ -36,7 +36,7 @@ from cli.sessions import (
     harness_node,
     lane_outcomes,
     load_effective,
-    session_logs_dir,
+    session_log,
     session_started,
     stage_summaries,
     tests_started,
@@ -260,9 +260,7 @@ def handler(args: argparse.Namespace) -> int:
                     application=w.application,
                     session=w.session,
                     toolchain=w.toolchain,
-                    logs_dir=session_logs_dir(
-                        root_dir, graph, w.toolchain, w.application, w.session
-                    ),
+                    log=session_log(graph, w.toolchain, w.application, w.session),
                     tail=args.tail,
                     node=harness_node(graph, w.toolchain, w.application, w.session),
                     all_nodes=nodes,

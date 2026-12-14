@@ -104,12 +104,11 @@ def test_unevaluated_ledger_is_not_evaluated(tmp_path: Path) -> None:
     assert summary.log is None
 
 
-def test_not_evaluated_detail_comes_from_the_newest_resume_log(tmp_path: Path) -> None:
+def test_not_evaluated_detail_comes_from_the_sessions_log(tmp_path: Path) -> None:
     root = tmp_path / "root"
     write_run(root, manifest())
     write_session_ledger(root, evaluated=False)
     logs = tmp_path / "logs"
-    write_log(logs, "06-resume-cece-s1-20261105-070000.log", "old\n")
     newest = write_log(
         logs,
         "06-resume-cece-s1-20261105-073000.log",
@@ -118,11 +117,7 @@ def test_not_evaluated_detail_comes_from_the_newest_resume_log(tmp_path: Path) -
         "pytest: error: --resume: /x has no jobs.yaml\n"
         "trailing line\n",
     )
-    # Another session's log, a later harness log, and a session whose name
-    # extends this one: none of them is this session's resume log.
-    write_log(logs, "06-resume-cece-s1-extra-20261105-080000.log", "other\n")
-    write_log(logs, "05-harness-cece-s1-20261105-080000.log", "submit log\n")
-    summary = summarize_session(root, application="cece", session="s1", logs_dir=logs)
+    summary = summarize_session(root, application="cece", session="s1", log=newest)
     assert summary.log == newest
     issue = summary.issues[0]
     assert issue.kind == "not-evaluated"
@@ -130,7 +125,7 @@ def test_not_evaluated_detail_comes_from_the_newest_resume_log(tmp_path: Path) -
     assert issue.paths == [newest]
     # A log without an error line names the log and says what is missing.
     newest.write_text("nothing wrong here\n")
-    summary = summarize_session(root, application="cece", session="s1", logs_dir=logs)
+    summary = summarize_session(root, application="cece", session="s1", log=newest)
     assert "evaluated_at" in summary.issues[0].detail
     assert summary.issues[0].paths == [newest]
 
@@ -297,7 +292,12 @@ def test_log_lines_decorate_the_file_verdicts(tmp_path: Path) -> None:
         "2026-11-05 07:40:01,000 ERROR ufs-chem-assay.conftest: uploading output "
         "failed: no network; upload it later: ufs-chem-assay upload-output --output-root=/r\n",
     )
-    summary = summarize_session(root, application="cece", session="s1", logs_dir=logs)
+    summary = summarize_session(
+        root,
+        application="cece",
+        session="s1",
+        log=logs / "06-resume-cece-s1-20261105-073000.log",
+    )
     assert summary.log == log
     assert _kinds(summary) == [
         "pipeline-error",
@@ -437,7 +437,12 @@ def test_comparison_failed_without_a_benchmark_row_then_with_a_log(
         f"FAILED test_driver_combos.py::test_baseline_comparison[{B}] - "
         "AssertionError: co differs beyond rtol\n",
     )
-    summary = summarize_session(root, application="cece", session="s1", logs_dir=logs)
+    summary = summarize_session(
+        root,
+        application="cece",
+        session="s1",
+        log=logs / "06-resume-cece-s1-20261105-073000.log",
+    )
     assert summary.issues[0].detail == (
         "test_baseline_comparison: AssertionError: co differs beyond rtol"
     )
@@ -494,7 +499,12 @@ def test_a_prefixed_combination_name_never_borrows_another_s_lines(
         f"FAILED t.py::test_nc_file_count[{long.name}] - AssertionError: long\n"
         f"FAILED t.py::test_species_attributes[{long.name}-co] - AssertionError: co\n",
     )
-    summary = summarize_session(root, application="cece", session="s1", logs_dir=logs)
+    summary = summarize_session(
+        root,
+        application="cece",
+        session="s1",
+        log=logs / "06-resume-cece-s1-20261105-073000.log",
+    )
     first, second = summary.issues
     assert first.combo == short.name
     assert first.detail == "test_nc_file_count"  # not the long combination's line
@@ -576,7 +586,12 @@ def test_multi_suite_ids_join_on_combo_id(tmp_path: Path) -> None:
         f"FAILED test_driver_combos.py::test_nc_file_count[s/{B}] - "
         "AssertionError: 2 != 3\n",
     )
-    summary = summarize_session(root, application="cece", session="s1", logs_dir=logs)
+    summary = summarize_session(
+        root,
+        application="cece",
+        session="s1",
+        log=logs / "06-resume-cece-s1-20261105-073000.log",
+    )
     assert _kinds(summary) == ["test-failed"]
     assert summary.issues[0].detail == "test_nc_file_count: AssertionError: 2 != 3"
 
@@ -602,7 +617,7 @@ def test_docker_root_is_evaluated_without_a_ledger(tmp_path: Path) -> None:
     write_outcomes(root, rows, benchmarks)
     logs = tmp_path / "logs"
     harness_log = write_log(logs, "05-harness-cece-20261105-073000.log", "ok\n")
-    summary = summarize_session(root, application="cece", session=None, logs_dir=logs)
+    summary = summarize_session(root, application="cece", session=None, log=harness_log)
     assert summary.state == "evaluated"
     assert summary.exit_status is None  # unknown without a ledger
     assert summary.jobs == 0
@@ -722,11 +737,12 @@ def _two_session_report(tmp_path: Path) -> RunReport:
         root_dir=tmp_path,
         generated_at=T0,
         sessions=[
+            summarize_session(clean, application="cece", session="clean", log=None),
             summarize_session(
-                clean, application="cece", session="clean", logs_dir=logs
-            ),
-            summarize_session(
-                broken, application="cece", session="broken", logs_dir=logs
+                broken,
+                application="cece",
+                session="broken",
+                log=logs / "06-resume-cece-broken-20261105-073000.log",
             ),
         ],
     )

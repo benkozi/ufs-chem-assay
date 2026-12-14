@@ -497,29 +497,6 @@ def _upload_destination(root: Path) -> str | None:
         return OutputUploadRecord.model_validate(yaml.safe_load(f)).destination
 
 
-def newest_log(
-    logs_dir: Path | None,
-    application: str,
-    session: str | None,
-    toolchain: str | None = None,
-) -> Path | None:
-    """The newest `06-resume-<app>[-<toolchain>][-<session>]-<stamp>.log`
-    under logs_dir, else the newest `05-harness-…` one (a session evaluated
-    in place); None without a logs directory or a matching file. Newest by
-    name: the stamp is lexicographic."""
-    if logs_dir is None or not logs_dir.is_dir():
-        return None
-    suffix = "-".join(
-        re.escape(part) for part in (application, toolchain, session) if part
-    )
-    for stage in ("06-resume", "05-harness"):
-        pattern = re.compile(rf"^{stage}-{suffix}-\d{{8}}-\d{{6}}\.log$")
-        matches = sorted(p for p in logs_dir.iterdir() if pattern.match(p.name))
-        if matches:
-            return matches[-1]
-    return None
-
-
 class _LogLines(StrictModel):
     """What the two anchors found in a log."""
 
@@ -744,20 +721,20 @@ def summarize_session(
     application: str,
     session: str | None,
     toolchain: str | None = None,
-    logs_dir: Path | None = None,
+    log: Path | None = None,
     tail: int = DEFAULT_TAIL,
     node: GraphNode | None = None,
     all_nodes: Mapping[str, GraphNode] | None = None,
 ) -> SessionSummary:
-    """Classify one session root from its files (and, with `logs_dir`, the
-    session's newest log — the toolchain is part of its name), in the order
-    of the design: no run.yaml; the ledger (slurm) against the enumerated
-    set; the verdicts; the pipeline errors; the upload record."""
+    """Classify one session root from its files (and, with `log`, the
+    session's stage log: the one its graph node names), in the order of the
+    design: no run.yaml; the ledger (slurm) against the enumerated set; the
+    verdicts; the pipeline errors; the upload record."""
     summary = _classify_session(
         root,
         application=application,
         session=session,
-        log_path=newest_log(logs_dir, application, session, toolchain),
+        log_path=log,
         tail=tail,
         node=node,
         all_nodes=all_nodes,

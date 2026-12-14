@@ -107,7 +107,7 @@ def _fake_local_resume(
         assert isinstance(node, GraphNode)
         logs_dir = RunLayout(root_dir=root_dir, run_id=graph.run_id).logs_dir
         logs_dir.mkdir(parents=True, exist_ok=True)
-        exit_file = logs_dir / f".{node.id}-{graph.run_id}.exit"
+        exit_file = logs_dir / f".{node.id}.exit"
         rc = 0
         if node.session is not None:
             sroot = _session_root(root, node.session)
@@ -431,19 +431,34 @@ def test_report_reads_the_logs_and_writes_yaml(
     bilinear = COMBOS[0]
     rows = report_rows(bilinear, failed=("test_nc_file_count",))
     write_outcomes(root, rows, [benchmark(bilinear, "100")])
+    logs = current_layout(rendered).logs_dir
     log = write_log(
-        current_layout(rendered).logs_dir,
-        "06-resume-cece-simple-maccity-20261105-073000.log",
+        logs,
+        "05-harness-cece-simple-maccity-20261105-073000.log",
         f"FAILED test_driver_combos.py::test_nc_file_count[{bilinear.name}] - "
         "AssertionError: 2 != 3\n",
     )
+    # The session's log is the one its graph node names, never the newest
+    # name beside it.
+    write_log(
+        logs,
+        "06-resume-cece-simple-maccity-20261105-080000.log",
+        "not this session's run\n",
+    )
+    _activate_sessions(rendered, harness_state=NodeState.PASSED)
+    graph = read_graph(rendered)
+    assert graph is not None
+    graph.nodes["05-harness-cece-simple-maccity"].log = log
+    write_graph(rendered, graph)
     out = tmp_path / "keep" / "report.yaml"
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _report(rendered, "--session", "simple-maccity", f"--write={out}") == 1
     messages = [r.getMessage() for r in caplog.records]
     assert "    test_nc_file_count: AssertionError: 2 != 3" in messages
     assert f"    see: {log}" in messages
-    assert messages[-2] == "report: 1 issue(s) in 1 of 1 session(s); exit 1"
+    assert messages[-2] == (
+        "report: 1 issue(s) in 1 of 1 session(s) and 3 stage(s); exit 1"
+    )
     assert messages[-1] == f"wrote {out}"
     with open(out) as f:
         loaded = RunReport.model_validate(yaml.safe_load(f))
@@ -455,7 +470,7 @@ def test_report_reads_the_logs_and_writes_yaml(
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _report(rendered, "--session", "simple-maccity", "--quiet") == 1
     messages = [r.getMessage() for r in caplog.records]
-    assert len(messages) == 3
+    assert len(messages) == 6  # header, 3 stages, the session, the verdict
     assert not any(m.startswith("  [") for m in messages)
 
 

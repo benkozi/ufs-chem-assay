@@ -34,7 +34,7 @@ from cli.graph import (
 from cli.layout import GRAPH_RUN_ID_ENV, RunLayout
 from cli.run_config import RunConfig
 from cli.sessions import job_script_for_tests, provenance_for_tests, session_root
-from cli.shell import log_header, log_path
+from cli.shell import create_log, log_header
 from cli.stages import BUILD_OK_MARKER
 from jobs import (
     JobLedger,
@@ -385,8 +385,8 @@ def _spawn_local_worker(
     layout = RunLayout(root_dir=root_dir, run_id=graph.run_id)
     logs_dir = layout.logs_dir
     script_path = layout.scripts_dir / node.script
-    log_file = log_path(logs_dir, node.id)
-    exit_file = logs_dir / f".{node.id}-{graph.run_id}.exit"
+    log_file = create_log(logs_dir, node.id, clock())
+    exit_file = logs_dir / f".{node.id}.exit"
     exit_file.unlink(missing_ok=True)
     with open(log_file, "wb") as log_handle:
         log_handle.write(log_header(script_path, graph.run_id).encode())

@@ -258,7 +258,7 @@ class TestLocalWorkers:
             tmp_path, "01-source-cece.sh", f"echo hello-from-${GRAPH_RUN_ID_ENV}"
         )
         # Stale exit file must be unlinked on spawn.
-        stale = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece-RUN1.exit"
+        stale = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece.exit"
         stale.parent.mkdir(parents=True, exist_ok=True)
         stale.write_text("99\n")
 
@@ -291,6 +291,32 @@ class TestLocalWorkers:
         assert log_lines[0].startswith("# ufs-chem-assay ")
         assert "hello-from-RUN1" in log_lines
 
+    def test_a_node_started_twice_in_one_second_keeps_both_logs(
+        self, tmp_path: Path
+    ) -> None:
+        config = _make_config(tmp_path)
+        _write_exec_script(tmp_path, "01-source-cece.sh", "echo once")
+        node = _node("01-source-cece")
+        graph = _graph([node])
+        logs: list[Path] = []
+        for _ in range(2):
+            node.state = NodeState.PENDING
+            assert start_ready_nodes(tmp_path, config, graph, now=lambda: T0) == [
+                node.id
+            ]
+            assert node.log is not None
+            assert node.exit_file is not None
+            _wait_for_exit_file(node.exit_file)
+            assert reconcile_graph(tmp_path, config, graph, now=lambda: T0)
+            logs.append(node.log)
+        first, second = logs
+        assert first != second
+        assert second.name == first.name.replace(".log", "-2.log")
+        # Both runs' output is kept; the node names the second.
+        assert "once" in first.read_text().splitlines()
+        assert "once" in second.read_text().splitlines()
+        assert graph.nodes[node.id].log == second
+
     def test_spawn_and_reap_failing_local_worker(self, tmp_path: Path) -> None:
         config = _make_config(tmp_path)
         _write_exec_script(tmp_path, "01-source-cece.sh", "echo boom >&2\nexit 7")
@@ -309,7 +335,7 @@ class TestLocalWorkers:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         config = _make_config(tmp_path)
-        exit_file = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece-RUN1.exit"
+        exit_file = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece.exit"
         node = _node(
             "01-source-cece",
             state=NodeState.RUNNING,
@@ -337,7 +363,7 @@ class TestLocalWorkers:
     ) -> None:
         """Review Focus #2: if os.kill raises ProcessLookupError, re-check exit_file once."""
         config = _make_config(tmp_path)
-        exit_file = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece-RUN1.exit"
+        exit_file = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece.exit"
         exit_file.parent.mkdir(parents=True, exist_ok=True)
         node = _node(
             "01-source-cece",
@@ -366,7 +392,7 @@ class TestLocalWorkers:
     ) -> None:
         config = _make_config(tmp_path)
         host = socket.gethostname()
-        exit_file = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece-RUN1.exit"
+        exit_file = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece.exit"
         node = _node(
             "01-source-cece",
             state=NodeState.RUNNING,
@@ -439,7 +465,7 @@ class TestLocalWorkers:
     ) -> None:
         """Review Focus #1: never call os.kill for a PID launched on another host."""
         config = _make_config(tmp_path)
-        exit_file = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece-RUN1.exit"
+        exit_file = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece.exit"
         node = _node(
             "01-source-cece",
             state=NodeState.RUNNING,
