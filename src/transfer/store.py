@@ -61,11 +61,16 @@ class StoredZip(StrictModel):
 
 
 def files_digest(files: list[tuple[Path, Path]]) -> str:
-    """The digest of a payload's files: each one's path in the zip, size
-    and modification time (ns), sorted; DIGEST_CHARS hex characters."""
+    """The digest of a run's own files among a payload's: each one's path in
+    the zip, size and modification time (ns), sorted; DIGEST_CHARS hex
+    characters. Only files under runs/ count: the tests roots' histories
+    and the CMake caches are the root's, rewritten by later runs and
+    rebuilds, and would otherwise change an old run's digest after it was
+    sent (they are in each zip as they were, and in roots/<root id>/)."""
     lines = sorted(
         f"{under.as_posix()}\0{path.stat().st_size}\0{path.stat().st_mtime_ns}\n"
         for path, under in files
+        if under.parts[:1] == (CONVENTIONS.runs_dirname,)
     )
     return hashlib.sha256("".join(lines).encode()).hexdigest()[:DIGEST_CHARS]
 
@@ -103,6 +108,46 @@ def _parsed(key: str, size: int, modified: datetime, store: str) -> StoredZip | 
     )
 
 
+class StoredKey(StrictModel):
+    """One object of the store, by its path below the store."""
+
+    key: str = Field(description="Its path below the store")
+    size: int = Field(description="Its size in bytes")
+    modified: datetime = Field(description="When the store last wrote it")
+
+
+def keys_under(store: str, under: str, *, profile: str | None) -> list[StoredKey]:
+    """Every object below <store>/<under>/, in no particular order: one
+    `aws s3 ls --recursive`, or a walk of a directory store. OSError or a
+    subprocess error when the listing fails."""
+    if is_s3(store):
+        prefix = f"{store.rstrip('/')}/"
+        return [
+            StoredKey(key=o.uri.removeprefix(prefix), size=o.size, modified=o.modified)
+            for o in ls(S3ListConfig(uri=f"{prefix}{under}", profile=profile))
+        ]
+    base = Path(store)
+    found = []
+    for path in (base / under).rglob("*") if (base / under).is_dir() else []:
+        if path.is_file():
+            stat = path.stat()
+            found.append(
+                StoredKey(
+                    key=path.relative_to(base).as_posix(),
+                    size=stat.st_size,
+                    modified=datetime.fromtimestamp(stat.st_mtime, tz=UTC),
+                )
+            )
+    return found
+
+
+def stored_zips(store: str, keys: list[StoredKey]) -> list[StoredZip]:
+    """The run zips among `keys`, newest first."""
+    found = [_parsed(k.key, k.size, k.modified, store) for k in keys]
+    zips = [z for z in found if z is not None]
+    return sorted(zips, key=lambda z: (z.modified, z.key), reverse=True)
+
+
 def run_zips(
     store: str, *, profile: str | None, run_id: str | None = None
 ) -> list[StoredZip]:
@@ -110,27 +155,7 @@ def run_zips(
     OSError or a subprocess error when the listing fails."""
     runs = CONVENTIONS.runs_dirname
     under = runs if run_id is None else f"{runs}/{run_id}"
-    found: list[StoredZip | None] = []
-    if is_s3(store):
-        prefix = f"{store.rstrip('/')}/"
-        for obj in ls(S3ListConfig(uri=f"{prefix}{under}", profile=profile)):
-            found.append(
-                _parsed(obj.uri.removeprefix(prefix), obj.size, obj.modified, store)
-            )
-    else:
-        base = Path(store)
-        for path in (base / under).rglob("*.zip") if (base / under).is_dir() else []:
-            stat = path.stat()
-            found.append(
-                _parsed(
-                    path.relative_to(base).as_posix(),
-                    stat.st_size,
-                    datetime.fromtimestamp(stat.st_mtime, tz=UTC),
-                    store,
-                )
-            )
-    zips = [z for z in found if z is not None]
-    return sorted(zips, key=lambda z: (z.modified, z.key), reverse=True)
+    return stored_zips(store, keys_under(store, under, profile=profile))
 
 
 def put(store: str, key: str, file: Path, *, profile: str | None) -> str:

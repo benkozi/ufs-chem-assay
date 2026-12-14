@@ -701,7 +701,9 @@ record: the same zip plus `wm-plots/`, at
 `<store>/runs/<graph run id>/<name>.<digest>.zip`. Already compressed
 members (PNG, GIF, JPEG, zip, gzip) are stored as they are and the rest
 (logs above all) deflated, in both zips. The digest is 12 hex characters
-of a SHA-256 over the zipped files' paths, sizes and modification times,
+of a SHA-256 over the paths, sizes and modification times of the zipped
+files under `runs/` (the tests roots' histories and the CMake caches are
+the root's, rewritten by later runs and rebuilds, so they do not count),
 so the store itself says whether it holds a run's current files: one
 `aws s3 ls --recursive` of `runs/<graph run id>/` before uploading, and a
 key there with the digest means nothing is uploaded. A run whose files
@@ -1892,6 +1894,61 @@ the plots, so the copy is complete; with an S3 store the session refuses the
 flag at start when the bucket is unreachable, and a dry-run session uploads
 nothing. On Ursa that means the slurm runtime from a login node; a session
 inside an allocation uploads afterwards with the command above.
+
+## Cleaning a root: `ufs-chem-assay clean`
+
+Every `run` adds a directory, `runs/<graph run id>/`, and nothing else
+removes one (a weather-model run's is about 800 MB). `clean` removes old
+graph runs' directories, their test runs and driver sessions included,
+once the output store holds them:
+
+```bash
+# after each run's transfer (which sends the run zip to the store):
+ufs-chem-assay clean --config-file <run config> --keep 3 --apply
+# once, after upgrading from the layout without runs/<graph run id>/:
+ufs-chem-assay clean --config-file <run config> --legacy --apply
+```
+
+`--keep N` selects every graph run but the newest `N` (by graph run id),
+`--older-than AGE` (`14d`, `36h`) the runs started longer ago; with both,
+a run is selected only when both select it. Without `--apply` it only
+plans, and the plan logs the same lines the removal does (`would remove`
+for `removed`), one per path with its size, then the count and the space.
+
+A selected run stays, with one line saying why, when it is:
+
+- the current run (the one `<root_dir>/graph.json` names), or an earlier
+  run whose nodes a run that stays carries over;
+- live: a test run's ledger (`tests.yaml`) or a session's job ledger
+  (`jobs.yaml`) not evaluated yet, or one of their Slurm jobs still in
+  `squeue` (one call per cluster);
+- not in the store: no zip under `<store>/runs/<graph run id>/` carries
+  the digest of the run's current files, computed as `transfer` computes
+  it (never transferred, or changed since), or a session's zip
+  (`upload-output`) is not listed under the run there; or the store is
+  unreachable, or the listing fails, or the run's records do not read.
+
+The last kind is logged as a WARNING and makes the command exit 1, so a
+script notices evidence it was about to lose; a run kept because it is
+current or live does not. The store is `outputs.store` (`ASSAY_OUTPUT_STORE`),
+asked only when `transfer.s3.enabled` is true; otherwise, or to remove runs
+the store does not hold, pass `--unmirrored`.
+
+`clean` never removes `root.yaml`, the root `graph.json`, any tests
+root's `benchmarks.csv`, checkouts, build trees or anything outside the
+root, and never deletes anything in the store. Two options remove more,
+only when given:
+
+- `--legacy`: the layout from before runs had their own directory, the
+  root's `logs/` and `scripts/`, and directly in a tests root its
+  `tests.yaml`, `tests*.out`, `tests*.xml`, `rt.conf`, `wm-run-env.yaml`,
+  `wm-rundir.txt`, `wm-artifacts/` and `wm-plots/`. These were never in the
+  store (old payloads hold them), so they are not checked.
+- `--working-state checkout|build` (repeatable): the checkouts (with their
+  `deps/`) or build trees of the selected applications, toolchains and
+  builds, narrowed by `--application`, `--toolchain` and `--build`;
+  refused while the current graph has a running or unstarted node or any
+  run is live. The next `run` clones and builds again.
 
 ## Benchmarks
 

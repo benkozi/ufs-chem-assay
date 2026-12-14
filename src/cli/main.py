@@ -50,12 +50,20 @@ new baselines in the store and repoint the suites at them (baselines.py;
 the pytest session's --publish-baselines does the same at session end).
 
 `ufs-chem-assay transfer --config-file=X [--to KIND ...] [--name NAME]
-[--dry-run]`: zip the root's evidence and report into <name>.zip and deliver
-it to each destination of the run config's transfer: section (git: pull,
-add, commit and push in transfer.git.dir; cli/commands/transfer.py, the
-transfer package). `ufs-chem-assay fetch-transfer [NAME ... | --latest |
---list] [--platform P] [--uri URI | --config-file X] [--dest DIR] [--unzip]`
-brings payloads back from S3 (cli/commands/fetch_transfer.py, transfer/fetch.py)."""
+[--dry-run]`: zip one graph run's evidence and report into <name>.zip and
+deliver it to each destination of the run config's transfer: section (git:
+pull, add, commit and push in transfer.git.dir; the output store:
+runs/<graph run id>/<name>.<digest>.zip; cli/commands/transfer.py, the
+transfer package). `ufs-chem-assay fetch-transfer [RUN ... | --latest |
+--list] [--platform P] [--store STORE | --config-file X] [--dest DIR]
+[--unzip]` brings run zips back from the output store
+(cli/commands/fetch_transfer.py, transfer/fetch.py).
+
+`ufs-chem-assay clean --config-file=X [--keep N] [--older-than AGE]
+[--apply] [--unmirrored] [--legacy] [--working-state checkout|build ...]`:
+remove old graph runs' directories once the output store holds them,
+keeping the current, carried-over and live runs; a plan unless --apply
+(cli/commands/clean.py, cli/clean.py)."""
 
 from __future__ import annotations
 
@@ -68,6 +76,7 @@ from cli.commands import (
     Subparsers,
     begin_tests,
     cancel,
+    clean,
     download_output,
     evaluate_tests,
     fetch,
@@ -105,6 +114,7 @@ class Command(StrEnum):
     PREPARE_WM_RT = "prepare-wm-rt"
     TRANSFER = "transfer"
     FETCH_TRANSFER = "fetch-transfer"
+    CLEAN = "clean"
 
 
 class CommandModule(Protocol):
@@ -135,6 +145,7 @@ COMMANDS: dict[Command, CommandModule] = {
     Command.PREPARE_WM_RT: prepare_wm_rt,
     Command.TRANSFER: transfer,
     Command.FETCH_TRANSFER: fetch_transfer,
+    Command.CLEAN: clean,
 }
 
 

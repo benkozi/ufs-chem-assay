@@ -99,6 +99,20 @@ first, or to name the payload, call the harness command itself:
 `ops/assay transfer --config-file config/c7.local.yaml --dry-run` (or
 `--name assay-<something>`). An existing name is refused.
 
+Old runs pile up under `<root>/runs/`. Once the output store holds them
+(`transfer.s3.enabled: true` in your file, so `transfer` sends each run's
+zip there), keep the newest few and remove the rest; without `--apply` it
+only says what it would remove:
+
+```bash
+ops/assay clean --config-file config/c7.local.yaml --keep 3 --apply
+```
+
+It keeps the current run, runs still being tested, and any run the store
+does not hold as it is now (a WARNING, exit 1); it never touches checkouts,
+builds, `benchmarks.csv` or the store. Without the store, `--unmirrored`
+removes them anyway.
+
 ## On the laptop: benchmarks
 
 Once the transfer has synced:
