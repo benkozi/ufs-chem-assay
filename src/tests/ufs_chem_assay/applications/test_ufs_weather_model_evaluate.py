@@ -204,7 +204,6 @@ def test_evaluate_wm_run_passing_writes_junit_accounting_and_curated_artifacts(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
@@ -276,7 +275,6 @@ def test_evaluate_wm_run_routes_gaea_c7_sacct_to_es_and_c7_clusters(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.GAEA_C7,
         section=section,
@@ -312,7 +310,6 @@ def test_evaluate_wm_run_catches_baseline_failure_even_when_rt_exits_zero(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
@@ -440,7 +437,6 @@ def test_evaluate_wm_run_skip_baseline_reads_weekly_log_over_stale_standard(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
@@ -476,7 +472,6 @@ def test_evaluate_wm_run_skip_baseline_missing_weekly_log_does_not_fallback(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
@@ -510,7 +505,6 @@ def test_evaluate_wm_run_rollup_preserves_first_non_completed_state(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
@@ -554,7 +548,6 @@ def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.GAEA_C7,
         section=section,
@@ -579,7 +572,6 @@ def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
     non_compile_only = section.model_copy(update={"compile_only": False})
     result_fb = evaluate_wm_run(
         checkout=checkout,
-        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.GAEA_C7,
         section=non_compile_only,
@@ -697,7 +689,6 @@ def test_without_accounting_the_rollup_comes_from_rt_sh_reported_memory(
     checkout, tests_root, _ = _populate_wm_tree(tmp_path)
     result = evaluate_wm_run(
         checkout=checkout,
-        root_dir=tmp_path,
         run_dir=tests_root,
         platform=Platform.URSA,
         section=UfsWeatherModelRunSection(
@@ -826,13 +817,9 @@ def test_evaluate_tests_evaluates_the_named_runs_directory(
         "--exit-status=0",
     ]
     first = _begun(tmp_path, tests_root)
-    assert main([*argv, f"--test-run-id={first.name}", "--dry-run"]) == 0
-    kwargs = spy.call_args.kwargs
-    assert kwargs["dry_run"] is True
-    # The upload goes to the run directory's own path under the root.
-    assert (kwargs["root_dir"], kwargs["run_dir"]) == (tmp_path, first)
+    assert main([*argv, f"--test-run-id={first.name}"]) == 0
+    assert spy.call_args.kwargs["run_dir"] == first
     assert read_test_ledger(first).run_id == first.name
     second = _begun(tmp_path, tests_root)
     assert main([*argv, f"--test-run-id={second.name}"]) == 0
-    assert spy.call_args.kwargs["dry_run"] is False
     assert spy.call_args.kwargs["run_dir"] == second

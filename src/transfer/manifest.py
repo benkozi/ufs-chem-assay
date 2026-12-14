@@ -18,6 +18,7 @@ Two copies, so neither has to hold something it cannot know:
 
 from __future__ import annotations
 
+import csv
 import zipfile
 from collections import Counter
 from datetime import datetime
@@ -123,8 +124,12 @@ class ManifestComparison(StrictModel):
     )
     members_compared: int = Field(description="Members looked at")
     members_differing: int = Field(description="Members that did not pass")
-    variables_differing: int = Field(
-        description="Distinct variables among the differing members' largest differences"
+    variables_differing: int | None = Field(
+        description=(
+            "Distinct variables whose data differ in any member, counted from the "
+            "test's full comparison results (baseline-comparison.csv: data_match "
+            "False); None when those results are not at hand"
+        )
     )
 
 
@@ -259,11 +264,11 @@ def build_manifest(
             )
         )
         for comparison in summary.comparisons:
-            variables = {
-                top.variable
-                for member in comparison.members_differing
-                for top in member.top_variables
-            }
+            results = (
+                None
+                if comparison.csv is None or summary.run_dir is None
+                else summary.run_dir / comparison.csv
+            )
             comparisons.append(
                 ManifestComparison(
                     application=summary.application,
@@ -274,7 +279,7 @@ def build_manifest(
                     identical=comparison.passed,
                     members_compared=comparison.members_compared,
                     members_differing=len(comparison.members_differing),
-                    variables_differing=len(variables),
+                    variables_differing=_variables_differing(results),
                 )
             )
     for session in [] if report is None else report.sessions:
@@ -306,6 +311,22 @@ def build_manifest(
         sessions=sessions,
         comparisons=comparisons,
     )
+
+
+def _variables_differing(results: Path | None) -> int | None:
+    """Distinct variables with data_match False in a test's
+    baseline-comparison.csv (one row per member and variable), every one
+    and not only the report's top few; None without the file."""
+    if results is None or not results.is_file():
+        return None
+    with results.open(newline="") as f:
+        return len(
+            {
+                row["variable"]
+                for row in csv.DictReader(f)
+                if row.get("data_match") == "False" and row.get("variable")
+            }
+        )
 
 
 def write_manifest(manifest: RunManifest, path: Path) -> None:

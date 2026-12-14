@@ -464,6 +464,13 @@ def test_no_line_anywhere_is_no_baseline(tmp_path: Path) -> None:
 # ── the run-config section ──────────────────────────────────────────────────
 
 
+def test_upload_evaluation_is_gone_and_refused() -> None:
+    """The run zip in the output store holds what comparison.zip held; a
+    config still naming the key is refused as unknown."""
+    with pytest.raises(ValidationError, match="upload_evaluation"):
+        WmComparisonSection.model_validate({"upload_evaluation": True})
+
+
 def test_the_comparison_section_defaults() -> None:
     section = WmComparisonSection()
     assert section.enabled
@@ -476,7 +483,6 @@ def test_the_comparison_section_defaults() -> None:
         0.0,
         10,
     )
-    assert not section.upload_evaluation
     run_section = UfsWeatherModelRunSection(
         git_url="https://github.com/benkozi/ufs-weather-model.git",
         ref="feature/cece-nuopc",

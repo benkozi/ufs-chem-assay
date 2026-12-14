@@ -5,7 +5,6 @@ the skip and error paths (none changes the exit status), and `report`."""
 
 from __future__ import annotations
 
-import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,12 +17,8 @@ from pytest_mock import MockerFixture
 from applications.ufs_weather_model.baseline import read_rt_verdicts
 from applications.ufs_weather_model.evaluate import evaluate_wm_run
 from applications.ufs_weather_model.summary import (
-    WmTestComparisonSummary,
-    WmUploadSummary,
-    read_comparison_upload,
     read_comparisons,
 )
-from applications.ufs_weather_model.upload import write_comparison_zip
 from apptests import evaluate, record_local
 from cli.run_report import IssueKind, RunReport, TestsSummary, render, summarize_tests
 from models.suite_config import BiasColorScale
@@ -35,7 +30,6 @@ from tests.ufs_chem_assay.applications.wm_fixtures import (
     PROVENANCE,
     TEST,
     evaluate_one,
-    root_of,
     wm_run_dir,
     wm_section,
     wm_tree,
@@ -249,7 +243,6 @@ def test_a_test_that_is_not_a_configured_target_is_a_skip(tmp_path: Path) -> Non
     checkout, tests_root, _r, _b = wm_tree(tmp_path, regression_log=log)
     result = evaluate_wm_run(
         checkout=checkout,
-        root_dir=root_of(tests_root),
         run_dir=tests_root,
         platform=Platform.URSA,
         section=wm_section(),
@@ -584,48 +577,15 @@ def test_report_flags_parity_and_prints_skips_and_errors(tmp_path: Path) -> None
     assert not any("comparison" in line for line in quiet)
 
 
-def test_an_unreadable_summary_has_no_comparisons_and_no_upload(
+def test_an_unreadable_summary_has_no_comparisons(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     summary = tmp_path / "wm-artifacts" / "wm-summary.yaml"
     summary.parent.mkdir()
-    summary.write_text(
-        yaml.safe_dump(
-            {"tests_comparison": {"test": TEST}, "comparison_upload": {"status": "x"}}
-        )
-    )
+    summary.write_text(yaml.safe_dump({"tests_comparison": {"test": TEST}}))
     with caplog.at_level("WARNING"):
         assert read_comparisons(tmp_path) == []
-        assert read_comparison_upload(tmp_path) is None
     assert "cannot read tests_comparison: a list is expected, not dict" in caplog.text
-    assert "cannot read comparison_upload" in caplog.text
-    summary.write_text(
-        yaml.safe_dump({"comparison_upload": {"status": "dry_run", "files": 2}})
-    )
-    assert read_comparison_upload(tmp_path) == WmUploadSummary(
-        status="dry_run", files=2
-    )
-
-
-def test_the_comparison_zip_leaves_out_what_the_run_directory_lacks(
-    tmp_path: Path,
-) -> None:
-    (tmp_path / "wm-artifacts" / TEST).mkdir(parents=True)
-    (tmp_path / "wm-artifacts" / TEST / "baseline-comparison.csv").write_text("x\n")
-    comparison = WmTestComparisonSummary(
-        test=TEST,
-        status="compared",
-        csv=f"wm-artifacts/{TEST}/baseline-comparison.csv",
-        metadata_csv=f"wm-artifacts/{TEST}/metadata-changes.csv",
-    )
-    archive = tmp_path / "comparison.zip"
-    assert (
-        write_comparison_zip(tmp_path, "runs/R/tests/a/T", [comparison], archive) == 1
-    )
-    with zipfile.ZipFile(archive) as opened:
-        assert opened.namelist() == [
-            f"runs/R/tests/a/T/wm-artifacts/{TEST}/baseline-comparison.csv"
-        ]
 
 
 def test_a_ledger_without_a_wm_summary_has_no_comparisons(tmp_path: Path) -> None:

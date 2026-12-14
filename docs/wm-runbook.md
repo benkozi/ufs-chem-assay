@@ -469,16 +469,13 @@ scale. `wm-plots/` is never part of the git
 (`fetch-transfer <graph run id> --dest .transfers` on the laptop). Follow-up: restart tiles are not drawn geographically;
 that needs each tile's grid file from the run's `INPUT/`.
 
-**Upload.** With `comparison.upload_evaluation: true`, the test run's
-compared tests' CSVs, nccmp logs and plots go up as one zip at the run's
-own path,
-`<ASSAY_OUTPUT_STORE>/runs/<graph run id>/tests/<toolchain>/ufs-weather-model/<test run id>/comparison.zip`
-(default store `s3://ufs-chem/assay-output`), its members at their paths
-under the root; `aws s3 cp <key> .` and `unzip` give the plots before any
-transfer. A key that already exists is refused; an unreachable store or a
-failed sync is `comparison upload: failed (...)` in `report`. To see the plan
-without uploading, re-run the evaluation by hand with
-`uv run ufs-chem-assay evaluate-tests --application ufs-weather-model --toolchain oneapi --exit-status <rt.sh's status> --dry-run`.
+**Getting the comparison output.** The compared tests' CSVs, nccmp logs
+and plots are in the run zip `transfer` puts in the output store
+(`fetch-transfer <graph run id> --dest .transfers`), and its manifest
+counts what differs per test without a download (`fetch-transfer --list`).
+The separate `comparison.zip` upload (`comparison.upload_evaluation`) was
+removed: a run config that still sets the key is refused. The
+`comparison.zip` objects already in the store are left there.
 
 **Where it runs.** Inside `evaluate-tests` on the login node, where the
 self-scheduled test stage already runs, with dask's threaded scheduler

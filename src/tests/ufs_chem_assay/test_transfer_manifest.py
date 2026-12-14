@@ -142,6 +142,21 @@ def test_test_counts_and_comparisons_come_from_the_report(
         rt_verdict="NOT OK",
         top_variables=[WmTopVariable(variable="t2m", max_abs_diff=0.2)],
     )
+    # The full comparison results: more variables differ than the members'
+    # top variables name (t2m, q2m), and a variable differing in two
+    # members counts once.
+    run_dir = tmp_path / "test-run"
+    results = run_dir / "wm-artifacts" / "other_oneapi" / "baseline-comparison.csv"
+    results.parent.mkdir(parents=True)
+    results.write_text(
+        "member,variable,data_match\n"
+        "sfcf024.nc,t2m,False\n"
+        "atmf024.nc,t2m,False\n"
+        "sfcf024.nc,q2m,False\n"
+        "sfcf024.nc,u10,False\n"
+        "sfcf024.nc,v10,True\n"
+        "missing.nc,,\n"
+    )
     report = RunReport(
         root_dir=tmp_path / "root",
         generated_at=_T0,
@@ -168,6 +183,7 @@ def test_test_counts_and_comparisons_come_from_the_report(
         ],
         tests=[
             _tests(
+                run_dir=run_dir,
                 comparisons=[
                     WmTestComparisonSummary(
                         test="control_oneapi",
@@ -181,11 +197,19 @@ def test_test_counts_and_comparisons_come_from_the_report(
                         passed=False,
                         members_compared=4,
                         members_differing=[differing, again],
+                        csv="wm-artifacts/other_oneapi/baseline-comparison.csv",
+                    ),
+                    WmTestComparisonSummary(
+                        test="gone_oneapi",
+                        status="compared",
+                        passed=False,
+                        members_compared=1,
+                        csv="wm-artifacts/gone_oneapi/baseline-comparison.csv",
                     ),
                     WmTestComparisonSummary(
                         test="skipped_oneapi", status="skipped", reason="no baseline"
                     ),
-                ]
+                ],
             ),
             _tests(application="catchem", tests=None, state=SessionState.NOT_EVALUATED),
         ],
@@ -200,19 +224,20 @@ def test_test_counts_and_comparisons_come_from_the_report(
     assert (session.passed, session.failed, session.skipped) == (5, 0, 1)
     assert session.comparisons == {"passed": 3}
     assert session.session_run_id == "01M9V0000000000000000000S1"
-    identical, differs, skipped = manifest.comparisons
+    identical, differs, gone, skipped = manifest.comparisons
     assert (identical.test, identical.identical, identical.variables_differing) == (
         "control_oneapi",
         True,
-        0,
+        None,  # no comparison results to count from
     )
     assert (differs.identical, differs.members_differing) == (False, 2)
-    assert differs.variables_differing == 2  # t2m and q2m, each once
+    assert differs.variables_differing == 3  # t2m, q2m and u10, each once
+    assert gone.variables_differing is None  # its results are not there
     assert (skipped.status, skipped.identical) == ("skipped", None)
     assert manifest.summary() == (
         f"report has issues; nodes {len(graph.nodes)} pending; tests 2 passed, "
         "1 failed, 1 skipped; sessions 5 passed, 1 skipped; "
-        "wm 1 of 2 compared identical"
+        "wm 1 of 3 compared identical"
     )
 
 

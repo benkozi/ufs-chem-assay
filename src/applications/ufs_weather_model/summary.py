@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import Field, ValidationError
+from pydantic import Field
 
 from logs import get_logger
 from models.base import StrictModel
@@ -44,29 +44,6 @@ class WmMemberDifference(StrictModel):
     top_variables: list[WmTopVariable] = Field(
         default_factory=list,
         description="The differing variables, largest max_abs_diff first, at most report_top_variables",
-    )
-
-
-class WmUploadSummary(StrictModel):
-    """The test run's comparison output, one zip, uploaded to its own path
-    in the output store: <store>/runs/<graph run id>/tests/.../<test run
-    id>/comparison.zip."""
-
-    status: Literal["uploaded", "dry_run", "refused", "failed"] = Field(
-        description=(
-            "uploaded; dry_run (planned, nothing moved); refused (the key "
-            "already exists); failed (see detail)"
-        )
-    )
-    destination: str | None = Field(
-        default=None, description="The zip's key; None when unknown"
-    )
-    files: int = Field(
-        default=0,
-        description="Files in the zip: the compared tests' CSVs, nccmp logs and plots",
-    )
-    detail: str | None = Field(
-        default=None, description="Why it was refused or failed; None otherwise"
     )
 
 
@@ -163,18 +140,3 @@ def read_comparisons(run_dir: Path) -> list[WmTestComparisonSummary]:
             "%s: cannot read tests_comparison: %s", run_dir / WM_SUMMARY, exc
         )
         return []
-
-
-def read_comparison_upload(run_dir: Path) -> WmUploadSummary | None:
-    """The test run's comparison upload; None without one, or when it
-    cannot be read (logged)."""
-    raw = _summary(run_dir).get("comparison_upload")
-    if raw is None:
-        return None
-    try:
-        return WmUploadSummary.model_validate(raw)
-    except ValidationError as exc:
-        logger.warning(
-            "%s: cannot read comparison_upload: %s", run_dir / WM_SUMMARY, exc
-        )
-        return None

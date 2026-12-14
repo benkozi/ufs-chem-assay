@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from pytest_mock import MockerFixture
+from ulid import ULID
 
 import apptests
 from applications.base import Stage
@@ -448,6 +449,49 @@ def test_summarize_tests_stale_checks_build_finish_and_respects_dry_run(
         lane={NodeRole.BUILD: pending_build},
     )
     assert not not_stale_pending.issues
+
+
+def test_a_test_run_the_latest_test_node_names_is_never_stale(
+    tmp_path: Path,
+) -> None:
+    """The Ursa run 01M9V6M4T54641G6KJK9JZEBBN: the test node started in the
+    same millisecond as the test run it minted, its clock finer than the
+    ULID's, and failed; the run was flagged stale against its own node."""
+    tests_root = tmp_path / "tests" / "cece"
+    run = make_test_run(tests_root)
+    apptests.record_local(
+        run, application="cece", toolchain="oneapi", provenance=_PROVENANCE
+    )
+    (tests_root / "tests.out").write_text("tic: x\ntoc: y\n")
+    apptests.evaluate(tests_root, tests_root, exit_status=1)
+    minted = ULID.from_str(run.test_run_id).datetime
+    own = _node(
+        "04-test-cece-oneapi",
+        NodeRole.TEST,
+        Stage.TEST,
+        state=NodeState.FAILED,
+        exit_status=1,
+        started_at=minted + timedelta(microseconds=899),
+        finished_at=minted + timedelta(minutes=18),
+    ).model_copy(update={"test_run_id": run.test_run_id})
+
+    def kinds(node: GraphNode) -> list[IssueKind]:
+        summary = summarize_tests(
+            tests_root,
+            run_dir=tests_root,
+            application="cece",
+            toolchain="oneapi",
+            lane={NodeRole.TEST: node},
+        )
+        return [i.kind for i in summary.issues]
+
+    assert IssueKind.TESTS_STALE not in kinds(own)
+    # Naming another test run, the node's result is not this one: stale,
+    # whatever the times say.
+    other = own.model_copy(
+        update={"test_run_id": str(ULID()), "started_at": minted - timedelta(hours=1)}
+    )
+    assert IssueKind.TESTS_STALE in kinds(other)
 
 
 def test_summarize_session_missing_run_yaml_includes_harness_node_cause(

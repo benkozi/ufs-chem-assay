@@ -152,12 +152,6 @@ def wm_run_dir(root: Path, test_run: str = TEST_RUN) -> Path:
     )
 
 
-def root_of(run_dir: Path) -> Path:
-    """The root a test run directory without toolchain or build is under:
-    <root>/runs/<graph run>/tests/<application>/<test run>."""
-    return run_dir.parents[4]
-
-
 def wm_section(**comparison: object) -> UfsWeatherModelRunSection:
     return UfsWeatherModelRunSection.model_validate(
         {
@@ -175,20 +169,16 @@ def evaluate_run(
     run_dir: Path,
     section: UfsWeatherModelRunSection,
     exit_status: int = 1,
-    *,
-    dry_run: bool = False,
 ) -> WmEvaluationResult:
     """The evaluation of the test run in run_dir (a wm_tree's), under its
     root."""
     return evaluate_wm_run(
         checkout=checkout,
-        root_dir=root_of(run_dir),
         run_dir=run_dir,
         platform=Platform.URSA,
         section=section,
         exit_status=exit_status,
         accounting_fn=lambda *_a, **_k: None,
-        dry_run=dry_run,
     )
 
 
@@ -197,9 +187,7 @@ def evaluate_one(
     run_dir: Path,
     section: UfsWeatherModelRunSection,
     exit_status: int = 1,
-    *,
-    dry_run: bool = False,
 ) -> tuple[int, WmTestComparisonSummary]:
-    result = evaluate_run(checkout, run_dir, section, exit_status, dry_run=dry_run)
+    result = evaluate_run(checkout, run_dir, section, exit_status)
     (comparison,) = result.summary.tests_comparison
     return result.exit_status, comparison

@@ -35,9 +35,7 @@ from applications.ufs_weather_model.summary import (
     WmMemberDifference,
     WmTestComparisonSummary,
     WmTopVariable,
-    WmUploadSummary,
 )
-from applications.ufs_weather_model.upload import upload_comparison
 from benchmarks import SlurmAccounting, slurm_accounting
 from comparison import (
     DirectoryComparison,
@@ -198,13 +196,6 @@ class WmRunSummary(StrictModel):
     tests_comparison: list[WmTestComparisonSummary] = Field(
         default_factory=list,
         description="Per test: the harness's comparison against rt.sh's baseline directory, or why there is none",
-    )
-    comparison_upload: WmUploadSummary | None = Field(
-        default=None,
-        description=(
-            "The test run's comparison.zip upload (comparison.upload_evaluation); "
-            "None when not asked for or no test was compared"
-        ),
     )
 
 
@@ -608,17 +599,13 @@ class WmRunEvaluator:
         self,
         *,
         checkout: Path,
-        root_dir: Path,
         run_dir: Path,
         platform: Platform,
         section: UfsWeatherModelRunSection,
         exit_status: int,
         accounting_fn: AccountingFn | None = None,
-        dry_run: bool = False,
     ) -> None:
-        self._root_dir = root_dir
         self._run_dir = run_dir
-        self._dry_run = dry_run
         self._checkout = checkout
         self._platform = platform
         self._section = section
@@ -995,19 +982,6 @@ class WmRunEvaluator:
             summaries.append(summary)
         return summaries
 
-    def _upload(
-        self, comparisons: list[WmTestComparisonSummary]
-    ) -> WmUploadSummary | None:
-        """The run's comparison output as one zip to the output store, when
-        comparison.upload_evaluation asks and a test was compared."""
-        if not self._section.comparison.upload_evaluation or not any(
-            comparison.status == "compared" for comparison in comparisons
-        ):
-            return None
-        return upload_comparison(
-            self._root_dir, self._run_dir, comparisons, dry_run=self._dry_run
-        )
-
     def _write_summary(
         self,
         compiles: list[WmTargetVerdict],
@@ -1016,7 +990,6 @@ class WmRunEvaluator:
         staged: list[str],
         evaluated_status: int,
         comparisons: list[WmTestComparisonSummary],
-        upload: WmUploadSummary | None,
     ) -> WmRunSummary:
         summary = WmRunSummary(
             machine=self._machine,
@@ -1029,7 +1002,6 @@ class WmRunEvaluator:
             jobs=jobs,
             staged_artifacts=["wm-summary.yaml", *staged],
             tests_comparison=comparisons,
-            comparison_upload=upload,
         )
         summary_path = self._run_dir / WM_SUMMARY
         summary_path.write_text(
@@ -1073,7 +1045,6 @@ class WmRunEvaluator:
             staged,
             evaluated_status,
             comparisons,
-            self._upload(comparisons),
         )
         logger.info(
             "wm evaluation: %d compile(s), %d test(s), exit=%d, staged=%d file(s)",
@@ -1090,29 +1061,22 @@ class WmRunEvaluator:
 def evaluate_wm_run(
     *,
     checkout: Path,
-    root_dir: Path,
     run_dir: Path,
     platform: Platform,
     section: UfsWeatherModelRunSection,
     exit_status: int,
     accounting_fn: AccountingFn | None = None,
-    dry_run: bool = False,
 ) -> WmEvaluationResult:
     """Parse `rt.sh` results (its output, `tests.out`, and the rt.conf,
     wm-run-env.yaml and wm-rundir.txt the stage left in the test run's
     directory `run_dir`), query Slurm accounting, write `tests.xml`,
     `wm-artifacts/` and `wm-plots/` there, and compare each kept run
-    directory against rt.sh's baseline directory. The comparison output is
-    uploaded as one zip at the run directory's path under `root_dir`
-    (comparison.upload_evaluation); `dry_run` plans that upload without
-    making it."""
+    directory against rt.sh's baseline directory."""
     return WmRunEvaluator(
         checkout=checkout,
-        root_dir=root_dir,
         run_dir=run_dir,
         platform=platform,
         section=section,
         exit_status=exit_status,
         accounting_fn=accounting_fn,
-        dry_run=dry_run,
     ).evaluate()

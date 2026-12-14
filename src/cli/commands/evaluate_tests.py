@@ -80,15 +80,6 @@ def register(subparsers: Subparsers, name: str) -> None:
         ),
     )
     evaluate.add_argument(
-        "--dry-run",
-        action="store_true",
-        help=(
-            "ufs-weather-model with comparison.upload_evaluation: plan the "
-            "comparison output's upload without uploading; the evaluation itself "
-            "is recorded as usual"
-        ),
-    )
-    evaluate.add_argument(
         "--exit-status",
         type=int,
         default=None,
@@ -135,12 +126,10 @@ def handler(args: argparse.Namespace) -> int:
             if isinstance(section, UfsWeatherModelRunSection):
                 wm_result = evaluate_wm_run(
                     checkout=config.checkout_dir(app),
-                    root_dir=config.root_dir,
                     run_dir=run_dir,
                     platform=config.platform,
                     section=section,
                     exit_status=args.exit_status,
-                    dry_run=args.dry_run,
                 )
                 effective_exit = wm_result.exit_status
                 wm_accounting = wm_result.accounting

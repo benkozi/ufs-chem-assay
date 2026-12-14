@@ -37,8 +37,6 @@ from ulid import ULID
 
 from applications.ufs_weather_model.summary import (
     WmTestComparisonSummary,
-    WmUploadSummary,
-    read_comparison_upload,
     read_comparisons,
 )
 from apptests import JunitFailure, captured_lines, junit_details, junit_reports
@@ -374,13 +372,6 @@ class TestsSummary(StrictModel):
             "A weather-model run's per-test comparisons against rt.sh's baseline "
             "directory (the test run's wm-artifacts/wm-summary.yaml); empty for "
             "other applications"
-        ),
-    )
-    comparison_upload: WmUploadSummary | None = Field(
-        default=None,
-        description=(
-            "A weather-model run's comparison.zip upload; None when not asked "
-            "for, nothing was compared, or for other applications"
         ),
     )
     issues: list[Issue] = Field(description="What is wrong with the run, if anything")
@@ -1065,12 +1056,15 @@ def _created_at(run_id: str) -> datetime | None:
         return None
 
 
-def _stale(
-    created: datetime | None, lane: Mapping[NodeRole, GraphNode]
-) -> Issue | None:
-    """A ledger older than the lane's latest build or build-finish, or than its
-    latest test stage when that one did not pass: the result shown is not this
-    build's."""
+def _stale(test_run_id: str, lane: Mapping[NodeRole, GraphNode]) -> Issue | None:
+    """A ledger older than the lane's latest build or build-finish, or not
+    the latest test stage's result when that one did not pass: the result
+    shown is not this build's. A test node that names its test run judges
+    by the id alone (it is stale only when the node names another run:
+    the node's clock is finer than the ULID's, so a run minted in the
+    node's first millisecond looks older than its own node); one that names
+    none (it ended before starting one) by time."""
+    created = _created_at(test_run_id)
     if created is None:
         return None
     later: tuple[GraphNode, str] | None = None
@@ -1091,8 +1085,12 @@ def _stale(
         if (
             test is not None
             and test.started_at is not None
-            and test.started_at > created
             and test.state is not NodeState.PASSED
+            and (
+                test.test_run_id != test_run_id
+                if test.test_run_id is not None
+                else test.started_at > created
+            )
         ):
             later = (test, "test stage")
     if later is None:
@@ -1314,7 +1312,7 @@ def summarize_tests(
         if comparison.parity_mismatches
     )
     if not dry_run:
-        stale = _stale(_created_at(ledger.run_id), lane)
+        stale = _stale(ledger.run_id, lane)
         if stale is not None:
             issues.append(stale)
     return TestsSummary(
@@ -1354,7 +1352,6 @@ def summarize_tests(
             else None
         ),
         comparisons=comparisons,
-        comparison_upload=read_comparison_upload(run_dir),
         issues=issues,
     )
 
@@ -1507,14 +1504,6 @@ def _comparison_lines(summary: TestsSummary) -> list[str]:
                 f"    metadata changed: {comparison.metadata_changes} "
                 f"({', '.join(shown)}{more})"
             )
-    upload = summary.comparison_upload
-    if upload is not None:
-        lines.append(
-            f"  comparison upload: {upload.status} -> {upload.destination} "
-            f"({upload.files} file(s))"
-            if upload.status in ("uploaded", "dry_run")
-            else f"  comparison upload: {upload.status} ({upload.detail})"
-        )
     return lines
 
 

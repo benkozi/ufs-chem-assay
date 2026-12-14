@@ -676,8 +676,9 @@ with `runs/<id>/graph.json` under the root) — into one payload,
   each lane's test counts (passed, failed, skipped; a junit error counts
   as failed, as everywhere in the harness) and issue kinds, each driver
   session's counts and comparisons, and each weather-model test's
-  comparison (identical or not, members compared and differing, distinct
-  variables among the differing members' largest differences). It records
+  comparison (identical or not, members compared and differing, and every
+  distinct variable whose data differ in any member, counted from the
+  test's `baseline-comparison.csv`, not the report's top few). It records
   nothing about when it was written and nothing from outside the run's
   files, so an unchanged run gets the same manifest.
 
@@ -944,9 +945,11 @@ together with the run's own copy, and `report` reads it:
   these lines: sessions and test runs both stand on the builds;
 - a test run with no record names the node that kept it from running
   (`no test run: 02-build-catchem-oneapi-musica.sh failed (exit 2)`);
-- a test run older than its variant's latest build, or than a later test
-  stage that failed, gets a `tests-stale` issue: the result shown is not
-  the current build's;
+- a test run older than its variant's latest build, or not the one a
+  later failed test stage names (`test_run_id` on its graph node; by time
+  only when that node started no test run), gets a `tests-stale` issue:
+  the result shown is not the current build's. The test node's own run is
+  never stale, whatever the clocks say;
 - a weather-model run's per-test comparison against `rt.sh`'s baseline
   directory (see `ufs-weather-model` below), with a `tests-parity` issue
   when the harness's comparison and `rt.sh` disagree on a member.
@@ -1058,7 +1061,7 @@ builds under the docker runtime.
   `docs/wm-runbook.md`). The `comparison:` block (`enabled`, `atol` /
   `rtol`, `baseline_dir`, `against_staged_when_creating`,
   `report_top_variables`, `plot`, `plot_atol` / `plot_rtol`,
-  `plot_scale` / `plot_decades`, `plot_max_variables`, `upload_evaluation`) configures the harness's own
+  `plot_scale` / `plot_decades`, `plot_max_variables`) configures the harness's own
   comparison of kept run directories against the baseline directory
   `rt.sh` used, beside `rt.sh`'s verdict and never changing it. That directory
   comes from `rt.sh`'s `baseline dir = ` log line
@@ -1092,20 +1095,12 @@ builds under the docker runtime.
   never clipped: `plot_scale: symlog` (the default) with a linear core
   `plot_decades` (4) below it, so a few hotspot cells do not wash out the
   rest of the map, or `linear`. The CSV's `plotted` column marks them. `wm-plots/` is never
-  part of the git `transfer` payload; the output store's run zip has it. With `comparison.upload_evaluation: true`,
-  the test run's comparison output — every compared test's CSVs, `nccmp`
-  logs and plots, nothing else and never model output — goes up as one
-  zip at the run's own path in the output store,
-  `<output store>/runs/<graph run id>/tests/[<toolchain>/]ufs-weather-model[/<build>]/<test run id>/comparison.zip`
-  (`ASSAY_OUTPUT_STORE`: an S3 prefix, by default
-  `s3://ufs-chem/assay-output`, or a local directory). Its members have the
-  paths they have under the root, `runs/<graph run id>/tests/.../wm-artifacts/<test>/…`
-  and `…/wm-plots/<test>/…` (the plots stored, the text deflated), so it
-  unpacks beside the run's other files. A key that already exists is
-  refused; `evaluate-tests --dry-run` plans the upload without making it;
-  an unreachable store or a failed sync is recorded (`comparison upload:
-  failed (...)` in `report`, once per test run) and never changes the exit
-  status. `aws s3 cp <key> .` fetches it.
+  part of the git `transfer` payload; the output store's run zip has it,
+  with every compared test's CSVs and `nccmp` logs
+  (`fetch-transfer <graph run id>`). There is no separate comparison
+  upload: `comparison.upload_evaluation` and its `comparison.zip` were
+  removed once the run zip held all of it, and a config that still sets
+  the key is refused. Zips it put in the store stay there.
   `transfer.git.max_mb` (default `25.0` MiB,
   `null` disables) guards `ufs-chem-assay transfer` against oversized payloads
   before anything is committed or pushed to the transfer git repository.

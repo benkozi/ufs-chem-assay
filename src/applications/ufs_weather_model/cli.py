@@ -131,10 +131,6 @@ class WmComparisonSection(StrictModel):
         ge=1,
         description="Plots per member at most, the largest max_abs_diff first",
     )
-    upload_evaluation: bool = Field(
-        default=False,
-        description="Sync the comparison CSVs, plots and nccmp logs to the output store",
-    )
 
     @field_validator("baseline_dir", mode="before")
     @classmethod

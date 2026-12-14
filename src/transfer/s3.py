@@ -4,47 +4,21 @@ store, uploaded only when no zip of the run there carries the digest
 (transfer.store), and the root's shared files to roots/<root id>/.
 
 Preparing an S3 store is one TCP connect to the bucket, so a node with no
-route to S3 fails at once instead of after the CLI's retries. `list_keys`
-and `why` are shared with the readers of S3 listings."""
+route to S3 fails at once instead of after the CLI's retries. `why` is
+shared with the readers of S3 listings."""
 
 from __future__ import annotations
 
-import fnmatch
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path, PurePosixPath
 from typing import ClassVar
 
-from s3_sync import LISTED_KEY, S3SyncConfig, sync
 from transfer import store
 from transfer.config import S3DestinationConfig
 from transfer.destinations import Delivered, DeliveryError, Destination, Payload
 from transfer.manifest import manifest_key, stored_manifest
-
-
-def list_keys(uri: str, pattern: str, *, profile: str | None) -> list[str]:
-    """The names of the objects directly under the prefix `uri` that match
-    `pattern`, sorted: a dry-run download into an empty directory, one
-    `(dryrun) download:` line per object (no `aws s3 ls`, no boto3). The
-    sync's own errors propagate (OSError, subprocess errors)."""
-    with tempfile.TemporaryDirectory() as empty:
-        result = sync(
-            S3SyncConfig(
-                source=uri,
-                destination=Path(empty),
-                dry_run=True,
-                exclude=["*"],
-                include=[pattern],
-                profile=profile,
-            )
-        )
-    names = []
-    for key in LISTED_KEY.findall(result.output):
-        relative = key.removeprefix(f"{uri}/")
-        if "/" not in relative and fnmatch.fnmatchcase(relative, pattern):
-            names.append(relative)
-    return sorted(names)
 
 
 def why(exc: Exception) -> str:
