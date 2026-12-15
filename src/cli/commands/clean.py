@@ -115,7 +115,7 @@ class _Plan:
         self.apply = apply
         self.removed = 0
         self.freed = 0
-        self.kept = 0
+        self.held_back = 0
         self.failed = False
 
     def remove(self, path: Path) -> None:
@@ -135,7 +135,7 @@ class _Plan:
         self.freed += size
 
     def keep(self, path: Path, reason: str, *, unsafe: bool) -> None:
-        self.kept += 1
+        self.held_back += 1
         what = path.relative_to(self.root)
         if unsafe:
             logger.warning("clean: kept %s: %s", what, reason)
@@ -143,14 +143,18 @@ class _Plan:
         else:
             logger.info("clean: kept %s: %s", what, reason)
 
-    def close(self) -> int:
+    def close(self, *, runs: int, selected: int) -> int:
+        """Log the summary: what went, how many runs the root holds, how many
+        --keep/--older-than selected and how many of those were held back."""
         verb = "removed" if self.apply else "would remove"
         logger.info(
-            "clean: %s %s path(s), %s; kept %s run(s)%s",
+            "clean: %s %s path(s), %s; %s run(s) in the root, %s selected, %s held back%s",
             verb,
             self.removed,
             human_size(self.freed),
-            self.kept,
+            runs,
+            selected,
+            self.held_back,
             "" if self.apply else "; nothing removed without --apply",
         )
         return 1 if self.failed else 0
@@ -318,4 +322,4 @@ def handler(args: argparse.Namespace) -> int:
 
     for path in working:
         plan.remove(path)
-    return plan.close()
+    return plan.close(runs=len(everything), selected=len(candidates))

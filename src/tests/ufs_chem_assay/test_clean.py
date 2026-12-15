@@ -320,7 +320,21 @@ def test_a_root_without_runs_has_nothing_to_remove(
 ) -> None:
     code, messages = _clean(tmp_path, caplog, "--keep=1", "--apply")
     assert code == 0
-    assert messages[-1] == "clean: removed 0 path(s), 0.0 B; kept 0 run(s)"
+    assert messages[-1] == (
+        "clean: removed 0 path(s), 0.0 B; 0 run(s) in the root, 0 selected, 0 held back"
+    )
+
+
+def test_the_summary_counts_the_runs_keep_protects(
+    tmp_path: Path, runs: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    # --keep covering every run selects none: the summary says the root still holds them
+    _ = runs
+    code, messages = _clean(tmp_path, caplog, "--keep=3", "--apply")
+    assert code == 0
+    assert messages[-1] == (
+        "clean: removed 0 path(s), 0.0 B; 3 run(s) in the root, 0 selected, 0 held back"
+    )
 
 
 # ── what stays ───────────────────────────────────────────────────────────────
@@ -354,6 +368,7 @@ def test_the_current_run_stays_even_when_selected(
     assert code == 0
     assert f"clean: kept runs/{runs[0]}: the current run" in messages
     assert not _run_dir(tmp_path, runs[1]).exists()
+    assert messages[-1].endswith("; 3 run(s) in the root, 2 selected, 1 held back")
 
 
 def test_a_run_with_an_unevaluated_test_run_stays(
