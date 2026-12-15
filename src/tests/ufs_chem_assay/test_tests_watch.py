@@ -35,13 +35,14 @@ from jobs import (
     read_test_ledger,
     write_test_ledger,
 )
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from models.conventions import CONVENTIONS
 from platforms import Platform, Runtime
+from selection import SELECTION_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import run_config_file
 from tests.ufs_chem_assay.test_watch import _ledger
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _TESTS_ENABLED: dict[str, object] = {
     "applications.cece.cmake_args": ["-DCMAKE_BUILD_TYPE=Debug", "-DENABLE_ESMF=ON"],
     "applications.cece.targets": ["all"],
@@ -1089,7 +1090,10 @@ def test_record_benchmarks_appends_a_tests_roots_rows_per_application(
     tmp_path: Path,
 ) -> None:
     committed = tmp_path / "config"
-    mocker.patch("cli.commands.record_benchmarks.BUILTIN_CONFIG_DIR", committed)
+    mocker.patch(
+        "cli.commands.record_benchmarks.SELECTION_CONVENTIONS",
+        SELECTION_CONVENTIONS.model_copy(update={"builtin_config_dir": committed}),
+    )
     root = _tests_root(rendered)
     target = committed / "cece" / "tests-benchmarks.csv"
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
@@ -1126,7 +1130,10 @@ def test_record_benchmarks_reports_unreadable_and_unappendable_rows(
     tmp_path: Path,
 ) -> None:
     mocker.patch(
-        "cli.commands.record_benchmarks.BUILTIN_CONFIG_DIR", tmp_path / "config"
+        "cli.commands.record_benchmarks.SELECTION_CONVENTIONS",
+        SELECTION_CONVENTIONS.model_copy(
+            update={"builtin_config_dir": tmp_path / "config"}
+        ),
     )
     root = _tests_root(rendered)
     root.mkdir(parents=True)

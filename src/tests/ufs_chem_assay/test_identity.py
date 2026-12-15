@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from pytest_mock import MockerFixture
 
-from identity import HARNESS_NAME, HARNESS_ROOT, harness_commit, harness_version
+from identity import IDENTITY_CONVENTIONS, harness_commit, harness_version
 
 
 def _git(path: Path, *args: str) -> str:
@@ -21,12 +21,12 @@ def _git(path: Path, *args: str) -> str:
 
 
 def test_harness_root_is_the_repository() -> None:
-    assert (HARNESS_ROOT / "pyproject.toml").is_file()
-    assert (HARNESS_ROOT / "src" / "identity.py").is_file()
+    assert (IDENTITY_CONVENTIONS.harness_root / "pyproject.toml").is_file()
+    assert (IDENTITY_CONVENTIONS.harness_root / "src" / "identity.py").is_file()
 
 
 def test_harness_version_is_the_installed_metadata() -> None:
-    assert harness_version() == version(HARNESS_NAME)
+    assert harness_version() == version(IDENTITY_CONVENTIONS.harness_name)
 
 
 def test_harness_commit_of_a_clean_checkout(tmp_path: Path) -> None:
@@ -51,7 +51,9 @@ def test_harness_commit_is_null_with_a_warning_outside_git(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     # An installed wheel is a legitimate way to run: never fatal.
-    with caplog.at_level(logging.WARNING, logger=f"{HARNESS_NAME}.identity"):
+    with caplog.at_level(
+        logging.WARNING, logger=f"{IDENTITY_CONVENTIONS.harness_name}.identity"
+    ):
         assert harness_commit(tmp_path) is None
     assert any("not a git checkout" in record.message for record in caplog.records)
 
@@ -67,6 +69,8 @@ def test_harness_commit_is_null_when_git_fails(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     mocker.patch("identity.subprocess.run", side_effect=OSError("no git"))
-    with caplog.at_level(logging.WARNING, logger=f"{HARNESS_NAME}.identity"):
+    with caplog.at_level(
+        logging.WARNING, logger=f"{IDENTITY_CONVENTIONS.harness_name}.identity"
+    ):
         assert harness_commit(tmp_path) is None
     assert any("git failed" in record.message for record in caplog.records)

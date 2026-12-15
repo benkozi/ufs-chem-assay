@@ -25,7 +25,7 @@ from cli.graph import (
     read_graph,
     write_graph,
 )
-from cli.layout import GRAPH_RUN_ID_ENV, TEST_RUN_ID_ENV
+from cli.layout import LAYOUT_CONVENTIONS
 from cli.run_config import ConcurrencySection, RunConfig
 from cli.scheduler import (
     cancel_graph,
@@ -36,7 +36,7 @@ from cli.scheduler import (
     tick_graph,
 )
 from cli.sessions import session_root
-from cli.stages import BUILD_OK_MARKER
+from cli.stages import STAGE_CONVENTIONS
 from jobs import (
     JobLedger,
     JobRef,
@@ -260,7 +260,9 @@ class TestLocalWorkers:
         config = _make_config(tmp_path)
         # The worker knows its graph run: harness commands it calls take it.
         _write_exec_script(
-            tmp_path, "01-source-cece.sh", f"echo hello-from-${GRAPH_RUN_ID_ENV}"
+            tmp_path,
+            "01-source-cece.sh",
+            f"echo hello-from-${LAYOUT_CONVENTIONS.graph_run_id_env}",
         )
         # Stale exit file must be unlinked on spawn.
         stale = tmp_path / "runs" / "RUN1" / "logs" / ".01-source-cece.exit"
@@ -302,7 +304,11 @@ class TestLocalWorkers:
         # A test run in place: the scheduler mints its id, records it on the
         # node and exports it, so begin-tests makes that run's directory.
         config = _make_config(tmp_path)
-        _write_exec_script(tmp_path, "04-test-cece.sh", f"echo run-${TEST_RUN_ID_ENV}")
+        _write_exec_script(
+            tmp_path,
+            "04-test-cece.sh",
+            f"echo run-${LAYOUT_CONVENTIONS.test_run_id_env}",
+        )
         node = _node("04-test-cece", role=NodeRole.TEST, stage=Stage.TEST)
         graph = _graph([node])
         ids: list[str] = []
@@ -777,9 +783,9 @@ class TestSlurmPollingAndJudging:
         assert b2.exit_status == 1
         assert b2.detail == "Slurm TIMEOUT (exit 0)"
 
-        # 4. Left queue + sacct None + BUILD_OK_MARKER present -> PASSED
+        # 4. Left queue + sacct None + build marker present -> PASSED
         build_dir.mkdir(parents=True, exist_ok=True)
-        marker = build_dir / BUILD_OK_MARKER
+        marker = build_dir / STAGE_CONVENTIONS.build_ok_marker
         marker.write_text("ok\n")
         b3 = _node(
             "02-build-cece",
@@ -795,7 +801,7 @@ class TestSlurmPollingAndJudging:
         assert b3.state is NodeState.PASSED
         assert b3.exit_status == 0
 
-        # 5. Left queue + sacct None + BUILD_OK_MARKER missing -> FAILED
+        # 5. Left queue + sacct None + build marker missing -> FAILED
         marker.unlink()
         b4 = _node(
             "02-build-cece",
@@ -809,7 +815,10 @@ class TestSlurmPollingAndJudging:
         assert reconcile_graph(tmp_path, config, _graph([b4]), now=lambda: T0) is True
         assert b4.state is NodeState.FAILED
         assert b4.exit_status == 1
-        assert b4.detail == f"no sacct record for job 104 and {BUILD_OK_MARKER} missing"
+        assert (
+            b4.detail
+            == f"no sacct record for job 104 and {STAGE_CONVENTIONS.build_ok_marker} missing"
+        )
 
     def test_slurm_test_overdue_and_evaluate(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1096,7 +1105,7 @@ class TestStartReadyNodesAndConcurrency:
         marker = (
             config.checkout_dir(app)
             / config.applications["cece"].build_dirname
-            / BUILD_OK_MARKER
+            / STAGE_CONVENTIONS.build_ok_marker
         )
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text("stale\n")

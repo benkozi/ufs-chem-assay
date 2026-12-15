@@ -12,8 +12,8 @@ from pathlib import Path
 
 import apptests
 from cli.commands import Subparsers, add_run_id_argument
-from cli.layout import TEST_RUN_ID_ENV
-from cli.run_config import HARNESS_ROOT
+from cli.layout import LAYOUT_CONVENTIONS
+from cli.run_config import IDENTITY_CONVENTIONS
 from cli.selectors import one_build_config, one_toolchain_config, selected_applications
 from cli.sessions import (
     load_effective,
@@ -35,7 +35,7 @@ def register(subparsers: Subparsers, name: str) -> None:
             "start a test run of an application's own tests made in place "
             "(docker, native, a self-scheduled application): make its directory, "
             "runs/<run id>/tests/[<toolchain>/]<application>[/<build>]/<test run "
-            f"id>/, named by ${TEST_RUN_ID_ENV} (the scheduler exports it) or a "
+            f"id>/, named by ${LAYOUT_CONVENTIONS.test_run_id_env} (the scheduler exports it) or a "
             "new id, write its ledger there and print the directory. The "
             "rendered test stage calls this before the tests run"
         ),
@@ -76,7 +76,7 @@ def register(subparsers: Subparsers, name: str) -> None:
 def handler(args: argparse.Namespace) -> int:
     """The directory on stdout, alone (the log goes to stderr), exit 0;
     every failure is one ERROR line and exit 1, with nothing written."""
-    root_dir = args.root_dir or HARNESS_ROOT.parent
+    root_dir = args.root_dir or IDENTITY_CONVENTIONS.harness_root.parent
     try:
         config = one_toolchain_config(
             load_effective(root_dir, args.run_id), args.toolchain
@@ -95,7 +95,7 @@ def handler(args: argparse.Namespace) -> int:
                 "begin-tests starts a test run made in place; under the slurm "
                 "runtime submit-tests starts the run as a job"
             )
-        exported = os.environ.get(TEST_RUN_ID_ENV) or None
+        exported = os.environ.get(LAYOUT_CONVENTIONS.test_run_id_env) or None
         test_run = new_test_run(config, app, exported)
         apptests.record_local(
             test_run,

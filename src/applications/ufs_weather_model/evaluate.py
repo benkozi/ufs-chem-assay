@@ -30,8 +30,7 @@ from applications.ufs_weather_model.baseline import (
 from applications.ufs_weather_model.cli import UfsWeatherModelRunSection, WmCompiler
 from applications.ufs_weather_model.rt_conf import WmRunManifest
 from applications.ufs_weather_model.summary import (
-    WM_PLOTS_DIRNAME,
-    WM_SUMMARY,
+    WM_SUMMARY_CONVENTIONS,
     WmMemberDifference,
     WmTestComparisonSummary,
     WmTopVariable,
@@ -112,6 +111,13 @@ class WmEvalConventions(StrictModel):
         default=40,
         gt=0,
         description="Maximum number of diagnostic tail lines captured for a failed target",
+    )
+
+    metadata_examples: int = Field(
+        3,
+        description=(
+            "How many metadata changes wm-summary.yaml names (all are in the CSV)."
+        ),
     )
 
 
@@ -515,10 +521,6 @@ def _stage_artifacts(
     return staged
 
 
-# How many metadata changes wm-summary.yaml names (all are in the CSV).
-METADATA_EXAMPLES = 3
-
-
 def _is_inside(member: str) -> bool:
     relative = PurePosixPath(member)
     return bool(member) and not relative.is_absolute() and ".." not in relative.parts
@@ -894,7 +896,7 @@ class WmRunEvaluator:
             metadata_examples=[
                 f"{c.member}: {c.variable} {c.check.removeprefix('attribute:')} "
                 f"{c.baseline_value!r} -> {c.run_value!r}"
-                for c in changes[:METADATA_EXAMPLES]
+                for c in changes[: WM_EVAL_CONVENTIONS.metadata_examples]
             ],
             csv=f"wm-artifacts/{csv_path.relative_to(art_root).as_posix()}",
             metadata_csv=f"wm-artifacts/{metadata_path.relative_to(art_root).as_posix()}",
@@ -919,7 +921,7 @@ class WmRunEvaluator:
                 member, options.plot_atol, options.plot_rtol, options.plot_max_variables
             ):
                 name = f"{member.member.replace('/', '__')}__{variable.name}.png"
-                relative = f"{WM_PLOTS_DIRNAME}/{test_id}/{name}"
+                relative = f"{WM_SUMMARY_CONVENTIONS.plots_dirname}/{test_id}/{name}"
                 assert variable.max_abs_diff is not None  # plot_candidates
                 try:
                     made = render_wm_bias_plot(
@@ -950,7 +952,9 @@ class WmRunEvaluator:
         """One entry per test: compared, skipped with the reason, or the
         error that stopped it (logged; never the run's verdict)."""
         # Plots are this evaluation's, or none: never an earlier one's.
-        shutil.rmtree(self._run_dir / WM_PLOTS_DIRNAME, ignore_errors=True)
+        shutil.rmtree(
+            self._run_dir / WM_SUMMARY_CONVENTIONS.plots_dirname, ignore_errors=True
+        )
         reason = self._skip_reason()
         manifest = self._manifest
         if reason is not None or manifest is None:
@@ -1011,7 +1015,7 @@ class WmRunEvaluator:
             staged_artifacts=["wm-summary.yaml", *staged],
             tests_comparison=comparisons,
         )
-        summary_path = self._run_dir / WM_SUMMARY
+        summary_path = self._run_dir / WM_SUMMARY_CONVENTIONS.summary
         summary_path.write_text(
             yaml.safe_dump(summary.model_dump(mode="json"), sort_keys=False)
         )

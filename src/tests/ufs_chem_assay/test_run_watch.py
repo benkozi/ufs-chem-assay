@@ -16,10 +16,10 @@ import logs
 from cli.graph import NodeState, TaskGraph, read_graph, write_graph
 from cli.main import main
 from cli.sessions import current_layout
-from cli.stages import BUILD_OK_MARKER
+from cli.stages import STAGE_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import REMOVE, TEMPLATES_DIR, run_config_file
 
-_CLI_LOGGER = f"{logs.LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{logs.LOG_CONVENTIONS.logger_name}.cli"
 
 
 def _daily(tmp_path: Path, stages: list[str]) -> Path:
@@ -240,7 +240,7 @@ def test_live_root_guard_reconciles_against_existing_effective_config(
 
     # 2. Finished in Slurm, no sacct record, marker present: reconciles against
     # the root's cece run-config.yaml (not monetio's config!) and settles cleanly.
-    marker = root / "CECE" / "build" / BUILD_OK_MARKER
+    marker = root / "CECE" / "build" / STAGE_CONVENTIONS.build_ok_marker
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text("")
     mocker.patch("cli.scheduler.queue_states", return_value={})

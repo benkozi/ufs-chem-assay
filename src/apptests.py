@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from benchmarks import (
     SlurmAccounting,
@@ -55,6 +55,45 @@ from jobs import (
 from logs import get_logger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
+
+
+class AppTestsConventions(StrictModel):
+    """How an application's own test run is read and recorded."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    problems: frozenset[str] = Field(
+        frozenset({"failure", "error"}),
+        description="The elements of a junit test case that say it failed.",
+    )
+    failed_names_limit: int = Field(
+        50,
+        description=(
+            "The most failed tests a benchmark row names: a run where everything "
+            "failed is not a list anyone counts from."
+        ),
+    )
+    capture_limit: int = Field(
+        200,
+        description=(
+            "The most lines one run's capture patterns keep in its ledger: the ledger "
+            "is a record to read, the junit reports stay the full text."
+        ),
+    )
+    test_run_id_env: str = Field(
+        CONVENTIONS.env_var("TEST_RUN_ID"),
+        description="The environment variable a test job carries: which test run it is",
+    )
+    graph_run_id_env: str = Field(
+        CONVENTIONS.env_var("GRAPH_RUN_ID"),
+        description=(
+            "The environment variable a test job carries: which graph run started it"
+        ),
+    )
+
+
+APPTESTS_CONVENTIONS = AppTestsConventions()
+
 
 logger = get_logger("apptests")
 
@@ -126,10 +165,6 @@ class JunitDetails(StrictModel):
     failed: list[JunitFailure] = Field(description="The failed tests, report by report")
     skipped: list[str] = Field(description="The skipped tests' names, likewise")
     cases: list[JunitCase] = Field(description="Every test, likewise")
-
-
-# The elements of a junit test case that say it failed.
-_PROBLEMS = frozenset({"failure", "error"})
 
 
 def _lines(text: str | None) -> list[str]:
@@ -239,37 +274,30 @@ def junit_details(ledger: TestLedger) -> JunitDetails:
     return JunitDetails(failed=failed, skipped=skipped, cases=cases)
 
 
-# The most failed tests a benchmark row names: a run where everything failed
-# is not a list anyone counts from.
-FAILED_NAMES_LIMIT = 50
-
-
 def _failed_names(ledger: TestLedger, counts: TestCounts | None) -> str | None:
     """The run's failed tests for its benchmark row: the names in report
     order joined by ';' (one inside a name written ','), the ones beyond
-    FAILED_NAMES_LIMIT as '(+N more)'. None when no test failed or no
+    APPTESTS_CONVENTIONS.failed_names_limit as '(+N more)'. None when no test failed or no
     report says which."""
     if counts is None or not counts.failed:
         return None
     names = [failure.name.replace(";", ",") for failure in junit_details(ledger).failed]
     if not names:
         return None
-    more = len(names) - FAILED_NAMES_LIMIT
+    more = len(names) - APPTESTS_CONVENTIONS.failed_names_limit
     return ";".join(
-        [*names[:FAILED_NAMES_LIMIT], *([f"(+{more} more)"] if more > 0 else [])]
+        [
+            *names[: APPTESTS_CONVENTIONS.failed_names_limit],
+            *([f"(+{more} more)"] if more > 0 else []),
+        ]
     )
-
-
-# The most lines one run's capture patterns keep in its ledger: the ledger is
-# a record to read, the junit reports stay the full text.
-CAPTURE_LIMIT = 200
 
 
 def captured_lines(ledger: TestLedger) -> list[CapturedLine]:
     """The lines of any test's junit record (its failure's text, its
     captured output) that one of the ledger's capture patterns is found in,
     over every report of the run that can be read, in report order and at
-    most CAPTURE_LIMIT of them (a warning says how many matched). A passing
+    most APPTESTS_CONVENTIONS.capture_limit of them (a warning says how many matched). A passing
     test's output is in its junit record and nowhere else — ctest keeps
     about a kilobyte of it — so this is where a value a test printed about
     what it measured is kept."""
@@ -287,7 +315,11 @@ def captured_lines(ledger: TestLedger) -> list[CapturedLine]:
         for case in root.iter("testcase"):
             name = case.get("name", "(unnamed)")
             texts = [
-                *(element.text for element in case if element.tag in _PROBLEMS),
+                *(
+                    element.text
+                    for element in case
+                    if element.tag in APPTESTS_CONVENTIONS.problems
+                ),
                 case.findtext("system-out"),
                 case.findtext("system-err"),
             ]
@@ -297,14 +329,14 @@ def captured_lines(ledger: TestLedger) -> list[CapturedLine]:
                 for line in _lines(text)
                 if any(pattern.search(line) for pattern in patterns)
             ]
-    if len(found) > CAPTURE_LIMIT:
+    if len(found) > APPTESTS_CONVENTIONS.capture_limit:
         logger.warning(
             "tests.capture matched %s lines; the first %s are kept in the ledger "
             "(the junit reports have them all): narrow the patterns",
             len(found),
-            CAPTURE_LIMIT,
+            APPTESTS_CONVENTIONS.capture_limit,
         )
-    return found[:CAPTURE_LIMIT]
+    return found[: APPTESTS_CONVENTIONS.capture_limit]
 
 
 def _counts(ledger: TestLedger, out_text: str) -> TestCounts | None:
@@ -380,11 +412,6 @@ def _settle_previous(
     scancel([job_id], clusters=cluster)
 
 
-# The environment a test job runs with: which test run and graph run it is.
-TEST_RUN_ID_ENV = CONVENTIONS.env_var("TEST_RUN_ID")
-GRAPH_RUN_ID_ENV = CONVENTIONS.env_var("GRAPH_RUN_ID")
-
-
 class TestRun(StrictModel):
     """Who a test run is and where it lives: its ids and its directory."""
 
@@ -430,8 +457,8 @@ def submit(
         [
             f"--output={run_dir / f'{stem}-%j.out'}",
             (
-                f"--export=ALL,{TEST_RUN_ID_ENV}={test_run.test_run_id},"
-                f"{GRAPH_RUN_ID_ENV}={test_run.graph_run_id}"
+                f"--export=ALL,{APPTESTS_CONVENTIONS.test_run_id_env}={test_run.test_run_id},"
+                f"{APPTESTS_CONVENTIONS.graph_run_id_env}={test_run.graph_run_id}"
             ),
         ],
     )

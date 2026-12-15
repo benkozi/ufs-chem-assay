@@ -12,6 +12,7 @@ from pathlib import Path
 
 import yaml
 from pydantic import (
+    ConfigDict,
     Field,
     PrivateAttr,
     SerializeAsAny,
@@ -41,12 +42,12 @@ from cli.run_config.sections import (
     UvSection,
 )
 from cli.run_config.sessions import (
-    SESSION_NAME,
+    SESSION_CONFIG_CONVENTIONS,
     ResolvedSession,
     SessionOverlay,
     overlaid,
 )
-from identity import HARNESS_ROOT
+from identity import IDENTITY_CONVENTIONS
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from models.strict_yaml import load_yaml
@@ -59,6 +60,21 @@ from platforms import (
     module_init,
 )
 from transfer.config import TransferSection
+
+
+class RunConfigConventions(StrictModel):
+    """The keys a run config treats specially."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    extends: str = Field(
+        "extends",
+        description="The key naming the run config a run config extends",
+    )
+
+
+RUN_CONFIG_CONVENTIONS = RunConfigConventions()
+
 
 # name -> adapter, or ValueError naming the registered ones: the registry's
 # get_application. Injected by the caller (cli/main.py, the tests) because
@@ -192,7 +208,7 @@ class RunConfig(StrictModel):
             for name in value:
                 if (
                     not isinstance(name, str)
-                    or not SESSION_NAME.match(name)
+                    or not SESSION_CONFIG_CONVENTIONS.session_name_pattern.match(name)
                     or name in ("all", CONVENTIONS.runs_dirname)
                 ):
                     raise ValueError(
@@ -236,7 +252,9 @@ class RunConfig(StrictModel):
     def _session_names(cls, value: object) -> object:
         if isinstance(value, dict):
             for name in value:
-                if not isinstance(name, str) or not SESSION_NAME.match(name):
+                if not isinstance(
+                    name, str
+                ) or not SESSION_CONFIG_CONVENTIONS.session_name_pattern.match(name):
                     raise ValueError(
                         f"sessions: {name!r} is not a session name (lower-case "
                         "letters, digits and dashes: it names a directory and a script)"
@@ -439,7 +457,9 @@ class RunConfig(StrictModel):
             loaded["root_dir"] = root_dir
         apply_overrides(overrides, loaded)
         loaded["platform"] = loaded.get("platform") or detect_platform()
-        loaded["root_dir"] = loaded.get("root_dir") or HARNESS_ROOT.parent
+        loaded["root_dir"] = (
+            loaded.get("root_dir") or IDENTITY_CONVENTIONS.harness_root.parent
+        )
         return cls.model_validate(
             loaded, context={"resolve_application": resolve_application}
         )
@@ -696,9 +716,6 @@ class RunConfig(StrictModel):
             )
 
 
-EXTENDS = "extends"
-
-
 def _merged(base: dict[str, object], over: dict[str, object]) -> dict[str, object]:
     """`over` deep-merged onto `base`: mappings key by key, anything else
     (scalars, lists, null) replacing."""
@@ -738,16 +755,16 @@ def load_extended(
         raise ValueError(f"run config {path} is not valid YAML ({exc})") from exc
     if not isinstance(loaded, dict):
         raise ValueError(f"run config {path} is not a mapping")
-    if EXTENDS not in loaded:
+    if RUN_CONFIG_CONVENTIONS.extends not in loaded:
         return loaded, (path,)
-    base = loaded.pop(EXTENDS)
+    base = loaded.pop(RUN_CONFIG_CONVENTIONS.extends)
     if not isinstance(base, str) or not base.strip():
         raise ValueError(
-            f"{EXTENDS}: {path} must name one run config file path, got {base!r}"
+            f"{RUN_CONFIG_CONVENTIONS.extends}: {path} must name one run config file path, got {base!r}"
         )
     base_path = Path(base).expanduser()
     if not base_path.is_absolute():
-        base_path = HARNESS_ROOT / base_path
+        base_path = IDENTITY_CONVENTIONS.harness_root / base_path
     below, files = load_extended(base_path, (*chain, path))
     return _merged(below, loaded), (path, *files)
 

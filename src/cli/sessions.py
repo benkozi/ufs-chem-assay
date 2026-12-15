@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from pydantic import Field, ValidationError
+from pydantic import ConfigDict, Field, ValidationError
 from ulid import ULID
 
 from applications.base import Application, Stage
@@ -28,25 +28,41 @@ from cli.graph import (
 )
 from cli.layout import RunLayout
 from cli.run_config import ResolvedSession, RunConfig
-from cli.run_report import DEFAULT_TAIL, StageSummary, summarize_stage
+from cli.run_report import RUN_REPORT_CONVENTIONS, StageSummary, summarize_stage
 from cli.selectors import build_configs
-from cli.stages import SCRIPT_INDEX, stage_name, tests_enabled
+from cli.stages import STAGE_CONVENTIONS, stage_name, tests_enabled
 from identity import harness_commit, harness_version
 from jobs import TestLedger, TestProvenance
 from logs import get_logger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
 
-logger = get_logger("cli")
 
-_RESUME_INDEX = SCRIPT_INDEX[Stage.RESUME]
-_STAGE_ROLES = (
-    NodeRole.MODULEFILES,
-    NodeRole.SOURCE,
-    NodeRole.BUILD,
-    NodeRole.BUILD_FINISH,
-    NodeRole.DATA,
-)
+class SessionsConventions(StrictModel):
+    """Which scripts and lane roles a session's graph is built from."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    resume_index: int = Field(
+        STAGE_CONVENTIONS.script_index[Stage.RESUME],
+        description="The script slot of the harness stage's resume half",
+    )
+    stage_roles: tuple[NodeRole, ...] = Field(
+        (
+            NodeRole.MODULEFILES,
+            NodeRole.SOURCE,
+            NodeRole.BUILD,
+            NodeRole.BUILD_FINISH,
+            NodeRole.DATA,
+        ),
+        description="The lane roles a session runs before its driver tests, in order",
+    )
+
+
+SESSIONS_CONVENTIONS = SessionsConventions()
+
+
+logger = get_logger("cli")
 
 
 class WatchedSession(StrictModel):
@@ -105,7 +121,8 @@ def configured_sessions(
                     session=session.name,
                     toolchain=config.toolchain,
                     root=session_root(config, app, session, graph),
-                    script=scripts_dir / f"{_RESUME_INDEX:02d}-{name}.sh",
+                    script=scripts_dir
+                    / f"{SESSIONS_CONVENTIONS.resume_index:02d}-{name}.sh",
                 )
             )
     return watched
@@ -406,7 +423,7 @@ def stage_summaries(
     graph: TaskGraph | None,
     lanes: Iterable[tuple[str | None, str, str | None]],
     *,
-    tail: int = DEFAULT_TAIL,
+    tail: int = RUN_REPORT_CONVENTIONS.default_tail,
     target_ids: set[str] | None = None,
 ) -> list[StageSummary]:
     """The report's stage lines: each lane's modulefiles, source, build,
@@ -417,7 +434,7 @@ def stage_summaries(
     summaries: list[StageSummary] = []
     for toolchain, application, build in lanes:
         found = lane_outcomes(graph, toolchain, application, build)
-        for role in _STAGE_ROLES:
+        for role in SESSIONS_CONVENTIONS.stage_roles:
             node = found.get(role)
             if (
                 node is not None
@@ -439,7 +456,9 @@ def job_script_for_tests(
     stage script:
     <scripts_dir>/04-test-<application>[-<toolchain>][-<build>].sbatch."""
     name = stage_name(Stage.TEST, app.name, toolchain, build=build)
-    return scripts_dir / f"{SCRIPT_INDEX[Stage.TEST]:02d}-{name}.sbatch"
+    return (
+        scripts_dir / f"{STAGE_CONVENTIONS.script_index[Stage.TEST]:02d}-{name}.sbatch"
+    )
 
 
 def provenance_for_tests(config: RunConfig, app: Application) -> TestProvenance:

@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import yaml
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from benchmarks import SlurmAccounting, slurm_accounting
 from logs import get_logger
@@ -33,18 +33,40 @@ from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from platforms import Platform, Runtime
 
+
+class JobConventions(StrictModel):
+    """How Slurm's clients are asked about jobs and what their answers mean."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    slurm_client_timeout_s: int = Field(
+        60,
+        description=(
+            "Seconds a Slurm client (squeue, sacct) may take before it is given up on"
+        ),
+    )
+    queued_unknown: str = Field(
+        "UNKNOWN",
+        description=(
+            "The states squeue reports while a job still occupies the queue; anything "
+            "a poll cannot classify is treated as queued so the next poll decides."
+        ),
+    )
+    ids_gone: re.Pattern[str] = Field(
+        re.compile(r"Invalid job id"),
+        description=(
+            "What squeue says on stderr when every asked-for id has left the queue "
+            "(`slurm_load_jobs error: Invalid job id specified`). Any other nonzero "
+            "exit — the controller unreachable, an RPC timeout — says nothing about "
+            "the jobs."
+        ),
+    )
+
+
+JOB_CONVENTIONS = JobConventions()
+
+
 logger = get_logger("jobs")
-
-_SLURM_CLIENT_TIMEOUT_S = 60
-
-# The states squeue reports while a job still occupies the queue; anything a
-# poll cannot classify is treated as queued so the next poll decides.
-QUEUED_UNKNOWN = "UNKNOWN"
-
-# What squeue says on stderr when every asked-for id has left the queue
-# (`slurm_load_jobs error: Invalid job id specified`). Any other nonzero exit
-# — the controller unreachable, an RPC timeout — says nothing about the jobs.
-_IDS_GONE = re.compile(r"Invalid job id")
 
 
 class JobRef(NamedTuple):
@@ -402,7 +424,7 @@ def submit_job(script: Path, options: Sequence[str] = ()) -> JobRef:
             capture_output=True,
             text=True,
             check=False,
-            timeout=_SLURM_CLIENT_TIMEOUT_S,
+            timeout=JOB_CONVENTIONS.slurm_client_timeout_s,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SlurmSubmissionError(
@@ -448,13 +470,13 @@ def queue_states(job_ids: Iterable[str], clusters: str | None = None) -> dict[st
             capture_output=True,
             text=True,
             check=False,
-            timeout=_SLURM_CLIENT_TIMEOUT_S,
+            timeout=JOB_CONVENTIONS.slurm_client_timeout_s,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         logger.warning(
             "squeue unavailable (%s); treating %s job(s) as queued", exc, len(ids)
         )
-        return dict.fromkeys(ids, QUEUED_UNKNOWN)
+        return dict.fromkeys(ids, JOB_CONVENTIONS.queued_unknown)
     states: dict[str, str] = {}
     for line in completed.stdout.splitlines():
         parts = line.split()
@@ -462,14 +484,14 @@ def queue_states(job_ids: Iterable[str], clusters: str | None = None) -> dict[st
             states[parts[0]] = parts[1]
     if completed.returncode != 0 and not states:
         stderr = completed.stderr.strip()
-        if not _IDS_GONE.search(stderr):
+        if not JOB_CONVENTIONS.ids_gone.search(stderr):
             logger.warning(
                 "squeue failed (exit %s: %s); treating %s job(s) as queued",
                 completed.returncode,
                 stderr or "no message",
                 len(ids),
             )
-            return dict.fromkeys(ids, QUEUED_UNKNOWN)
+            return dict.fromkeys(ids, JOB_CONVENTIONS.queued_unknown)
         logger.debug(
             "squeue exited %s for %s (every id gone): %s",
             completed.returncode,
@@ -527,7 +549,7 @@ def scancel(job_ids: list[str], clusters: str | None = None) -> None:
             capture_output=True,
             text=True,
             check=False,
-            timeout=_SLURM_CLIENT_TIMEOUT_S,
+            timeout=JOB_CONVENTIONS.slurm_client_timeout_s,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         logger.warning("scancel %s did not run: %s", " ".join(job_ids), exc)

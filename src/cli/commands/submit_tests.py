@@ -11,7 +11,7 @@ from pathlib import Path
 import apptests
 from cli.commands import Subparsers, add_run_id_argument
 from cli.graph import read_graph
-from cli.run_config import HARNESS_ROOT
+from cli.run_config import IDENTITY_CONVENTIONS
 from cli.selectors import one_build_config, one_toolchain_config, selected_applications
 from cli.sessions import (
     job_script_for_tests,
@@ -87,7 +87,7 @@ def handler(args: argparse.Namespace) -> int:
     (tests.minutes), the queue allowance (slurm.queue_wait_s), what the run
     is recorded as running against. Every failure is one ERROR line and
     exit 1; nothing is submitted then."""
-    root_dir = args.root_dir or HARNESS_ROOT.parent
+    root_dir = args.root_dir or IDENTITY_CONVENTIONS.harness_root.parent
     try:
         config = one_toolchain_config(
             load_effective(root_dir, args.run_id), args.toolchain

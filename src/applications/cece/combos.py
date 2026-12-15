@@ -10,9 +10,12 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import TypedDict
 
+from pydantic import ConfigDict, Field
+
 from applications.cece.config import CeceConfig, Vdist, VdistMethod
 from applications.cece.suite import CeceSweep
 from combos import Combo, Dimension, ParameterRow, sorted_values
+from models.base import StrictModel
 
 
 # Companion vdist fields required for a meaningful config when sweeping
@@ -28,25 +31,49 @@ class _VdistCompanions(TypedDict, total=False):
     layer_end: int
 
 
-_VDIST_COMPANIONS: dict[VdistMethod, _VdistCompanions] = {
-    VdistMethod.height: {"h_start": 0.0, "h_end": 100.0},
-    VdistMethod.pressure: {"p_start": 100000.0, "p_end": 90000.0},
-    VdistMethod.range: {"layer_start": 0, "layer_end": 2},
-    VdistMethod.single: {"layer_start": 0},
-    VdistMethod.pbl: {},
-}
+class CeceComboConventions(StrictModel):
+    """How CECE combinations are filled in and named."""
 
-# Fixed canonical field order within a target: (config field, name tag).
-_SPECIES_FIELDS: tuple[tuple[str, str], ...] = (
-    ("operation", "op"),
-    ("category", "cat"),
-    ("vdist_method", "vd"),
-)
-_STREAM_FIELDS: tuple[tuple[str, str], ...] = (
-    ("taxmode", "tax"),
-    ("tintalgo", "tint"),
-    ("mapalgo", "map"),
-)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    vdist_companions: dict[VdistMethod, _VdistCompanions] = Field(
+        {
+            VdistMethod.height: {"h_start": 0.0, "h_end": 100.0},
+            VdistMethod.pressure: {"p_start": 100000.0, "p_end": 90000.0},
+            VdistMethod.range: {"layer_start": 0, "layer_end": 2},
+            VdistMethod.single: {"layer_start": 0},
+            VdistMethod.pbl: {},
+        },
+        description=(
+            "The companion settings each vertical distribution method needs, filled "
+            "into a target that sweeps the method"
+        ),
+    )
+    species_fields: tuple[tuple[str, str], ...] = Field(
+        (
+            ("operation", "op"),
+            ("category", "cat"),
+            ("vdist_method", "vd"),
+        ),
+        description=(
+            "Fixed canonical field order within a species target: (config field, name "
+            "tag)"
+        ),
+    )
+    stream_fields: tuple[tuple[str, str], ...] = Field(
+        (
+            ("taxmode", "tax"),
+            ("tintalgo", "tint"),
+            ("mapalgo", "map"),
+        ),
+        description=(
+            "Fixed canonical field order within a stream target: (config field, name "
+            "tag)"
+        ),
+    )
+
+
+CECE_COMBO_CONVENTIONS = CeceComboConventions()
 
 
 def _as_cece(config: object) -> CeceConfig:
@@ -78,7 +105,9 @@ def _apply_species_field(
             # The driver reads vdist as a nested block; the swept method gets
             # the companion fields it needs to take effect.
             assert isinstance(value, VdistMethod)
-            entry.vdist = Vdist(method=value, **_VDIST_COMPANIONS[value])
+            entry.vdist = Vdist(
+                method=value, **CECE_COMBO_CONVENTIONS.vdist_companions[value]
+            )
         else:
             setattr(entry, field, value)
 
@@ -106,7 +135,7 @@ def _species_dimensions(
             )
         for index, entry_sweep in enumerate(entry_sweeps):
             target = species if index == 0 else f"{species}-{index}"
-            for field, tag in _SPECIES_FIELDS:
+            for field, tag in CECE_COMBO_CONVENTIONS.species_fields:
                 values = getattr(entry_sweep, field)
                 if values:
                     dimensions.append(
@@ -141,7 +170,7 @@ def _stream_dimensions(
                 f"sweep targets stream {stream_sweep.name!r}, which must match exactly one "
                 f"base-config stream (streams: {base_names})"
             )
-        for field, tag in _STREAM_FIELDS:
+        for field, tag in CECE_COMBO_CONVENTIONS.stream_fields:
             values = getattr(stream_sweep, field)
             if values:
                 dimensions.append(
@@ -203,10 +232,10 @@ def effective_parameters(combo: Combo, config: CeceConfig) -> list[ParameterRow]
                 "category": entry.category.value if entry.category else "",
                 "vdist_method": entry.vdist.method.value if entry.vdist else "",
             }
-            for field, _ in _SPECIES_FIELDS:
+            for field, _ in CECE_COMBO_CONVENTIONS.species_fields:
                 rows.append((target, field, effective[field], (target, field) in swept))
     for stream in sorted(config.cece_data.streams, key=lambda s: s.name):
-        for field, _ in _STREAM_FIELDS:
+        for field, _ in CECE_COMBO_CONVENTIONS.stream_fields:
             value: StrEnum = getattr(stream, field)
             rows.append(
                 (stream.name, field, value.value, (stream.name, field) in swept)

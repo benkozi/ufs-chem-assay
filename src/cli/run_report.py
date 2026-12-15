@@ -32,7 +32,7 @@ from pathlib import Path
 
 import pandas as pd
 import yaml
-from pydantic import Field
+from pydantic import ConfigDict, Field
 from ulid import ULID
 
 from applications.ufs_weather_model.summary import (
@@ -63,7 +63,7 @@ from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from outputs import OutputUploadRecord
 from platforms import Runtime
-from plotting import BIAS_PLOTS_DIRNAME
+from plotting import PLOT_CONVENTIONS
 from report import TestReportRow, TestResult
 
 
@@ -92,6 +92,114 @@ class IssueKind(StrEnum):
     STAGE_BLOCKED = "stage-blocked"  # not run: an upstream node failed or was blocked
 
 
+class RunReportConventions(StrictModel):
+    """What the run report reads from logs and how it lays them out."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    default_tail: int = Field(
+        15,
+        description=(
+            "How many lines of a failed job's output the report shows, unless told "
+            "otherwise"
+        ),
+    )
+    no_out: str = Field(
+        "(no .out: the job never wrote and no session judged it)",
+        description="What the report says of a job with no .out",
+    )
+    failed_line: re.Pattern[str] = Field(
+        re.compile(
+            r"^FAILED \S*::(?P<test>\w+)\[(?P<id>[^\]]*)\](?: - (?P<message>.*))?$"
+        ),
+        description=(
+            "pytest's short-summary FAILED line: the test, its id and message "
+            "(Decision 4 of the design)"
+        ),
+    )
+    error_line: re.Pattern[str] = Field(
+        re.compile(r" ERROR ufs-chem-assay\.\S+: (?P<message>.*)$"),
+        description=(
+            "The harness logger's ERROR line: the only ERRORs a session logs outside a"
+            " test's captured output"
+        ),
+    )
+    pipeline_prefixes: tuple[str, ...] = Field(
+        (
+            "benchmarks failed:",
+            "publishing baselines failed:",
+            "uploading output failed:",
+        ),
+        description=(
+            "The session-end pipeline's ERROR messages the report names as issues"
+        ),
+    )
+    errorish: re.Pattern[str] = Field(
+        re.compile(r"\bERROR\b|\bError\b|\berror:|Traceback"),
+        description="A line of output that looks like an error",
+    )
+    comparison_order: tuple[str, ...] = Field(
+        ("passed", "failed", "unpublished", "off"),
+        description="The order the report lists baseline comparison outcomes in",
+    )
+    driver_kinds: frozenset[IssueKind] = Field(
+        frozenset(
+            {
+                IssueKind.DRIVER_FAILED,
+                IssueKind.DRIVER_TIMEOUT,
+                IssueKind.ACCOUNTING_MISSING,
+            }
+        ),
+        description="The issue kinds of a driver job",
+    )
+    test_results: tuple[TestResult, ...] = Field(
+        ("passed", "failed", "skipped"),
+        description="The test results the report counts, in order",
+    )
+    tests_kinds: frozenset[IssueKind] = Field(
+        frozenset({IssueKind.TESTS_FAILED, IssueKind.TESTS_JOB_FAILED}),
+        description="The issue kinds of an application's own tests",
+    )
+    stage_kinds: frozenset[IssueKind] = Field(
+        frozenset({IssueKind.STAGE_FAILED, IssueKind.STAGE_BLOCKED}),
+        description="The issue kinds of a stage",
+    )
+    test_lane: tuple[NodeRole, ...] = Field(
+        (
+            NodeRole.MODULEFILES,
+            NodeRole.SOURCE,
+            NodeRole.BUILD,
+            NodeRole.BUILD_FINISH,
+            NodeRole.TEST,
+        ),
+        description=(
+            "The lane roles a test run stands on, in the order a missing run's cause "
+            "is sought."
+        ),
+    )
+    stamp: str = Field(
+        "%Y-%m-%d %H:%M UTC",
+        description="The format of the report's times",
+    )
+    reason: re.Pattern[str] = Field(
+        re.compile(
+            r"(?i)error|fatal|exceed|abort|srun:|assert|not found|timeout|killed"
+        ),
+        description=(
+            "What a line of a failed test's output looks like when it says why."
+        ),
+    )
+    reason_width: int = Field(
+        240,
+        description=(
+            "A reason line's width in the report; a longer one is cut, and marked."
+        ),
+    )
+
+
+RUN_REPORT_CONVENTIONS = RunReportConventions()
+
+
 @unique
 class SessionState(StrEnum):
     """Where a session root stands, from its files."""
@@ -100,40 +208,6 @@ class SessionState(StrEnum):
     SUBMISSION_INCOMPLETE = "submission incomplete"  # jobs.yaml lacks combinations
     NOT_EVALUATED = "not evaluated"  # no verdicts yet
     EVALUATED = "evaluated"  # the test report is on disk
-
-
-DEFAULT_TAIL = 15
-NO_OUT = "(no .out: the job never wrote and no session judged it)"
-
-# The two log anchors (Decision 4 of the design): pytest's short-summary
-# lines, and the harness logger's ERROR lines from the session-end pipeline
-# (the only ERRORs the session logs outside a test's captured output).
-_FAILED_LINE = re.compile(
-    r"^FAILED \S*::(?P<test>\w+)\[(?P<id>[^\]]*)\](?: - (?P<message>.*))?$"
-)
-_ERROR_LINE = re.compile(r" ERROR ufs-chem-assay\.\S+: (?P<message>.*)$")
-_PIPELINE_PREFIXES = (
-    "benchmarks failed:",
-    "publishing baselines failed:",
-    "uploading output failed:",
-)
-_ERRORISH = re.compile(r"\bERROR\b|\bError\b|\berror:|Traceback")
-_COMPARISON_ORDER = ("passed", "failed", "unpublished", "off")
-_DRIVER_KINDS = frozenset(
-    {IssueKind.DRIVER_FAILED, IssueKind.DRIVER_TIMEOUT, IssueKind.ACCOUNTING_MISSING}
-)
-_TEST_RESULTS: tuple[TestResult, ...] = ("passed", "failed", "skipped")
-_TESTS_KINDS = frozenset({IssueKind.TESTS_FAILED, IssueKind.TESTS_JOB_FAILED})
-_STAGE_KINDS = frozenset({IssueKind.STAGE_FAILED, IssueKind.STAGE_BLOCKED})
-# The lane roles a test run stands on, in the order a missing run's cause is sought.
-_TEST_LANE = (
-    NodeRole.MODULEFILES,
-    NodeRole.SOURCE,
-    NodeRole.BUILD,
-    NodeRole.BUILD_FINISH,
-    NodeRole.TEST,
-)
-_STAMP = "%Y-%m-%d %H:%M UTC"
 
 
 class FailureReason(StrictModel):
@@ -519,14 +593,16 @@ def _parse_log(log: Path | None) -> _LogLines:
         return lines
     for raw in log.read_text(errors="replace").splitlines():
         line = raw.rstrip()
-        failed = _FAILED_LINE.match(line)
+        failed = RUN_REPORT_CONVENTIONS.failed_line.match(line)
         if failed is not None:
             lines.failed.append((failed["test"], failed["id"], failed["message"] or ""))
             continue
-        error = _ERROR_LINE.search(line)
-        if error is not None and error["message"].startswith(_PIPELINE_PREFIXES):
+        error = RUN_REPORT_CONVENTIONS.error_line.search(line)
+        if error is not None and error["message"].startswith(
+            RUN_REPORT_CONVENTIONS.pipeline_prefixes
+        ):
             lines.pipeline.append(error["message"])
-        if _ERRORISH.search(line):
+        if RUN_REPORT_CONVENTIONS.errorish.search(line):
             lines.last_error = line
     return lines
 
@@ -650,7 +726,7 @@ def _combination_issue(
             detail = "comparison failed"
         paths = [
             directory / f"{combo_id}-{CONVENTIONS.stats_comparison}",
-            directory / BIAS_PLOTS_DIRNAME,
+            directory / PLOT_CONVENTIONS.bias_plots_dirname,
             directory,
         ]
     else:
@@ -661,7 +737,7 @@ def _combination_issue(
     out_tail: list[str] = []
     if kind is not IssueKind.COMPARISON_FAILED:
         read = tail_lines(directory / f"{combo_id}.out", tail)
-        out_tail = [NO_OUT] if read is None else read
+        out_tail = [RUN_REPORT_CONVENTIONS.no_out] if read is None else read
     return Issue(
         kind=kind,
         suite=suite,
@@ -723,7 +799,7 @@ def summarize_session(
     session: str | None,
     toolchain: str | None = None,
     log: Path | None = None,
-    tail: int = DEFAULT_TAIL,
+    tail: int = RUN_REPORT_CONVENTIONS.default_tail,
     node: GraphNode | None = None,
     all_nodes: Mapping[str, GraphNode] | None = None,
 ) -> SessionSummary:
@@ -881,7 +957,9 @@ def _classify_session(
     by_combo_id = {row.combo_id: row for row in benchmarks}
     job_ids = {job.combo_id: job.job_id for job in ledger.jobs} if ledger else {}
     counts = Counter(row.result for row in rows)
-    tests = {result: counts.get(result, 0) for result in _TEST_RESULTS}
+    tests = {
+        result: counts.get(result, 0) for result in RUN_REPORT_CONVENTIONS.test_results
+    }
     issues.extend(
         Issue(
             kind=IssueKind.PIPELINE_ERROR,
@@ -921,7 +999,9 @@ def _classify_session(
         else:
             issues.append(issue)
         # The comparison ran whenever the driver passed: count it then.
-        if bench is not None and (issue is None or issue.kind not in _DRIVER_KINDS):
+        if bench is not None and (
+            issue is None or issue.kind not in RUN_REPORT_CONVENTIONS.driver_kinds
+        ):
             comparisons[_comparison_bucket(bench)] += 1
     return _summary(
         root,
@@ -980,7 +1060,7 @@ def summarize_stage(
     node: GraphNode,
     all_nodes: Mapping[str, GraphNode],
     *,
-    tail: int = DEFAULT_TAIL,
+    tail: int = RUN_REPORT_CONVENTIONS.default_tail,
 ) -> StageSummary:
     """One task-graph node's outcome with its issue: a failed node's log tail
     and path, the upstream failure that blocked it, or not-evaluated when
@@ -1017,14 +1097,6 @@ def summarize_stage(
     return StageSummary(node=node, issues=issues)
 
 
-# What a line of a failed test's output looks like when it says why.
-_REASON = re.compile(
-    r"(?i)error|fatal|exceed|abort|srun:|assert|not found|timeout|killed"
-)
-# A reason line's width in the report; a longer one is cut, and marked.
-_REASON_WIDTH = 240
-
-
 def reason_lines(failure: JunitFailure, limit: int) -> list[str]:
     """Why a test failed, in at most a few more than `limit` lines: its
     message (three lines of it; ctest's bare "Failed" says nothing and is
@@ -1040,7 +1112,7 @@ def reason_lines(failure: JunitFailure, limit: int) -> list[str]:
     else:
         keep: list[int] = []
         for index, line in enumerate(output):
-            if _REASON.search(line):
+            if RUN_REPORT_CONVENTIONS.reason.search(line):
                 keep += [
                     i for i in (index, index + 1) if i < len(output) and i not in keep
                 ]
@@ -1102,8 +1174,8 @@ def _stale(test_run_id: str, lane: Mapping[NodeRole, GraphNode]) -> Issue | None
         kind=IssueKind.TESTS_STALE,
         detail=(
             f"this test run predates the latest {what} ({node.script}, "
-            f"{outcome_text(node)} at {node.started_at.strftime(_STAMP)}); the "
-            f"result is from {created.strftime(_STAMP)}"
+            f"{outcome_text(node)} at {node.started_at.strftime(RUN_REPORT_CONVENTIONS.stamp)}); the "
+            f"result is from {created.strftime(RUN_REPORT_CONVENTIONS.stamp)}"
         ),
     )
 
@@ -1115,7 +1187,7 @@ def summarize_tests(
     application: str,
     toolchain: str | None = None,
     build: str | None = None,
-    tail: int = DEFAULT_TAIL,
+    tail: int = RUN_REPORT_CONVENTIONS.default_tail,
     lane: Mapping[NodeRole, GraphNode] | None = None,
     all_nodes: Mapping[str, GraphNode] | None = None,
     dry_run: bool = False,
@@ -1152,7 +1224,7 @@ def summarize_tests(
             cause = next(
                 (
                     node
-                    for role in _TEST_LANE
+                    for role in RUN_REPORT_CONVENTIONS.test_lane
                     if (node := lane.get(role)) is not None
                     and node.state is not NodeState.PASSED
                 ),
@@ -1423,7 +1495,11 @@ def short_commit(commit: str | None) -> str:
 
 def _cut(line: str) -> str:
     """A line of a test's output as one line of the report."""
-    return line if len(line) <= _REASON_WIDTH else line[:_REASON_WIDTH] + " ..."
+    return (
+        line
+        if len(line) <= RUN_REPORT_CONVENTIONS.reason_width
+        else line[: RUN_REPORT_CONVENTIONS.reason_width] + " ..."
+    )
 
 
 def _captured_lines(summary: TestsSummary, tail: int | None) -> list[str]:
@@ -1525,7 +1601,7 @@ def _earlier_lines(summary: TestsSummary) -> list[str]:
         (
             f"  earlier runs on this root: {summary.earlier_runs}, the last one {which} "
             f"exit {last.exit_code}, {counts}{failed}, evaluated "
-            f"{last.recorded_at.strftime(_STAMP)}"
+            f"{last.recorded_at.strftime(RUN_REPORT_CONVENTIONS.stamp)}"
         )
     ]
 
@@ -1569,7 +1645,7 @@ def _session_line(summary: SessionSummary, label: str) -> str:
                 "comparisons "
                 + " / ".join(
                     f"{summary.comparisons[key]} {key}"
-                    for key in _COMPARISON_ORDER
+                    for key in RUN_REPORT_CONVENTIONS.comparison_order
                     if key in summary.comparisons
                 )
             )
@@ -1592,14 +1668,14 @@ def _stage_line(summary: StageSummary, label: str) -> str:
     )
     parts = [label, outcome_text(node)]
     if stamp is not None:
-        parts.append(stamp.strftime(_STAMP))
+        parts.append(stamp.strftime(RUN_REPORT_CONVENTIONS.stamp))
     parts.append(node.script)
     return "  ".join(parts)
 
 
 def _issue_lines(issue: Issue, tail: int | None) -> list[str]:
     shown: list[str]
-    if issue.kind in _STAGE_KINDS:
+    if issue.kind in RUN_REPORT_CONVENTIONS.stage_kinds:
         lines = [f"  [{issue.kind}] {issue.detail}"]
         shown = (
             issue.out_tail if tail is None else issue.out_tail[-tail:] if tail else []
@@ -1607,7 +1683,7 @@ def _issue_lines(issue: Issue, tail: int | None) -> list[str]:
         if shown:
             lines.append(f"    log tail ({len(shown)}):")
             lines.extend(f"      | {line}" for line in shown)
-    elif issue.kind in _TESTS_KINDS:
+    elif issue.kind in RUN_REPORT_CONVENTIONS.tests_kinds:
         job = _job_text(issue)
         lines = [f"  [{issue.kind}] {issue.detail}" + (f"  {job}" if job else "")]
         if issue.failed_tests:

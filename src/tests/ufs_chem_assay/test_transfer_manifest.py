@@ -28,7 +28,7 @@ from cli.main import main
 from cli.run_report import RunReport, SessionState, SessionSummary, TestsSummary
 from cli.sessions import current_layout
 from jobs import TestCounts
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from platforms import Platform
 from tests.ufs_chem_assay.test_transfer import (
     _URI,
@@ -43,24 +43,26 @@ from transfer import store as transfer_store
 from transfer.config import S3DestinationConfig
 from transfer.destinations import Payload
 from transfer.manifest import (
-    SCHEMA_VERSION,
+    TRANSFER_MANIFEST_CONVENTIONS,
     RunManifest,
     StoredManifest,
     build_manifest,
     manifest_key,
 )
-from transfer.payload import MANIFEST
+from transfer.payload import PAYLOAD_CONVENTIONS
 from transfer.s3 import S3Destination
 from transfer.store import StoredZip, run_zips
 
 _ = root  # the fixture, imported for use by name
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _T0 = datetime(2026, 12, 14, 12, tzinfo=UTC)
 
 
 def _in_zip(archive: Path) -> dict[str, object]:
     with zipfile.ZipFile(archive) as zf:
-        data: dict[str, object] = json.loads(zf.read(f"{archive.stem}/{MANIFEST}"))
+        data: dict[str, object] = json.loads(
+            zf.read(f"{archive.stem}/{PAYLOAD_CONVENTIONS.manifest}")
+        )
     return data
 
 
@@ -86,7 +88,7 @@ def test_the_zip_holds_the_runs_manifest(
     manifest = RunManifest.model_validate(data)
     graph = read_graph(tmp_path / "root")
     assert graph is not None
-    assert manifest.schema_version == SCHEMA_VERSION
+    assert manifest.schema_version == TRANSFER_MANIFEST_CONVENTIONS.schema_version
     assert manifest.graph_run_id == graph.run_id
     assert manifest.root_id == graph.root_id
     assert manifest.platform is Platform.GAEA_C7
@@ -269,7 +271,9 @@ def test_the_manifest_of_an_unchanged_run_does_not_change(
     first = tmp_path / "transfer" / "assay-a.zip"
     second = tmp_path / "transfer" / "assay-b.zip"
     with zipfile.ZipFile(first) as a, zipfile.ZipFile(second) as b:
-        assert a.read(f"assay-a/{MANIFEST}") == b.read(f"assay-b/{MANIFEST}")
+        assert a.read(f"assay-a/{PAYLOAD_CONVENTIONS.manifest}") == b.read(
+            f"assay-b/{PAYLOAD_CONVENTIONS.manifest}"
+        )
 
 
 @pytest.mark.usefixtures("root")
@@ -306,7 +310,9 @@ def test_the_store_has_the_manifest_beside_its_zip(
     )
     with zipfile.ZipFile(stored.location) as zf:
         infos = zf.infolist()
-        inside = json.loads(zf.read(f"{stored.name.name}/{MANIFEST}"))
+        inside = json.loads(
+            zf.read(f"{stored.name.name}/{PAYLOAD_CONVENTIONS.manifest}")
+        )
     assert [(m.path, m.size, m.compressed) for m in manifest.members] == [
         (i.filename, i.file_size, i.compress_size) for i in infos
     ]
@@ -465,7 +471,7 @@ def test_the_s3_store_gets_the_manifest_under_its_key(
     archive = tmp_path / "scratch" / "assay-x.zip"
     archive.parent.mkdir()
     with zipfile.ZipFile(archive, "w") as zf:
-        zf.writestr(f"assay-x/{MANIFEST}", "{}")
+        zf.writestr(f"assay-x/{PAYLOAD_CONVENTIONS.manifest}", "{}")
     manifest = RunManifest(
         graph_run_id="01M9V0000000000000000000R1",
         root_id="ROOT",
@@ -493,7 +499,9 @@ def test_the_s3_store_gets_the_manifest_under_its_key(
     key = f"runs/{manifest.graph_run_id}/assay-x.0123456789ab.manifest.json"
     stored = StoredManifest.model_validate_json(bucket.objects[key])
     assert stored.zip_key == key.removesuffix(".manifest.json") + ".zip"
-    assert [m.path for m in stored.members] == [f"assay-x/{MANIFEST}"]
+    assert [m.path for m in stored.members] == [
+        f"assay-x/{PAYLOAD_CONVENTIONS.manifest}"
+    ]
 
 
 def test_an_empty_run_says_so() -> None:

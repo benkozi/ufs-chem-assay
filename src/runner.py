@@ -21,12 +21,12 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from jinja2 import Environment, StrictUndefined
-from pydantic import BaseModel, ConfigDict, InstanceOf
+from pydantic import BaseModel, ConfigDict, Field, InstanceOf
 
 from applications.base import Application, ApplicationSettings, DriverConfig
 from benchmarks import SlurmAccounting
 from combos import Combo
-from identity import HARNESS_NAME
+from identity import IDENTITY_CONVENTIONS
 from jobs import (
     JobRef,
     SlurmJobError,
@@ -38,28 +38,53 @@ from jobs import (
 )
 from lmod import module_lines as lmod_lines
 from logs import get_logger
+from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from platforms import Runtime, module_init
 from settings import Settings
 
+
+class RunnerConventions(StrictModel):
+    """The driver runner's job templates and the answers it recognizes."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    mounts_denied: bytes = Field(
+        b"mounts denied",
+        description=(
+            "What `docker run` prints when Docker Desktop does not share a bind "
+            "mount's host path (Settings > Resources > File sharing)."
+        ),
+    )
+    template_path: Path = Field(
+        Path(__file__).resolve().parent / "templates" / "driver-job.sbatch.j2",
+        description=(
+            "The slurm job-script template: one rendered `<combo_id>.sbatch` per "
+            "driver call, written beside the combo's yaml and out so a job is "
+            "reproducible by hand (`sbatch <combo_id>.sbatch`). StrictUndefined: a "
+            "missing variable fails the render, never the job."
+        ),
+    )
+    job_name_prefix: str = Field(
+        f"{IDENTITY_CONVENTIONS.harness_name}-",
+        description="What every harness job's name starts with",
+    )
+
+    @property
+    def tests_template_path(self) -> Path:
+        """The test stage's job template: the driver job's without the srun, the test runner (ctest) the launcher there"""
+        return self.template_path.with_name("tests-job.sbatch.j2")
+
+    @property
+    def build_template_path(self) -> Path:
+        """The compute-node build stage's job template: a body under `set -euo pipefail` with an EXIT trap for toc/report-mem and the build marker"""
+        return self.template_path.with_name("build-job.sbatch.j2")
+
+
+RUNNER_CONVENTIONS = RunnerConventions()
+
+
 logger = get_logger("runner")
-
-# What `docker run` prints when Docker Desktop does not share a bind
-# mount's host path (Settings > Resources > File sharing).
-_MOUNTS_DENIED = b"mounts denied"
-
-# The slurm job-script template: one rendered `<combo_id>.sbatch` per driver
-# call, written beside the combo's yaml and out so a job is reproducible by
-# hand (`sbatch <combo_id>.sbatch`). StrictUndefined: a missing variable
-# fails the render, never the job.
-TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "driver-job.sbatch.j2"
-# The test stage's job: the same script without the srun — the test runner
-# (ctest) is the launcher there, one step or fork per MPI test.
-TESTS_TEMPLATE_PATH = TEMPLATE_PATH.with_name("tests-job.sbatch.j2")
-# The compute-node build stage's job: multi-line body under `set -euo pipefail`
-# with an EXIT trap for toc/report-mem and BUILD_OK_MARKER lifecycle.
-BUILD_TEMPLATE_PATH = TEMPLATE_PATH.with_name("build-job.sbatch.j2")
-_JOB_NAME_PREFIX = f"{HARNESS_NAME}-"
 
 
 def slurm_minutes(timeout_s: int) -> int:
@@ -111,7 +136,11 @@ def render_job_script(
     job need Slurm's PMI endpoint, which only srun provides — bracketed by
     tic/toc timestamps and followed by RDHPCS's report-mem when present, so
     the job's output records its own wall time and memory."""
-    text = TEMPLATE_PATH.read_text() if template_text is None else template_text
+    text = (
+        RUNNER_CONVENTIONS.template_path.read_text()
+        if template_text is None
+        else template_text
+    )
     # Not HTML: the template is a bash/Slurm batch script and the values are
     # the harness's own validated config. Autoescaping would corrupt shell
     # operators and quotes; CodeQL's py/jinja2/autoescape-false is dismissed
@@ -190,7 +219,7 @@ def write_job_script(
     script = job_script_path(out_path)
     script.write_text(
         render_job_script(
-            job_name=f"{_JOB_NAME_PREFIX}{out_path.stem}",
+            job_name=f"{RUNNER_CONVENTIONS.job_name_prefix}{out_path.stem}",
             out_path=out_path,
             root_dir=app_settings.root_dir,
             minutes=slurm_minutes(timeout_s),
@@ -380,7 +409,7 @@ def run_driver(
         _print_output(out_path, captured)
         if (
             settings.runtime is Runtime.DOCKER
-            and _MOUNTS_DENIED in (exc.output or b"").lower()
+            and RUNNER_CONVENTIONS.mounts_denied in (exc.output or b"").lower()
         ):
             mounted = (
                 output_mount[0] if output_mount is not None else app_settings.root_dir

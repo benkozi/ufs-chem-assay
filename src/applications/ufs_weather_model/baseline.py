@@ -22,37 +22,93 @@ from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from applications.ufs_weather_model.cli import WmComparisonSection
 from applications.ufs_weather_model.rt_conf import WmRunManifest
 from comparison import NccmpRules
 from models.base import StrictModel
 
-# The variables a test definition is made of, with rt.sh's defaults for
-# those default_vars.sh sets (default_vars.sh:451-453).
-_DEFAULTS = {"CMP_DATAONLY": "false", "nccmp_exclude": "", "nccmp_exclude_attr": ""}
-_REQUIRED = ("LIST_FILES", "CNTL_DIR")
-_ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
-_SOURCE = re.compile(r"^\s*(?:source|\.)\s+(.+)$")
-# Shell blocks whose settings depend on the shell (a condition, a loop, a
-# function's call): a line opening or closing one, and a function header.
-_BLOCK_OPEN = re.compile(r"^\s*(?:if|case|for|while|until|select)\b")
-_BLOCK_CLOSE = re.compile(r"(?:^|[\s;])(?:fi|esac|done)\s*(?:#.*)?$")
-_FUNCTION = re.compile(
-    r"^\s*(?:function\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*\(\))?|[A-Za-z_][A-Za-z0-9_]*\s*\(\))\s*\{?\s*$"
-)
-_FUNCTION_CLOSE = re.compile(r"^\s*\}\s*$")
-# The only forms the weather model's tests use to source another test.
-_SOURCED_TEST = re.compile(r"(?:\$\{PATHRT\}/|\$PATHRT/)?tests/([A-Za-z0-9_.-]+)")
-_MAX_SOURCE_DEPTH = 8
-_BASELINE_LINE = re.compile(r"^baseline dir = (.+)$")
-_COMPARING_LINE = re.compile(
-    r"^ Comparing (?P<member>\S+) \.+(?:USING (?:NC)?CMP\.+)?(?P<error>ERROR\.+)?"
-    r"(?P<verdict>OK|NOT IDENTICAL|MISSING file|MISSING baseline)\s*$"
-)
-_STAGED_DATE = re.compile(r"develop-(\d{8})")
-_BL_DATE = re.compile(r"^\s*(?:export\s+)?BL_DATE=(\d{8})\s*$", re.MULTILINE)
+
+class WmBaselineConventions(StrictModel):
+    """How rt.sh test definitions and logs are read."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    defaults: dict[str, str] = Field(
+        {"CMP_DATAONLY": "false", "nccmp_exclude": "", "nccmp_exclude_attr": ""},
+        description=(
+            "The variables a test definition is made of, with rt.sh's defaults for "
+            "those default_vars.sh sets (default_vars.sh:451-453)"
+        ),
+    )
+    required: tuple[str, ...] = Field(
+        ("LIST_FILES", "CNTL_DIR"),
+        description="The variables every test definition must set",
+    )
+    assignment: re.Pattern[str] = Field(
+        re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL),
+        description=(
+            "A shell assignment, `export` or not: the variable and its raw value"
+        ),
+    )
+    source: re.Pattern[str] = Field(
+        re.compile(r"^\s*(?:source|\.)\s+(.+)$"),
+        description="A `source` or `.` line: what it sources",
+    )
+    block_open: re.Pattern[str] = Field(
+        re.compile(r"^\s*(?:if|case|for|while|until|select)\b"),
+        description=(
+            "A line opening a shell block whose settings depend on the shell (a "
+            "condition, a loop)"
+        ),
+    )
+    block_close: re.Pattern[str] = Field(
+        re.compile(r"(?:^|[\s;])(?:fi|esac|done)\s*(?:#.*)?$"),
+        description="A line closing such a block (`fi`, `esac`, `done`)",
+    )
+    function: re.Pattern[str] = Field(
+        re.compile(
+            r"^\s*(?:function\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*\(\))?|[A-Za-z_][A-Za-z0-9_]*\s*\(\))\s*\{?\s*$"
+        ),
+        description="A shell function's header, either form",
+    )
+    function_close: re.Pattern[str] = Field(
+        re.compile(r"^\s*\}\s*$"),
+        description="A line closing a shell function",
+    )
+    sourced_test: re.Pattern[str] = Field(
+        re.compile(r"(?:\$\{PATHRT\}/|\$PATHRT/)?tests/([A-Za-z0-9_.-]+)"),
+        description=(
+            "The only forms the weather model's tests use to source another test."
+        ),
+    )
+    max_source_depth: int = Field(
+        8,
+        description="How deep tests may source tests before the definition is refused",
+    )
+    baseline_line: re.Pattern[str] = Field(
+        re.compile(r"^baseline dir = (.+)$"),
+        description="The line of an rt.sh log naming the baseline directory",
+    )
+    comparing_line: re.Pattern[str] = Field(
+        re.compile(
+            r"^ Comparing (?P<member>\S+) \.+(?:USING (?:NC)?CMP\.+)?(?P<error>ERROR\.+)?"
+            r"(?P<verdict>OK|NOT IDENTICAL|MISSING file|MISSING baseline)\s*$"
+        ),
+        description="The line of an rt.sh log giving one member's comparison verdict",
+    )
+    staged_date: re.Pattern[str] = Field(
+        re.compile(r"develop-(\d{8})"),
+        description="The date in a staged baseline directory's name (develop-YYYYMMDD)",
+    )
+    bl_date: re.Pattern[str] = Field(
+        re.compile(r"^\s*(?:export\s+)?BL_DATE=(\d{8})\s*$", re.MULTILINE),
+        description="The BL_DATE assignment in rt.sh's bl_date.conf",
+    )
+
+
+WM_BASELINE_CONVENTIONS = WmBaselineConventions()
 
 
 class NoBaseline(ValueError):
@@ -94,7 +150,7 @@ def _statements(text: str) -> Iterator[str]:
     kept whole."""
     buffer = ""
     for line in text.replace("\\\n", "").splitlines():
-        if not buffer and _ASSIGNMENT.match(line) is None:
+        if not buffer and WM_BASELINE_CONVENTIONS.assignment.match(line) is None:
             yield line
             continue
         buffer = f"{buffer}\n{line}" if buffer else line
@@ -124,8 +180,12 @@ def _assignments(
     )
     nesting = 0
     for statement in _statements(path.read_text()):
-        opens = _BLOCK_OPEN.match(statement) or _FUNCTION.match(statement)
-        closes = _BLOCK_CLOSE.search(statement) or _FUNCTION_CLOSE.match(statement)
+        opens = WM_BASELINE_CONVENTIONS.block_open.match(
+            statement
+        ) or WM_BASELINE_CONVENTIONS.function.match(statement)
+        closes = WM_BASELINE_CONVENTIONS.block_close.search(
+            statement
+        ) or WM_BASELINE_CONVENTIONS.function_close.match(statement)
         if (nesting > 0 or opens) and (setting := watched.search(statement)):
             raise ValueError(
                 f"{path}: {setting[1]} is set inside a conditional, loop or "
@@ -134,17 +194,21 @@ def _assignments(
         nesting = max(0, nesting + bool(opens) - bool(closes))
         if nesting > 0 or opens:
             continue
-        assignment = _ASSIGNMENT.match(statement)
+        assignment = WM_BASELINE_CONVENTIONS.assignment.match(statement)
         if assignment is not None:
             if assignment[1] in names:
                 found[assignment[1]] = (path, assignment[2])
             continue
-        sourced = _SOURCE.match(statement)
+        sourced = WM_BASELINE_CONVENTIONS.source.match(statement)
         if sourced is None or follow is None:
             continue
         words = shlex.split(sourced[1], comments=True)
-        test = _SOURCED_TEST.fullmatch(words[0]) if len(words) == 1 else None
-        if test is None or depth >= _MAX_SOURCE_DEPTH:
+        test = (
+            WM_BASELINE_CONVENTIONS.sourced_test.fullmatch(words[0])
+            if len(words) == 1
+            else None
+        )
+        if test is None or depth >= WM_BASELINE_CONVENTIONS.max_source_depth:
             raise ValueError(f"{path}: cannot follow `{statement.strip()}`")
         other = follow / "tests" / test[1]
         if not other.is_file():
@@ -179,12 +243,14 @@ def read_test_definition(
     for path in (defaults_file, test_file):
         if not path.is_file():
             raise ValueError(f"{path.relative_to(checkout)} is missing in {checkout}")
-    names = [*_REQUIRED, *_DEFAULTS]
-    raw = _assignments(defaults_file, _DEFAULTS, follow=None)
+    names = [*WM_BASELINE_CONVENTIONS.required, *WM_BASELINE_CONVENTIONS.defaults]
+    raw = _assignments(defaults_file, WM_BASELINE_CONVENTIONS.defaults, follow=None)
     raw |= _assignments(test_file, names, follow=tests)
-    values = _DEFAULTS | {name: _literal(name, *where) for name, where in raw.items()}
+    values = WM_BASELINE_CONVENTIONS.defaults | {
+        name: _literal(name, *where) for name, where in raw.items()
+    }
     values |= {key: value for key, value in test_vars.items() if key in names}
-    for key in _REQUIRED:
+    for key in WM_BASELINE_CONVENTIONS.required:
         if key not in values:
             raise ValueError(f"{test_file} sets no {key}")
     return WmTestDefinition(
@@ -260,7 +326,7 @@ def read_rt_verdicts(rt_log: Path) -> dict[str, str]:
         return {}
     verdicts: dict[str, str] = {}
     for line in rt_log.read_text(errors="replace").splitlines():
-        match = _COMPARING_LINE.match(line)
+        match = WM_BASELINE_CONVENTIONS.comparing_line.match(line)
         if match is not None:
             verdicts[match["member"]] = "ERROR" if match["error"] else match["verdict"]
     return verdicts
@@ -278,18 +344,22 @@ def _logged_baseline(
         for number, line in enumerate(
             log.read_text(errors="replace").splitlines(), start=1
         ):
-            match = _BASELINE_LINE.match(line)
+            match = WM_BASELINE_CONVENTIONS.baseline_line.match(line)
             if match is not None:
                 return Path(match[1].strip()), f"{log.relative_to(checkout)}:{number}"
     return None
 
 
 def _bl_date(checkout: Path, path: Path) -> str | None:
-    match = _STAGED_DATE.search(str(path))
+    match = WM_BASELINE_CONVENTIONS.staged_date.search(str(path))
     if match is not None:
         return match[1]
     conf = checkout / "tests" / "bl_date.conf"
-    found = _BL_DATE.search(conf.read_text()) if conf.is_file() else None
+    found = (
+        WM_BASELINE_CONVENTIONS.bl_date.search(conf.read_text())
+        if conf.is_file()
+        else None
+    )
     return None if found is None else found[1]
 
 

@@ -30,7 +30,7 @@ from baselines.store import is_s3
 from logs import get_logger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
-from s3_sync import LISTED_KEY, S3SyncConfig, sync
+from s3_sync import S3_SYNC_CONVENTIONS, S3SyncConfig, sync
 from zips import compress_type
 
 logger = get_logger("outputs")
@@ -220,7 +220,7 @@ def _listed(store: str, under: str, pattern: str) -> list[str]:
         )
     return [
         key.removeprefix(f"{store.rstrip('/')}/")
-        for key in LISTED_KEY.findall(result.output)
+        for key in S3_SYNC_CONVENTIONS.listed_key.findall(result.output)
     ]
 
 

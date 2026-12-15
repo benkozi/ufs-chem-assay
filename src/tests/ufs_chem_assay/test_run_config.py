@@ -18,7 +18,7 @@ from applications.cece.cli import CeceRunSection
 from applications.monetio.cli import MonetioRunSection
 from applications.registry import REGISTRY, get_application
 from cli.run_config import (
-    HARNESS_ROOT,
+    IDENTITY_CONVENTIONS,
     BaselinesSection,
     DataSection,
     HarnessSection,
@@ -26,7 +26,7 @@ from cli.run_config import (
     RunConfig,
     SlurmSection,
 )
-from cli.stages import SETTINGS_NOT_MIRRORED, settings_mirror_fields
+from cli.stages import STAGE_CONVENTIONS, settings_mirror_fields
 from platforms import ModuleInit, Platform, Runtime
 from settings import Settings
 from tests.ufs_chem_assay.run_configs import (
@@ -608,11 +608,12 @@ def test_templates_ship_without_a_root_and_derive_the_harness_parent() -> None:
             is None
         ), name
         config = load_run_config(TEMPLATES_DIR / name)
-        assert config.root_dir == HARNESS_ROOT.parent
+        assert config.root_dir == IDENTITY_CONVENTIONS.harness_root.parent
         assert config.root_dir.is_absolute()
         assert "<" not in str(config.root_dir)
         assert (
-            config.checkout_dir(get_application("cece")) == HARNESS_ROOT.parent / "CECE"
+            config.checkout_dir(get_application("cece"))
+            == IDENTITY_CONVENTIONS.harness_root.parent / "CECE"
         )
 
 
@@ -623,7 +624,7 @@ def test_root_dir_precedence_flag_file_derived(tmp_path: Path) -> None:
         "/from/flag"
     )
     absent = run_config_file(tmp_path)  # the template carries none
-    assert load_run_config(absent).root_dir == HARNESS_ROOT.parent
+    assert load_run_config(absent).root_dir == IDENTITY_CONVENTIONS.harness_root.parent
     assert (
         load_run_config(absent, root_dir=Path("~/x")).root_dir
         == Path("~/x").expanduser()
@@ -654,7 +655,9 @@ def test_harness_section_mirrors_every_setting() -> None:
     # Every Settings field is a harness: key except the ones that live
     # elsewhere by design (top level, baselines:, slurm:, harness.env).
     mirrored = set(settings_mirror_fields())
-    assert mirrored == set(Settings.model_fields) - SETTINGS_NOT_MIRRORED
+    assert (
+        mirrored == set(Settings.model_fields) - STAGE_CONVENTIONS.settings_not_mirrored
+    )
     assert mirrored <= set(HarnessSection.model_fields)
     assert {
         "application",
@@ -672,7 +675,7 @@ def test_harness_section_mirrors_every_setting() -> None:
         "input_search_path",  # data.input_search_path
         "output_store",  # outputs.store
         "cartopy_data_dir",  # data.cartopy_dir
-    } == SETTINGS_NOT_MIRRORED
+    } == STAGE_CONVENTIONS.settings_not_mirrored
 
 
 def test_baselines_section_tolerances_default_to_null_and_reject_negatives() -> None:

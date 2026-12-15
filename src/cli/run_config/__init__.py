@@ -27,16 +27,16 @@ from cli.run_config.sections import (
     UvSection,
 )
 from cli.run_config.sessions import (
-    SESSION_NAME,
+    SESSION_CONFIG_CONVENTIONS,
     ResolvedSession,
     SessionOverlay,
     overlaid,
 )
-from identity import HARNESS_ROOT
+from identity import IDENTITY_CONVENTIONS
 
 __all__ = [
-    "HARNESS_ROOT",
-    "SESSION_NAME",
+    "IDENTITY_CONVENTIONS",
+    "SESSION_CONFIG_CONVENTIONS",
     "BaselinesSection",
     "ConcurrencySection",
     "DataSection",

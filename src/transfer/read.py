@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 import yaml
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from apptests import JunitCase, captured_lines, junit_details
 from benchmarks import TestBenchmarkRow, read_test_benchmarks_csv
@@ -48,8 +48,50 @@ from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from zips import unsafe_member
 
-# Where a transfer keeps its report (cli/commands/transfer.REPORT).
-REPORT = "report.txt"
+
+class TransferReadConventions(StrictModel):
+    """What reading a transfer compares, and what counts as a change."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    report: str = Field(
+        "report.txt",
+        description="Where a transfer keeps its report (cli/commands/transfer.REPORT).",
+    )
+    source_keys: tuple[str, ...] = Field(
+        ("git_url", "ref"),
+        description=(
+            "The run-config keys compared per application: where its source came from"
+        ),
+    )
+    job_keys: tuple[str, ...] = Field(
+        ("ntasks", "cpus", "minutes"),
+        description="The run-config keys compared per application: its test job's size",
+    )
+    run_margin: float = Field(
+        0.10,
+        description=(
+            "The fraction beyond which a whole run's wall time or peak memory is said "
+            "to have changed"
+        ),
+    )
+    test_seconds: float = Field(
+        5.0,
+        description=(
+            "The seconds beyond which one test's duration is said to have changed "
+            "(with test_factor)"
+        ),
+    )
+    test_factor: float = Field(
+        1.5,
+        description=(
+            "The factor beyond which one test's duration is said to have changed (with"
+            " test_seconds)"
+        ),
+    )
+
+
+TRANSFER_READ_CONVENTIONS = TransferReadConventions()
 
 
 @contextmanager
@@ -304,16 +346,6 @@ def report(
 
 # ── what changed since an earlier payload ────────────────────────────────────
 
-# The run-config keys compared per application: where its source came from,
-# and its test job's size.
-_SOURCE_KEYS = ("git_url", "ref")
-_JOB_KEYS = ("ntasks", "cpus", "minutes")
-# A whole run's wall time or peak memory is said to have changed beyond this
-# fraction; one test's duration beyond both of these.
-_RUN_MARGIN = 0.10
-_TEST_SECONDS = 5.0
-_TEST_FACTOR = 1.5
-
 
 class TransferRun(StrictModel):
     """One lane's test run in a payload, as much of it as two payloads are
@@ -376,11 +408,14 @@ def _config_changes(new: dict[str, object], old: dict[str, object]) -> list[str]
     lines: list[str] = []
     for name in dict.fromkeys([*new_apps, *old_apps]):
         now, was = _mapping(new_apps.get(name)), _mapping(old_apps.get(name))
-        pairs = [(key, was.get(key), now.get(key)) for key in _SOURCE_KEYS]
+        pairs = [
+            (key, was.get(key), now.get(key))
+            for key in TRANSFER_READ_CONVENTIONS.source_keys
+        ]
         now_tests, was_tests = _mapping(now.get("tests")), _mapping(was.get("tests"))
         pairs += [
             (f"tests.{key}", was_tests.get(key), now_tests.get(key))
-            for key in _JOB_KEYS
+            for key in TRANSFER_READ_CONVENTIONS.job_keys
         ]
         lines += [
             f"  {name} {key}: {before} -> {after}"
@@ -406,7 +441,11 @@ def _names(names: list[str], tail: int) -> str:
 def _moved(
     what: str, unit: str, before: float | None, after: float | None
 ) -> list[str]:
-    if not before or not after or abs(after - before) / before <= _RUN_MARGIN:
+    if (
+        not before
+        or not after
+        or abs(after - before) / before <= TRANSFER_READ_CONVENTIONS.run_margin
+    ):
         return []
     return [
         (
@@ -476,8 +515,9 @@ def _run_changes(
     ]
     for key in both:
         was_s, now_s = was_cases[key].seconds, now_cases[key].seconds
-        if abs(now_s - was_s) > _TEST_SECONDS and (
-            now_s > _TEST_FACTOR * was_s or was_s > _TEST_FACTOR * now_s
+        if abs(now_s - was_s) > TRANSFER_READ_CONVENTIONS.test_seconds and (
+            now_s > TRANSFER_READ_CONVENTIONS.test_factor * was_s
+            or was_s > TRANSFER_READ_CONVENTIONS.test_factor * now_s
         ):
             found.append(f"{key}: {was_s:.1f} s -> {now_s:.1f} s")
     patterns = [*run.ledger.capture, *capture]

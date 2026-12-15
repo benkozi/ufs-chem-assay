@@ -22,12 +22,13 @@ from benchmarks import read_test_benchmarks_csv
 from cli.graph import TaskGraph, write_graph
 from cli.layout import RunLayout
 from cli.main import main
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from models.conventions import CONVENTIONS
+from selection import SELECTION_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import make_test_run
 from tests.ufs_chem_assay.test_stage_scope import _PROVENANCE
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _RUN = "01JRUN1"
 
 
@@ -93,7 +94,10 @@ def _payload_top(top: Path) -> None:
 def committed(tmp_path: Path, mocker: MockerFixture) -> Path:
     """The committed per-application files, in tmp_path instead of config/."""
     path = tmp_path / "config"
-    mocker.patch("cli.commands.record_benchmarks.BUILTIN_CONFIG_DIR", path)
+    mocker.patch(
+        "cli.commands.record_benchmarks.SELECTION_CONVENTIONS",
+        SELECTION_CONVENTIONS.model_copy(update={"builtin_config_dir": path}),
+    )
     return path
 
 

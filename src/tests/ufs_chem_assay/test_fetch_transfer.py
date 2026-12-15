@@ -22,14 +22,14 @@ import yaml
 from pytest_mock import MockerFixture
 
 from cli.main import main
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from platforms import Platform
 from s3_sync import S3ListConfig, S3Object, S3SyncConfig, S3SyncResult
 from transfer.fetch import FetchError, fetch_run, find_run, list_runs, unzip_payload
 from transfer.payload import PayloadName
 from transfer.store import get, run_zips
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _URI = "s3://ufs-chem/assay-output"
 _URSA_NEW = "01M9JBGXB00000000000000000"
 _URSA_OLD = "01M9FJWKM00000000000000000"

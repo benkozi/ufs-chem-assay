@@ -28,8 +28,7 @@ from settings import Settings
 from transfer.destinations import DeliveryError, DeliveryOutcome, Destination, Payload
 from transfer.manifest import RunManifest, build_manifest, write_manifest
 from transfer.payload import (
-    MANIFEST,
-    REPORT,
+    PAYLOAD_CONVENTIONS,
     build_roots,
     default_payload_name,
     human_size,
@@ -39,7 +38,11 @@ from transfer.payload import (
     shared_files,
     write_payload,
 )
-from transfer.registry import DESTINATION_KINDS, configured_destinations, location_key
+from transfer.registry import (
+    TRANSFER_REGISTRY_CONVENTIONS,
+    configured_destinations,
+    location_key,
+)
 from transfer.store import files_digest
 
 logger = get_logger("cli")
@@ -74,11 +77,11 @@ def register(subparsers: Subparsers, name: str) -> None:
     transfer.add_argument(
         "--to",
         action="append",
-        choices=DESTINATION_KINDS,
+        choices=TRANSFER_REGISTRY_CONVENTIONS.destination_kinds,
         default=None,
         metavar="KIND",
         help=(
-            f"deliver only to this destination ({', '.join(DESTINATION_KINDS)}; "
+            f"deliver only to this destination ({', '.join(TRANSFER_REGISTRY_CONVENTIONS.destination_kinds)}; "
             "repeatable); default: every configured one"
         ),
     )
@@ -110,7 +113,10 @@ def _selected(config: RunConfig, kinds: list[str] | None) -> list[Destination] |
     by_kind = {destination.kind: destination for destination in configured}
     if kinds is None:
         if not configured:
-            keys = " or ".join(location_key(kind) for kind in DESTINATION_KINDS)
+            keys = " or ".join(
+                location_key(kind)
+                for kind in TRANSFER_REGISTRY_CONVENTIONS.destination_kinds
+            )
             logger.error("transfer: no destination configured: set %s", keys)
             return None
         return configured
@@ -246,9 +252,15 @@ def handler(args: argparse.Namespace) -> int:
                 under.as_posix(),
                 only,
             )
-        logger.info("dry run: would archive the report as %s/%s", name, REPORT)
         logger.info(
-            "dry run: would archive the run's manifest as %s/%s", name, MANIFEST
+            "dry run: would archive the report as %s/%s",
+            name,
+            PAYLOAD_CONVENTIONS.report,
+        )
+        logger.info(
+            "dry run: would archive the run's manifest as %s/%s",
+            name,
+            PAYLOAD_CONVENTIONS.manifest,
         )
     else:
         logger.info("transfer: graph run %s of %s as %s.zip", graph.run_id, root, name)
@@ -256,7 +268,7 @@ def handler(args: argparse.Namespace) -> int:
         # The run's report on the live root; its issues are still the
         # report. A dry run writes the zips in scratch too, for their sizes
         # and digests, with no report.
-        report = Path(scratch) / REPORT
+        report = Path(scratch) / PAYLOAD_CONVENTIONS.report
         manifest: RunManifest | None = None
         manifest_file: Path | None = None
         if args.dry_run:

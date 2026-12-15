@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Annotated, ClassVar, Protocol, Self
 
 from pydantic import (
+    ConfigDict,
     Field,
     PrivateAttr,
     ValidationError,
@@ -33,7 +34,54 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from models.base import StrictModel
 from platforms import ModuleInit, Runtime
-from settings import SHELL_NAME, parse_env_pairs
+from settings import SETTINGS_CONVENTIONS, parse_env_pairs
+
+
+class ApplicationBaseConventions(StrictModel):
+    """What an application's names and sections may hold."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    repository_name_pattern: re.Pattern[str] = Field(
+        re.compile(r"[A-Za-z0-9._-]+"),
+        description="What a repository's name may be made of: it names a directory.",
+    )
+    toolchain_keys: tuple[str, ...] = Field(
+        ("modulefile", "modulepath", "module_env", "toolchain_tools"),
+        description=(
+            "The keys of an application section that a toolchain owns: under a "
+            "toolchains: map they may not be set on the section itself."
+        ),
+    )
+    junit_part_pattern: re.Pattern[str] = Field(
+        re.compile(r"[a-z0-9][a-z0-9-]*"),
+        description=(
+            "A further junit report's name, between the report's stem and .xml."
+        ),
+    )
+    build_name_pattern: re.Pattern[str] = Field(
+        re.compile(r"^[a-z0-9][a-z0-9-]*$"),
+        description=(
+            "A build variant's name: it names a directory (build-<name>) and a script."
+        ),
+    )
+    commit_id_pattern: re.Pattern[str] = Field(
+        re.compile(r"[0-9a-fA-F]{40}"),
+        description=(
+            "A commit id written in full (SHA-1); see ApplicationRunSection.commit."
+        ),
+    )
+    cmake_on: frozenset[str] = Field(
+        frozenset({"ON", "TRUE", "YES", "Y", "1"}),
+        description=(
+            "The spellings CMake reads as a true boolean (upper-cased before the "
+            "lookup)"
+        ),
+    )
+
+
+APPLICATION_BASE_CONVENTIONS = ApplicationBaseConventions()
+
 
 if TYPE_CHECKING:
     from combos import Combo, Dimension, ParameterRow
@@ -80,7 +128,9 @@ def _as_exports(value: object, key: str) -> object:
         return value
     exports: dict[object, object] = {}
     for name, item in value.items():
-        if not isinstance(name, str) or not SHELL_NAME.fullmatch(name):
+        if not isinstance(
+            name, str
+        ) or not SETTINGS_CONVENTIONS.shell_name_pattern.fullmatch(name):
             raise ValueError(
                 f"{key}: {name!r} is not a shell variable name "
                 "(letters, digits and underscores, not starting with a digit)"
@@ -272,10 +322,6 @@ class MpiLauncher(StrEnum):
     SRUN = "srun"  # Slurm: every MPI test is its own job step
 
 
-# What a repository's name may be made of: it names a directory.
-_REPOSITORY_NAME = re.compile(r"[A-Za-z0-9._-]+")
-
-
 class ModulefilesRepo(StrictModel):
     """Where a toolchain's modulefile is fetched from
     (`toolchains.<name>.modulefiles_repo:`): one directory of a repository
@@ -311,7 +357,9 @@ class ModulefilesRepo(StrictModel):
     @classmethod
     def _url_names_a_repository(cls, value: str) -> str:
         name = _repository_name(value)
-        if not _REPOSITORY_NAME.fullmatch(name) or name in {".", ".."}:
+        if not APPLICATION_BASE_CONVENTIONS.repository_name_pattern.fullmatch(
+            name
+        ) or name in {".", ".."}:
             raise ValueError(
                 f"git_url: {value!r} does not end in a repository name (the "
                 "checkout is named after it)"
@@ -418,11 +466,6 @@ class ToolchainSection(StrictModel):
         return _as_exports(value, str(info.field_name))
 
 
-# The keys of an application section that a toolchain owns: under a
-# toolchains: map they may not be set on the section itself.
-_TOOLCHAIN_KEYS = ("modulefile", "modulepath", "module_env", "toolchain_tools")
-
-
 class TestsSection(StrictModel):
     """An application's own test suite (`applications.<name>.tests:`): what
     the application's developers run — ctest for a CMake project — as
@@ -509,10 +552,6 @@ class TestsSection(StrictModel):
         return value
 
 
-# A further junit report's name, between the report's stem and .xml.
-_JUNIT_PART = re.compile(r"[a-z0-9][a-z0-9-]*")
-
-
 class TestPlan(StrictModel):
     """What the test stage launches for one application: the adapter's
     knowledge of its own test suite; where and how it is launched (a Slurm
@@ -566,7 +605,7 @@ class TestPlan(StrictModel):
     @classmethod
     def _parts_are_file_name_words(cls, value: list[str]) -> list[str]:
         for part in value:
-            if not _JUNIT_PART.fullmatch(part):
+            if not APPLICATION_BASE_CONVENTIONS.junit_part_pattern.fullmatch(part):
                 raise ValueError(
                     f"junit_parts: {part!r} is not a part name (lower-case "
                     "letters, digits and dashes: it names a file)"
@@ -574,10 +613,6 @@ class TestPlan(StrictModel):
         if len(set(value)) != len(value):
             raise ValueError(f"junit_parts: {value} names a part twice")
         return value
-
-
-# A build variant's name: it names a directory (build-<name>) and a script.
-_BUILD_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 
 class BuildOverlay(StrictModel):
@@ -666,10 +701,6 @@ class BuildOverlay(StrictModel):
         if value is None:
             return None
         return _as_exports(value, str(info.field_name))
-
-
-# A commit id written in full (SHA-1); see ApplicationRunSection.commit.
-_COMMIT_ID = re.compile(r"[0-9a-fA-F]{40}")
 
 
 class ApplicationRunSection(StrictModel):
@@ -800,7 +831,7 @@ class ApplicationRunSection(StrictModel):
             for name in value:
                 if (
                     not isinstance(name, str)
-                    or not _BUILD_NAME.match(name)
+                    or not APPLICATION_BASE_CONVENTIONS.build_name_pattern.match(name)
                     or name == "all"
                 ):
                     raise ValueError(
@@ -815,7 +846,11 @@ class ApplicationRunSection(StrictModel):
         """ref as a commit id, lowercase as git prints it, when ref is one
         written in full; None for a branch or a tag. An abbreviated id is
         not a pin (git resolves it as a name first), so it is not one here."""
-        return self.ref.lower() if _COMMIT_ID.fullmatch(self.ref) else None
+        return (
+            self.ref.lower()
+            if APPLICATION_BASE_CONVENTIONS.commit_id_pattern.fullmatch(self.ref)
+            else None
+        )
 
     @property
     def build_name(self) -> str | None:
@@ -875,7 +910,7 @@ class ApplicationRunSection(StrictModel):
         fields = type(self).model_fields
         return [
             name
-            for name in (*_TOOLCHAIN_KEYS, "clone_dir")
+            for name in (*APPLICATION_BASE_CONVENTIONS.toolchain_keys, "clone_dir")
             if getattr(self, name)
             != fields[name].get_default(call_default_factory=True)
         ]
@@ -919,9 +954,6 @@ class ApplicationRunSection(StrictModel):
         return []
 
 
-_CMAKE_ON = frozenset({"ON", "TRUE", "YES", "Y", "1"})
-
-
 class CMakeRunSection(ApplicationRunSection):
     """The section of an application built with CMake: its configure
     arguments and build parallelism, the toolchain's arguments after its
@@ -955,7 +987,9 @@ class CMakeRunSection(ApplicationRunSection):
 
     def cmake_on(self, name: str) -> bool:
         """Whether CMake reads `name` as true (ON, TRUE, YES, Y, 1; any case)."""
-        return (self.cmake_value(name) or "").upper() in _CMAKE_ON
+        return (
+            self.cmake_value(name) or ""
+        ).upper() in APPLICATION_BASE_CONVENTIONS.cmake_on
 
 
 class Application(ABC):

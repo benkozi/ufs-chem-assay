@@ -25,7 +25,7 @@ from transfer.payload import (
     is_plain_name,
     payload_files,
 )
-from transfer.registry import DESTINATION_KINDS, configured_destinations
+from transfer.registry import TRANSFER_REGISTRY_CONVENTIONS, configured_destinations
 from transfer.s3 import S3Destination, why
 from transfer.store import atomic_copy, put_shared
 
@@ -57,7 +57,7 @@ def test_a_configured_git_dir_is_a_destination(tmp_path: Path) -> None:
     assert destination.kind == "git"
     assert destination.max_mb == 25.0
     assert destination.limit_key == "transfer.git.max_mb"
-    assert DESTINATION_KINDS == ("git", "s3")
+    assert TRANSFER_REGISTRY_CONVENTIONS.destination_kinds == ("git", "s3")
 
 
 @pytest.mark.parametrize(

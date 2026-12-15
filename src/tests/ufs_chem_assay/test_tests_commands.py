@@ -21,12 +21,12 @@ from jobs import (
     path_of_test_ledger,
     read_test_ledger,
 )
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from models.conventions import CONVENTIONS
 from platforms import Platform, Runtime
 from tests.ufs_chem_assay.run_configs import run_config_file
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _TESTS_ENABLED: dict[str, object] = {
     "applications.cece.cmake_args": ["-DCMAKE_BUILD_TYPE=Debug", "-DENABLE_ESMF=ON"],
     "applications.cece.targets": ["all"],

@@ -10,7 +10,7 @@ import pytest
 from applications.ufs_weather_model.cli import WmComparisonSection
 from applications.ufs_weather_model.evaluate import WM_EVAL_CONVENTIONS
 from cli.main import main
-from comparison import _DIRECTORY_COLUMNS
+from comparison import COMPARISON_CONVENTIONS
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _NAME = "analyze-wm-comparison"
@@ -77,7 +77,9 @@ def test_the_skill_names_columns_the_comparison_writes() -> None:
     section = text.split("## The comparison table", 1)[1].split("\n## ", 1)[0]
     named = set(re.findall(r"`([a-z_]+)`", section))
     assert named, "the table section names no columns"
-    assert named <= set(_DIRECTORY_COLUMNS), named - set(_DIRECTORY_COLUMNS)
+    assert named <= set(COMPARISON_CONVENTIONS.directory_columns), named - set(
+        COMPARISON_CONVENTIONS.directory_columns
+    )
     for column in ("max_abs_diff", "baseline_abs_max", "n_mismatched", "plotted"):
         assert column in named
 

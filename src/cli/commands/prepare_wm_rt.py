@@ -17,7 +17,7 @@ from applications.ufs_weather_model.rt_conf import (
     write_rt_conf_and_wrappers,
 )
 from cli.commands import Subparsers, add_run_id_argument
-from cli.run_config import HARNESS_ROOT
+from cli.run_config import IDENTITY_CONVENTIONS
 from cli.selectors import one_build_config, one_toolchain_config, selected_applications
 from cli.sessions import current_test_run_dir, load_effective
 from logs import get_logger
@@ -71,7 +71,11 @@ def register(subparsers: Subparsers, name: str) -> None:
 
 
 def handler(args: argparse.Namespace) -> int:
-    root_dir = HARNESS_ROOT.parent if args.root_dir is None else args.root_dir.resolve()
+    root_dir = (
+        IDENTITY_CONVENTIONS.harness_root.parent
+        if args.root_dir is None
+        else args.root_dir.resolve()
+    )
     try:
         config = load_effective(root_dir, args.run_id)
         (app,) = selected_applications(config, [args.application])

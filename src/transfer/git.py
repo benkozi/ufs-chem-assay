@@ -8,14 +8,32 @@ from __future__ import annotations
 import subprocess
 from typing import ClassVar
 
+from pydantic import ConfigDict, Field
+
 from logs import get_logger
+from models.base import StrictModel
 from transfer.config import GitDestinationConfig
 from transfer.destinations import Delivered, DeliveryError, Destination, Payload
 from transfer.store import atomic_copy
 
-logger = get_logger("cli")
 
-_PULL = ["pull", "--ff-only"]
+class GitTransferConventions(StrictModel):
+    """How the git destination updates its clone."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    pull: list[str] = Field(
+        ["pull", "--ff-only"],
+        description=(
+            "The git arguments that bring the clone up to date: fast-forward only"
+        ),
+    )
+
+
+GIT_TRANSFER_CONVENTIONS = GitTransferConventions()
+
+
+logger = get_logger("cli")
 
 
 class GitDestination(Destination):
@@ -55,7 +73,7 @@ class GitDestination(Destination):
             )
 
     def prepare(self) -> None:
-        self._git(_PULL)
+        self._git(GIT_TRANSFER_CONVENTIONS.pull)
 
     def taken(self, name: str) -> str | None:
         # The directory too: unzipping the payload would land on it.
@@ -70,7 +88,7 @@ class GitDestination(Destination):
             f"would write {self._dir / f'{name}.zip'}",
             *(
                 f"would run `git {' '.join(command)}`"
-                for command in (_PULL, *self._commands(name))
+                for command in (GIT_TRANSFER_CONVENTIONS.pull, *self._commands(name))
             ),
             self.limit_line(),
         ]

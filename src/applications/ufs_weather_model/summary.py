@@ -9,17 +9,34 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from logs import get_logger
 from models.base import StrictModel
 
-logger = get_logger("wm_eval")
 
-WM_SUMMARY = Path("wm-artifacts") / "wm-summary.yaml"
-# Bias plots of a weather-model test run, in its directory: uploaded with
-# the comparison output, never carried in a transfer payload.
-WM_PLOTS_DIRNAME = "wm-plots"
+class WmSummaryConventions(StrictModel):
+    """Where a weather-model test run's summary and plots go."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    summary: Path = Field(
+        Path("wm-artifacts") / "wm-summary.yaml",
+        description="The weather-model summary, relative to a test run's directory",
+    )
+    plots_dirname: str = Field(
+        "wm-plots",
+        description=(
+            "Bias plots of a weather-model test run, in its directory: uploaded with "
+            "the comparison output, never carried in a transfer payload."
+        ),
+    )
+
+
+WM_SUMMARY_CONVENTIONS = WmSummaryConventions()
+
+
+logger = get_logger("wm_eval")
 
 
 class WmTopVariable(StrictModel):
@@ -122,7 +139,7 @@ class WmTestComparisonSummary(StrictModel):
 
 
 def _summary(run_dir: Path) -> dict[str, object]:
-    path = run_dir / WM_SUMMARY
+    path = run_dir / WM_SUMMARY_CONVENTIONS.summary
     raw = yaml.safe_load(path.read_text()) if path.is_file() else None
     return raw if isinstance(raw, dict) else {}
 
@@ -137,6 +154,8 @@ def read_comparisons(run_dir: Path) -> list[WmTestComparisonSummary]:
         return [WmTestComparisonSummary.model_validate(entry) for entry in entries]
     except ValueError as exc:  # a ValidationError too
         logger.warning(
-            "%s: cannot read tests_comparison: %s", run_dir / WM_SUMMARY, exc
+            "%s: cannot read tests_comparison: %s",
+            run_dir / WM_SUMMARY_CONVENTIONS.summary,
+            exc,
         )
         return []

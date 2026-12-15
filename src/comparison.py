@@ -31,6 +31,121 @@ from logs import get_logger
 from models.base import StrictModel
 from models.suite_config import BaselineComparison
 
+
+class ComparisonConventions(StrictModel):
+    """How comparisons are recorded: the columns of each CSV and the placeholders in them."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    metadata_value_chars: int = Field(
+        200,
+        description="How long a metadata value may be in a change record.",
+    )
+    global_variable: str = Field(
+        "<global>",
+        description="The variable name of a file-level metadata change.",
+    )
+    absent: str = Field(
+        "<absent>",
+        description="A value one side does not have.",
+    )
+    nccmp_lists: dict[str, tuple[str, ...] | tuple[str, None]] = Field(
+        {
+            "exclude_variables": ("--exclude", "-x"),
+            "exclude_global_attributes": ("--globalex", None),
+        },
+        description=(
+            "rt.sh's nccmp options the harness models, by the list each one fills: the"
+            " long form (`--exclude=a,b` or `--exclude a,b`) and the short one (`-x "
+            "a,b` or `-xa,b`)."
+        ),
+    )
+    statistic_columns: list[str] = Field(
+        [
+            "dtype_match",
+            "data_match",
+            "attributes_match",
+            "max_abs_diff",
+            "rmse",
+            "n_evaluated",
+            "n_mismatched",
+            "diff_sum",
+            "diff_mean",
+            "diff_std",
+            "diff_min",
+            "diff_max",
+            "diff_median",
+        ],
+        description=(
+            "The per-variable statistic columns, shared by both CSV writers so they "
+            "cannot drift."
+        ),
+    )
+    metadata_columns: list[str] = Field(
+        [
+            "test",
+            "member",
+            "variable",
+            "check",
+            "run_value",
+            "baseline_value",
+        ],
+        description="The columns of a weather-model metadata change CSV",
+    )
+
+    @property
+    def comparison_columns(self) -> list[str]:
+        """The columns of a driver run's baseline comparison CSV"""
+        return [
+            "run_id",
+            "application",
+            "suite",
+            "combo_id",
+            "combo",
+            "baseline_ulid",
+            "atol",
+            "rtol",
+            "config_match",
+            "file",
+            "file_names_match",
+            "format_match",
+            "dimensions_match",
+            "variables_match",
+            "global_attributes_match",
+            "variable",
+            *self.statistic_columns,
+            "passed",
+        ]
+
+    @property
+    def directory_columns(self) -> list[str]:
+        """The columns of a weather-model directory comparison CSV"""
+        return [
+            "test",
+            "baseline_dir",
+            "baseline_kind",
+            "member",
+            "kind",
+            "status",
+            "rt_verdict",
+            "parity",
+            "byte_identical",
+            "format_match",
+            "dimensions_match",
+            "variables_match",
+            "global_attributes_match",
+            "variable",
+            *self.statistic_columns,
+            "baseline_abs_max",
+            "within_tolerance",
+            "passed",
+            "plotted",
+        ]
+
+
+COMPARISON_CONVENTIONS = ComparisonConventions()
+
+
 logger = get_logger("comparison")
 
 
@@ -107,27 +222,21 @@ class VariableComparison(StrictModel):
         return self.dtype_match and self.data_match and self.attributes_match
 
 
-# How long a metadata value may be in a change record.
-METADATA_VALUE_CHARS = 200
-# The variable name of a file-level metadata change.
-GLOBAL = "<global>"
-# A value one side does not have.
-ABSENT = "<absent>"
-
-
 class MetadataChange(StrictModel):
     """One strict check that differs but does not decide an nccmp-rules
     verdict (rt.sh passes no -m): reported, not judged."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    variable: str = Field(description=f"The variable, or {GLOBAL} for the file")
+    variable: str = Field(
+        description=f"The variable, or {COMPARISON_CONVENTIONS.global_variable} for the file"
+    )
     check: str = Field(description="format, dimensions, dtype, or attribute:<name>")
     run_value: str = Field(
-        description=f"The run's value ({ABSENT} when missing), cut to {METADATA_VALUE_CHARS} characters"
+        description=f"The run's value ({COMPARISON_CONVENTIONS.absent} when missing), cut to {COMPARISON_CONVENTIONS.metadata_value_chars} characters"
     )
     baseline_value: str = Field(
-        description=f"The baseline's value ({ABSENT} when missing), cut to {METADATA_VALUE_CHARS} characters"
+        description=f"The baseline's value ({COMPARISON_CONVENTIONS.absent} when missing), cut to {COMPARISON_CONVENTIONS.metadata_value_chars} characters"
     )
 
 
@@ -183,18 +292,11 @@ class FileComparison(StrictModel):
     )
 
 
-# rt.sh's nccmp options the harness models, by the list each one fills: the
-# long form (`--exclude=a,b` or `--exclude a,b`) and the short one (`-x a,b`
-# or `-xa,b`).
-_NCCMP_LISTS = {
-    "exclude_variables": ("--exclude", "-x"),
-    "exclude_global_attributes": ("--globalex", None),
-}
-
-
 def _nccmp_options(text: str) -> tuple[dict[str, list[str]], list[str]]:
     """The lists the modeled options fill, and every other option, verbatim."""
-    found: dict[str, list[str]] = {key: [] for key in _NCCMP_LISTS}
+    found: dict[str, list[str]] = {
+        key: [] for key in COMPARISON_CONVENTIONS.nccmp_lists
+    }
     try:
         tokens = shlex.split(text)
     except ValueError:
@@ -205,7 +307,7 @@ def _nccmp_options(text: str) -> tuple[dict[str, list[str]], list[str]]:
         token = tokens[position]
         position += 1
         value: str | None = None
-        for key, (long, short) in _NCCMP_LISTS.items():
+        for key, (long, short) in COMPARISON_CONVENTIONS.nccmp_lists.items():
             if token.startswith(f"{long}="):
                 value = token[len(long) + 1 :]
             elif token == long or (short is not None and token == short):
@@ -260,7 +362,9 @@ class NccmpRules(StrictModel):
         """The rules of a test's CMP_DATAONLY, nccmp_exclude and
         nccmp_exclude_attr (option strings, passed to nccmp verbatim, so any
         option may sit in either)."""
-        lists: dict[str, list[str]] = {key: [] for key in _NCCMP_LISTS}
+        lists: dict[str, list[str]] = {
+            key: [] for key in COMPARISON_CONVENTIONS.nccmp_lists
+        }
         unsupported: list[str] = []
         for text in (nccmp_exclude, nccmp_exclude_attr):
             found, others = _nccmp_options(text)
@@ -587,9 +691,9 @@ def _netcdf_data_model(path: Path) -> str:
 
 def _cut(value: object) -> str:
     text = str(value)
-    if len(text) <= METADATA_VALUE_CHARS:
+    if len(text) <= COMPARISON_CONVENTIONS.metadata_value_chars:
         return text
-    return text[: METADATA_VALUE_CHARS - 3] + "..."
+    return text[: COMPARISON_CONVENTIONS.metadata_value_chars - 3] + "..."
 
 
 def _attribute_changes(
@@ -602,8 +706,8 @@ def _attribute_changes(
         MetadataChange(
             variable=variable,
             check=f"attribute:{key}",
-            run_value=_cut(real.get(key, ABSENT)),
-            baseline_value=_cut(base.get(key, ABSENT)),
+            run_value=_cut(real.get(key, COMPARISON_CONVENTIONS.absent)),
+            baseline_value=_cut(base.get(key, COMPARISON_CONVENTIONS.absent)),
         )
         for key in sorted(set(real) | set(base))
         if key not in skip and real.get(key) != base.get(key)
@@ -689,7 +793,7 @@ def _compare_file(
             if not format_match:
                 changes.append(
                     MetadataChange(
-                        variable=GLOBAL,
+                        variable=COMPARISON_CONVENTIONS.global_variable,
                         check="format",
                         run_value=real_format,
                         baseline_value=base_format,
@@ -698,7 +802,7 @@ def _compare_file(
             if not dimensions_match:
                 changes.append(
                     MetadataChange(
-                        variable=GLOBAL,
+                        variable=COMPARISON_CONVENTIONS.global_variable,
                         check="dimensions",
                         run_value=_cut(dict(sorted(real.sizes.items()))),
                         baseline_value=_cut(dict(sorted(base.sizes.items()))),
@@ -711,7 +815,7 @@ def _compare_file(
                 else global_skip
             )
             changes += _attribute_changes(
-                GLOBAL,
+                COMPARISON_CONVENTIONS.global_variable,
                 real_globals,
                 base_globals,
                 skip=(set(real_globals) | set(base_globals)) - unjudged,
@@ -889,49 +993,11 @@ def compare_with_baseline(
     return result
 
 
-# The per-variable statistic columns, shared by both CSV writers so they
-# cannot drift.
-_STATISTIC_COLUMNS = [
-    "dtype_match",
-    "data_match",
-    "attributes_match",
-    "max_abs_diff",
-    "rmse",
-    "n_evaluated",
-    "n_mismatched",
-    "diff_sum",
-    "diff_mean",
-    "diff_std",
-    "diff_min",
-    "diff_max",
-    "diff_median",
-]
-
-
 def _statistic_cells(variable: VariableComparison) -> dict[str, object]:
-    return {column: getattr(variable, column) for column in _STATISTIC_COLUMNS}
-
-
-_COMPARISON_COLUMNS = [
-    "run_id",
-    "application",
-    "suite",
-    "combo_id",
-    "combo",
-    "baseline_ulid",
-    "atol",
-    "rtol",
-    "config_match",
-    "file",
-    "file_names_match",
-    "format_match",
-    "dimensions_match",
-    "variables_match",
-    "global_attributes_match",
-    "variable",
-    *_STATISTIC_COLUMNS,
-    "passed",
-]
+    return {
+        column: getattr(variable, column)
+        for column in COMPARISON_CONVENTIONS.statistic_columns
+    }
 
 
 def write_comparison_csv(
@@ -964,7 +1030,7 @@ def write_comparison_csv(
                     "passed": result.passed,
                 }
             )
-    frame = pd.DataFrame(rows, columns=_COMPARISON_COLUMNS)
+    frame = pd.DataFrame(rows, columns=COMPARISON_CONVENTIONS.comparison_columns)
     frame.to_csv(csv_path, index=False)
     logger.info("wrote %s comparison row(s) to %s", len(frame), csv_path)
     return frame
@@ -1040,7 +1106,9 @@ class MemberMetadataChange(StrictModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     member: str = Field(description="The member the change is in")
-    variable: str = Field(description=f"The variable, or {GLOBAL} for the file")
+    variable: str = Field(
+        description=f"The variable, or {COMPARISON_CONVENTIONS.global_variable} for the file"
+    )
     check: str = Field(description="format, dimensions, dtype, or attribute:<name>")
     run_value: str = Field(description="The run's value")
     baseline_value: str = Field(description="The baseline's value")
@@ -1165,29 +1233,6 @@ def compare_directories(
     return result
 
 
-_DIRECTORY_COLUMNS = [
-    "test",
-    "baseline_dir",
-    "baseline_kind",
-    "member",
-    "kind",
-    "status",
-    "rt_verdict",
-    "parity",
-    "byte_identical",
-    "format_match",
-    "dimensions_match",
-    "variables_match",
-    "global_attributes_match",
-    "variable",
-    *_STATISTIC_COLUMNS,
-    "baseline_abs_max",
-    "within_tolerance",
-    "passed",
-    "plotted",
-]
-
-
 def write_directory_comparison_csv(
     result: DirectoryComparison,
     test: str,
@@ -1234,20 +1279,10 @@ def write_directory_comparison_csv(
                     "plotted": (member.member, variable.name) in plotted,
                 }
             )
-    frame = pd.DataFrame(rows, columns=_DIRECTORY_COLUMNS)
+    frame = pd.DataFrame(rows, columns=COMPARISON_CONVENTIONS.directory_columns)
     frame.to_csv(csv_path, index=False)
     logger.info("wrote %s directory comparison row(s) to %s", len(frame), csv_path)
     return frame
-
-
-_METADATA_COLUMNS = [
-    "test",
-    "member",
-    "variable",
-    "check",
-    "run_value",
-    "baseline_value",
-]
 
 
 def write_metadata_changes_csv(
@@ -1257,7 +1292,7 @@ def write_metadata_changes_csv(
     rows = [
         {"test": test, **change.model_dump()} for change in result.metadata_changes()
     ]
-    frame = pd.DataFrame(rows, columns=_METADATA_COLUMNS)
+    frame = pd.DataFrame(rows, columns=COMPARISON_CONVENTIONS.metadata_columns)
     frame.to_csv(csv_path, index=False)
     logger.info("wrote %s metadata change(s) to %s", len(frame), csv_path)
     return frame

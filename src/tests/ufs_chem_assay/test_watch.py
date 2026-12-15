@@ -20,7 +20,7 @@ from cli.main import main
 from cli.run_report import RunReport
 from cli.sessions import current_layout
 from jobs import JobLedger, SubmittedJob, read_ledger, write_ledger
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from models.conventions import CONVENTIONS
 from tests.ufs_chem_assay.report_roots import (
     COMBOS,
@@ -36,7 +36,7 @@ from tests.ufs_chem_assay.report_roots import (
 )
 from tests.ufs_chem_assay.run_configs import run_config_file
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 
 
 def _job(combo: str, combo_id: str, job_id: str, root: Path) -> SubmittedJob:

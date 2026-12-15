@@ -48,10 +48,10 @@ from models.suite_config import (
     SuiteConfig,
 )
 from outputs import upload_output
-from platforms import ACCOUNTING, Accounting, Runtime
+from platforms import PLATFORM_CONVENTIONS, Accounting, Runtime
 from plotting import render_all_bias_plots, render_all_plots, use_cartopy_data_dir
 from report import TestReportRow, worst_result, write_test_report_csv
-from resolution import CONTAINER_OUTPUT_ROOT, ComboRoots, resolve_output_roots
+from resolution import RESOLUTION_CONVENTIONS, ComboRoots, resolve_output_roots
 from runner import (
     DriverExecution,
     DriverRunResult,
@@ -406,7 +406,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
                 + _root_dir_source(app)
             )
         # A host path; under docker one outside the checkout is mounted at
-        # CONTAINER_OUTPUT_ROOT.
+        # RESOLUTION_CONVENTIONS.container_output_root.
         resolved_roots = resolve_output_roots(
             option,
             app_settings.root_dir,
@@ -1031,7 +1031,9 @@ def combo_roots(
         host = tmp_path_factory.mktemp("combo_runs")
         if request.config.stash[_SETTINGS].runtime is Runtime.DOCKER:
             roots = ComboRoots(
-                host=host, driver=CONTAINER_OUTPUT_ROOT, needs_mount=True
+                host=host,
+                driver=RESOLUTION_CONVENTIONS.container_output_root,
+                needs_mount=True,
             )
         else:  # native / slurm: the driver sees the host filesystem
             roots = ComboRoots(host=host, driver=PurePosixPath(host), needs_mount=False)
@@ -1345,7 +1347,10 @@ def _slurm_driver_run(
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
         error = exc
     accounting = execution.accounting
-    if accounting is None and ACCOUNTING.get(settings.platform) is Accounting.SACCT:
+    if (
+        accounting is None
+        and PLATFORM_CONVENTIONS.accounting.get(settings.platform) is Accounting.SACCT
+    ):
         # A failed or cancelled job: the runner raised before returning its
         # accounting, and that is when the accounting matters most.
         accounting = slurm_accounting(job.job_id, clusters=job.cluster)

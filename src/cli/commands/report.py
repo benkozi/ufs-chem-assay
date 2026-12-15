@@ -11,9 +11,9 @@ import yaml
 
 from cli.commands import Subparsers
 from cli.graph import read_graph
-from cli.run_config import HARNESS_ROOT
+from cli.run_config import IDENTITY_CONVENTIONS
 from cli.run_report import (
-    DEFAULT_TAIL,
+    RUN_REPORT_CONVENTIONS,
     RunReport,
     SessionSummary,
     StageSummary,
@@ -171,11 +171,11 @@ def register(subparsers: Subparsers, name: str) -> None:
     report_parser.add_argument(
         "--tail",
         type=int,
-        default=DEFAULT_TAIL,
+        default=RUN_REPORT_CONVENTIONS.default_tail,
         metavar="N",
         help=(
             f"lines of a failed combination's .out to show, and failed tests of a "
-            f"test run to name (default {DEFAULT_TAIL}; 0: none)"
+            f"test run to name (default {RUN_REPORT_CONVENTIONS.default_tail}; 0: none)"
         ),
     )
     report_parser.add_argument(
@@ -240,7 +240,7 @@ def build_report(args: argparse.Namespace) -> RunReport | None:
         ]
         root_dir = None
     else:
-        root_dir = args.root_dir or HARNESS_ROOT.parent
+        root_dir = args.root_dir or IDENTITY_CONVENTIONS.harness_root.parent
         try:
             # The current run, or the one --run names (its graph first: it
             # says whether the root holds the run at all).
@@ -371,7 +371,7 @@ def _report_transfer(args: argparse.Namespace) -> int:
                     "a transfer carries no output roots: its sessions are in its "
                     "own report (%s/%s)",
                     args.transfer,
-                    transfers.REPORT,
+                    transfers.TRANSFER_READ_CONVENTIONS.report,
                 )
             status = _emit(report, args)
             if args.against is not None:

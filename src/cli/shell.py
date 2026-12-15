@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from cli.stages import ShellScript
-from identity import HARNESS_NAME, harness_commit, harness_version
+from identity import IDENTITY_CONVENTIONS, harness_commit, harness_version
 from logs import current_command
 
 
@@ -49,4 +49,4 @@ def log_header(path: Path, run_id: str | None) -> str:
     parts = [f"run {run_id}"] if run_id is not None else []
     parts.append(f"harness {harness_version()} {harness_commit() or 'unknown'}")
     parts.append(f"started {datetime.now().astimezone().isoformat(timespec='seconds')}")
-    return f"# {HARNESS_NAME} {current_command()}: {path.name} ({', '.join(parts)})\n"
+    return f"# {IDENTITY_CONVENTIONS.harness_name} {current_command()}: {path.name} ({', '.join(parts)})\n"

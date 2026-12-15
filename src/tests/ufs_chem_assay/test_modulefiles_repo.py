@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from applications.base import ModulefilesRepo, Stage, ToolchainSection
 from applications.registry import get_application
-from cli.run_config import HARNESS_ROOT, RunConfig
+from cli.run_config import IDENTITY_CONVENTIONS, RunConfig
 from cli.stages import modulefiles_lines, render_modulefiles, render_stage
 from tests.ufs_chem_assay.run_configs import (
     TOOLCHAIN_OVERRIDES,
@@ -139,7 +139,7 @@ def test_the_build_stage_and_the_test_job_use_the_fetched_directory(
         tmp_path, **_TESTED, **{"toolchains.oneapi.modulefiles_repo": repo}
     ).for_toolchain("oneapi")
     block = [
-        f"module use {HARNESS_ROOT}/modulefiles",
+        f"module use {IDENTITY_CONVENTIONS.harness_root}/modulefiles",
         "module use /envs/oneapi/modules/Core",
         f"module use {_DIR}/modulefiles/ursa",
         "module load ufs_ursa.oneapi",

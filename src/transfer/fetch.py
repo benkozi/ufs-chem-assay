@@ -16,18 +16,34 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from pydantic import ValidationError
+from pydantic import ConfigDict, Field, ValidationError
 
+from models.base import StrictModel
 from platforms import Platform
 from transfer import store
-from transfer.manifest import MANIFEST_SUFFIX, StoredManifest, manifest_key
+from transfer.manifest import (
+    TRANSFER_MANIFEST_CONVENTIONS,
+    StoredManifest,
+    manifest_key,
+)
 from transfer.payload import PayloadName
 from transfer.s3 import why
 from transfer.store import StoredZip
 from zips import unsafe_member
 
-# How many names a missing payload's error offers.
-NEWEST_OFFERED = 5
+
+class FetchConventions(StrictModel):
+    """What fetch-transfer offers when a payload is missing."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    newest_offered: int = Field(
+        5,
+        description="How many names a missing payload's error offers.",
+    )
+
+
+FETCH_CONVENTIONS = FetchConventions()
 
 
 class FetchError(RuntimeError):
@@ -76,7 +92,7 @@ def find_run(where: str, runs: list[StoredZip], wanted: PayloadName) -> StoredZi
     for stored in runs:
         if wanted.name in (stored.run_id, stored.name.name):
             return stored
-    newest = [z.name.name for z in runs[:NEWEST_OFFERED]]
+    newest = [z.name.name for z in runs[: FETCH_CONVENTIONS.newest_offered]]
     under = store.join(where, "runs")
     offered = f"; newest: {', '.join(newest)}" if newest else f"; {under} holds none"
     raise FetchError(f"no run zip of {wanted.name} under {under}{offered}")
@@ -92,7 +108,11 @@ def read_manifests(
     with tempfile.TemporaryDirectory() as scratch:
         try:
             store.get_matching(
-                where, "runs", f"*{MANIFEST_SUFFIX}", Path(scratch), profile=profile
+                where,
+                "runs",
+                f"*{TRANSFER_MANIFEST_CONVENTIONS.manifest_suffix}",
+                Path(scratch),
+                profile=profile,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             said = f"manifest unreadable: {why(exc)}"

@@ -19,6 +19,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from pydantic import ConfigDict, Field
 from ulid import ULID
 
 import apptests
@@ -33,7 +34,7 @@ from cli.graph import (
     TaskGraph,
     write_graph,
 )
-from cli.layout import GRAPH_RUN_ID_ENV, TEST_RUN_ID_ENV, RunLayout
+from cli.layout import LAYOUT_CONVENTIONS, RunLayout
 from cli.run_config import RunConfig
 from cli.sessions import (
     job_script_for_tests,
@@ -42,7 +43,7 @@ from cli.sessions import (
     test_run_dir,
 )
 from cli.shell import create_log, log_header
-from cli.stages import BUILD_OK_MARKER
+from cli.stages import STAGE_CONVENTIONS
 from jobs import (
     JobLedger,
     SlurmSubmissionError,
@@ -53,14 +54,29 @@ from jobs import (
     submit_job,
 )
 from logs import get_logger
+from models.base import StrictModel
+
+
+class SchedulerConventions(StrictModel):
+    """How the local scheduler runs a worker."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    local_worker_cmd: str = Field(
+        '"$1"; rc=$?; printf "%d\\n" "$rc" > "$2.tmp" && mv -f "$2.tmp" "$2"; exit "$rc"',
+        description=(
+            "The shell a local worker runs its script under: the script ($1), its exit"
+            " status written atomically to $2"
+        ),
+    )
+
+
+SCHEDULER_CONVENTIONS = SchedulerConventions()
+
 
 logger = get_logger("cli")
 
 Clock = Callable[[], datetime]
-
-_LOCAL_WORKER_CMD = (
-    '"$1"; rc=$?; printf "%d\\n" "$rc" > "$2.tmp" && mv -f "$2.tmp" "$2"; exit "$rc"'
-)
 
 
 def _clock(now: Clock | None) -> Clock:
@@ -241,16 +257,18 @@ def _judge_slurm_build(
     else:
         variant, app = _variant_and_app(config, node)
         section = variant.applications[app.name]
-        marker = variant.checkout_dir(app) / section.build_dirname / BUILD_OK_MARKER
+        marker = (
+            variant.checkout_dir(app)
+            / section.build_dirname
+            / STAGE_CONVENTIONS.build_ok_marker
+        )
         if marker.is_file():
             node.state = NodeState.PASSED
             node.exit_status = 0
         else:
             node.state = NodeState.FAILED
             node.exit_status = 1
-            node.detail = (
-                f"no sacct record for job {node.job_id} and {BUILD_OK_MARKER} missing"
-            )
+            node.detail = f"no sacct record for job {node.job_id} and {STAGE_CONVENTIONS.build_ok_marker} missing"
     node.finished_at = clock()
     return True
 
@@ -397,12 +415,12 @@ def _spawn_local_worker(
     log_file = create_log(logs_dir, node.id, clock())
     exit_file = logs_dir / f".{node.id}.exit"
     exit_file.unlink(missing_ok=True)
-    env = {**os.environ, GRAPH_RUN_ID_ENV: graph.run_id}
+    env = {**os.environ, LAYOUT_CONVENTIONS.graph_run_id_env: graph.run_id}
     if node.role is NodeRole.TEST:
         # A test run in place: its id exists before the stage writes anything
         # (the script's begin-tests takes it); each start is a new run.
         node.test_run_id = str(ULID())
-        env[TEST_RUN_ID_ENV] = node.test_run_id
+        env[LAYOUT_CONVENTIONS.test_run_id_env] = node.test_run_id
     with open(log_file, "wb") as log_handle:
         log_handle.write(log_header(script_path, graph.run_id).encode())
         log_handle.flush()
@@ -410,7 +428,7 @@ def _spawn_local_worker(
             [
                 "bash",
                 "-c",
-                _LOCAL_WORKER_CMD,
+                SCHEDULER_CONVENTIONS.local_worker_cmd,
                 "_",
                 str(script_path),
                 str(exit_file),
@@ -484,7 +502,9 @@ def _start_slurm_build(
     section = variant.applications[app.name]
     checkout = variant.checkout_dir(app)
     checkout.mkdir(parents=True, exist_ok=True)
-    (checkout / section.build_dirname / BUILD_OK_MARKER).unlink(missing_ok=True)
+    (checkout / section.build_dirname / STAGE_CONVENTIONS.build_ok_marker).unlink(
+        missing_ok=True
+    )
     logs_dir.mkdir(parents=True, exist_ok=True)
     assert node.sbatch_script is not None
     try:

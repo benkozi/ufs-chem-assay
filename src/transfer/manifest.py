@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 from ulid import ULID
 
 from applications.base import Stage
@@ -34,8 +34,23 @@ from cli.run_report import RunReport, SessionState
 from models.base import StrictModel
 from platforms import Platform
 
-MANIFEST_SUFFIX = ".manifest.json"
-SCHEMA_VERSION: Literal[1] = 1
+
+class TransferManifestConventions(StrictModel):
+    """How a run's transfer manifest is named and versioned."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    manifest_suffix: str = Field(
+        ".manifest.json",
+        description="The suffix of a manifest beside its run zip in the output store",
+    )
+    schema_version: Literal[1] = Field(
+        1,
+        description="The manifest schema's version",
+    )
+
+
+TRANSFER_MANIFEST_CONVENTIONS = TransferManifestConventions()
 
 
 class ManifestNode(StrictModel):
@@ -137,7 +152,8 @@ class RunManifest(StrictModel):
     """The copy inside the zip: one graph run's content."""
 
     schema_version: Literal[1] = Field(
-        default=SCHEMA_VERSION, description="This manifest's format version"
+        default=TRANSFER_MANIFEST_CONVENTIONS.schema_version,
+        description="This manifest's format version",
     )
     graph_run_id: str = Field(description="The graph run the zip holds")
     root_id: str = Field(description="The id of the root it ran on (root.yaml)")
@@ -359,4 +375,4 @@ def manifest_key(zip_key: str) -> str:
     runs/<id>/<name>.<digest>.zip."""
     if not zip_key.endswith(".zip"):
         raise ValueError(f"{zip_key} is not a run zip key")
-    return zip_key.removesuffix(".zip") + MANIFEST_SUFFIX
+    return zip_key.removesuffix(".zip") + TRANSFER_MANIFEST_CONVENTIONS.manifest_suffix

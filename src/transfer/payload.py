@@ -12,10 +12,10 @@ import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 from ulid import ULID
 
-from applications.ufs_weather_model.summary import WM_PLOTS_DIRNAME
+from applications.ufs_weather_model.summary import WM_SUMMARY_CONVENTIONS
 from cli.graph import NodeRole, TaskGraph
 from cli.layout import RunLayout
 from cli.sessions import test_run_dir
@@ -24,25 +24,61 @@ from models.conventions import CONVENTIONS
 from platforms import Platform
 from zips import compress_type
 
-# Each build's configured options, under each build root — the root itself,
-# or each toolchain's directory under it (build_roots) — named from the run
-# config, never by a wildcard: without toolchains a checkout sits directly
-# under the root. Archived as cmake/<path under the root>.
-CMAKE_CACHES = "*/build*/CMakeCache.txt"
-CMAKE_PREFIX = "cmake"
-# Directories the slim payload (git's) never archives wherever they sit:
-# the weather-model bias plots. The output store's run zip has them.
-EXCLUDED_DIRS = frozenset({WM_PLOTS_DIRNAME})
-REPORT = "report.txt"
-# The run's manifest in the zip (transfer/manifest.py).
-MANIFEST = "manifest.json"
-# A payload's name: a plain file name. It is a path at every destination,
-# the top directory in the zip and an argument to git.
-_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-# The default name's shape; the platform part may itself hold `-` (gaea-c7),
-# the graph run id is a ULID (Crockford base32, 26 characters).
-_DEFAULT = re.compile(r"assay-(?P<platform>[a-z0-9-]+)-(?P<run>[0-9A-HJKMNP-TV-Z]{26})")
-TOP_LARGEST = 10
+
+class PayloadConventions(StrictModel):
+    """What a transfer payload holds and how it is named."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    cmake_caches: str = Field(
+        "*/build*/CMakeCache.txt",
+        description=(
+            "Each build's configured options, under each build root — the root itself,"
+            " or each toolchain's directory under it (build_roots) — named from the "
+            "run config, never by a wildcard: without toolchains a checkout sits "
+            "directly under the root. Archived as cmake/<path under the root>."
+        ),
+    )
+    cmake_prefix: str = Field(
+        "cmake",
+        description="The payload directory the CMake caches are archived under",
+    )
+    excluded_dirs: frozenset[str] = Field(
+        frozenset({WM_SUMMARY_CONVENTIONS.plots_dirname}),
+        description=(
+            "Directories the slim payload (git's) never archives wherever they sit: "
+            "the weather-model bias plots. The output store's run zip has them."
+        ),
+    )
+    report: str = Field(
+        "report.txt",
+        description="The payload's report file",
+    )
+    manifest: str = Field(
+        "manifest.json",
+        description="The run's manifest in the zip (transfer/manifest.py).",
+    )
+    name_pattern: re.Pattern[str] = Field(
+        re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*"),
+        description=(
+            "A payload's name: a plain file name. It is a path at every destination, "
+            "the top directory in the zip and an argument to git."
+        ),
+    )
+    default_name_pattern: re.Pattern[str] = Field(
+        re.compile(r"assay-(?P<platform>[a-z0-9-]+)-(?P<run>[0-9A-HJKMNP-TV-Z]{26})"),
+        description=(
+            "The default name's shape; the platform part may itself hold `-` "
+            "(gaea-c7), the graph run id is a ULID (Crockford base32, 26 characters)."
+        ),
+    )
+    top_largest: int = Field(
+        10,
+        description="How many of the largest files the report lists",
+    )
+
+
+PAYLOAD_CONVENTIONS = PayloadConventions()
 
 
 class PayloadName(StrictModel):
@@ -72,7 +108,7 @@ class PayloadName(StrictModel):
         name = text.removesuffix(".zip")
         if not is_plain_name(name):
             raise ValueError(f"{text!r} is not a plain file name")
-        match = _DEFAULT.fullmatch(name)
+        match = PAYLOAD_CONVENTIONS.default_name_pattern.fullmatch(name)
         if match is None:
             return cls(name=name)
         run_id = match["run"]
@@ -108,7 +144,7 @@ def default_payload_name(platform: Platform, run_id: str) -> str:
 
 def is_plain_name(name: str) -> bool:
     """Letters, digits, `.`, `_` and `-`, starting with a letter or digit."""
-    return _NAME.fullmatch(name) is not None
+    return PAYLOAD_CONVENTIONS.name_pattern.fullmatch(name) is not None
 
 
 def build_roots(root: Path, toolchains: list[str]) -> list[Path]:
@@ -119,8 +155,8 @@ def build_roots(root: Path, toolchains: list[str]) -> list[Path]:
 
 def _files_under(base: Path, *, plots: bool) -> list[Path]:
     """Every file under `base`, sorted, except, without `plots`, those under
-    an EXCLUDED_DIRS directory below it."""
-    excluded = frozenset() if plots else EXCLUDED_DIRS
+    an excluded_dirs directory below it."""
+    excluded = frozenset() if plots else PAYLOAD_CONVENTIONS.excluded_dirs
     return sorted(
         path
         for path in base.rglob("*")
@@ -153,7 +189,7 @@ def payload_files(
     - the history (benchmarks.csv) of each tests root a test node names;
     - each build's CMakeCache.txt under each build root, as cmake/<path>.
 
-    Files under an EXCLUDED_DIRS directory are left out unless `plots`
+    Files under an excluded_dirs directory are left out unless `plots`
     (the output store's complete record)."""
     found: dict[Path, Path] = {}
 
@@ -178,8 +214,8 @@ def payload_files(
             history = _tests_root(root, node.toolchain, node.application, node.build)
             add(history / CONVENTIONS.benchmarks)
     for build_root in roots:
-        for path in sorted(build_root.glob(CMAKE_CACHES)):
-            add(path, Path(CMAKE_PREFIX))
+        for path in sorted(build_root.glob(PAYLOAD_CONVENTIONS.cmake_caches)):
+            add(path, Path(PAYLOAD_CONVENTIONS.cmake_prefix))
     return sorted(found.items(), key=lambda item: item[1])
 
 
@@ -209,7 +245,7 @@ def write_payload(
     """<archive>, its top directory `top` (default: the archive's stem),
     written beside its name and renamed once complete, so a failed write
     never leaves something that looks finished (OSError propagates).
-    Already compressed members (zips.STORED_SUFFIXES) are stored, the rest
+    Already compressed members (ZIP_CONVENTIONS.stored_suffixes) are stored, the rest
     deflated. The report goes in as <top>/report.txt and a `manifest` as
     <top>/manifest.json."""
     name = top or archive.stem
@@ -219,15 +255,17 @@ def write_payload(
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as zf:
             for path, under in files:
                 zf.write(path, f"{name}/{under.as_posix()}", compress_type(under))
-            zf.write(report, f"{name}/{REPORT}")
+            zf.write(report, f"{name}/{PAYLOAD_CONVENTIONS.report}")
             if manifest is not None:
-                zf.write(manifest, f"{name}/{MANIFEST}")
+                zf.write(manifest, f"{name}/{PAYLOAD_CONVENTIONS.manifest}")
         os.replace(partial, archive)
     finally:
         partial.unlink(missing_ok=True)
 
 
-def largest_entries(archive: Path, count: int = TOP_LARGEST) -> list[str]:
+def largest_entries(
+    archive: Path, count: int = PAYLOAD_CONVENTIONS.top_largest
+) -> list[str]:
     """The `count` largest members by compressed size, one line each."""
     with zipfile.ZipFile(archive) as zf:
         infos = sorted(zf.infolist(), key=lambda info: info.compress_size, reverse=True)

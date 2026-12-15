@@ -35,7 +35,7 @@ from cli.run_report import (
 )
 from cli.sessions import current_layout
 from jobs import TestProvenance
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from platforms import Platform, Runtime
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
@@ -43,7 +43,7 @@ from tests.ufs_chem_assay.run_configs import (
     run_config_file,
 )
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _T0 = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
 _PROVENANCE = TestProvenance(
     platform=Platform.GAEA_C7,

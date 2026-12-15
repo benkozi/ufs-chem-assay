@@ -8,12 +8,33 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import ConfigDict, Field, field_validator
 
 from models.base import StrictModel
 
-DEFAULT_GIT_MAX_MB = 25.0
-DEFAULT_S3_MAX_MB = 1024.0
+
+class TransferConfigConventions(StrictModel):
+    """The transfer destinations' default size limits."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    default_git_max_mb: float = Field(
+        25.0,
+        description=(
+            "The largest payload a git destination takes, in MB, unless configured "
+            "otherwise"
+        ),
+    )
+    default_s3_max_mb: float = Field(
+        1024.0,
+        description=(
+            "The largest payload an S3 destination takes, in MB, unless configured "
+            "otherwise"
+        ),
+    )
+
+
+TRANSFER_CONFIG_CONVENTIONS = TransferConfigConventions()
 
 
 class GitDestinationConfig(StrictModel):
@@ -29,7 +50,7 @@ class GitDestinationConfig(StrictModel):
         ),
     )
     max_mb: float | None = Field(
-        default=DEFAULT_GIT_MAX_MB,
+        default=TRANSFER_CONFIG_CONVENTIONS.default_git_max_mb,
         gt=0,
         description=(
             "Largest compressed payload in MiB delivered to git (it protects the "
@@ -60,7 +81,7 @@ class S3DestinationConfig(StrictModel):
         ),
     )
     max_mb: float | None = Field(
-        default=DEFAULT_S3_MAX_MB,
+        default=TRANSFER_CONFIG_CONVENTIONS.default_s3_max_mb,
         gt=0,
         description=(
             "Largest compressed run zip in MiB uploaded; null: no limit. Over "

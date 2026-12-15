@@ -38,7 +38,7 @@ from jobs import (
     read_test_ledger,
     write_test_ledger,
 )
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from models.conventions import CONVENTIONS
 from platforms import Platform, Runtime
 
@@ -507,7 +507,9 @@ def test_evaluate_without_accounting_judges_by_the_report(
     _submit(tmp_path)
     _finish(tmp_path, junit)
     slurm.patch("apptests.slurm_accounting", return_value=None)
-    with caplog.at_level(logging.WARNING, logger=f"{LOGGER_NAME}.apptests"):
+    with caplog.at_level(
+        logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"
+    ):
         ledger = evaluate(tmp_path, tmp_path)
     assert ledger.exit_status == expected
     assert "no accounting for job 4242" in caplog.text
@@ -532,7 +534,9 @@ def test_evaluate_survives_an_unreadable_report(
 ) -> None:
     _submit(tmp_path)
     _finish(tmp_path, "<testsuite><testcase")
-    with caplog.at_level(logging.WARNING, logger=f"{LOGGER_NAME}.apptests"):
+    with caplog.at_level(
+        logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"
+    ):
         ledger = evaluate(tmp_path, tmp_path)
     assert ledger.tests is None
     assert ledger.exit_status == 0  # sacct: COMPLETED 0
@@ -823,7 +827,9 @@ def test_a_missing_part_leaves_the_run_without_counts(
     # counts alone would read as "nothing failed".
     _submit(tmp_path, junit_parts=["pytest"])
     _finish(tmp_path, _PASSING)
-    with caplog.at_level(logging.WARNING, logger=f"{LOGGER_NAME}.apptests"):
+    with caplog.at_level(
+        logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"
+    ):
         ledger = evaluate(tmp_path, tmp_path)
     assert ledger.tests is None
     assert ledger.exit_status == 0  # sacct: COMPLETED 0, as without a report
@@ -839,7 +845,9 @@ def test_an_unreadable_part_leaves_the_run_without_counts(
     _submit(tmp_path, junit_parts=["pytest"])
     _finish(tmp_path, _PASSING)
     (tmp_path / "tests-4242.pytest.xml").write_text("<testsuites><testsuite")
-    with caplog.at_level(logging.WARNING, logger=f"{LOGGER_NAME}.apptests"):
+    with caplog.at_level(
+        logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"
+    ):
         ledger = evaluate(tmp_path, tmp_path)
     assert ledger.tests is None
     assert "tests-4242.pytest.xml: not a junit report" in caplog.text
@@ -918,7 +926,10 @@ def test_evaluate_bounds_what_it_captures(
 ) -> None:
     # A pattern that matches everything must not turn the ledger into the
     # junit report: the first lines are kept and the rest is said.
-    mocker.patch("apptests.CAPTURE_LIMIT", 1)
+    mocker.patch(
+        "apptests.APPTESTS_CONVENTIONS",
+        apptests.APPTESTS_CONVENTIONS.model_copy(update={"capture_limit": 1}),
+    )
     (tmp_path / "tests.xml").write_text(_JUNIT)
     record_local(
         _run(tmp_path),
@@ -948,7 +959,10 @@ def test_the_rows_failed_names_are_one_bounded_cell(
 ) -> None:
     # Names are joined by ';' (one inside a name is written ','), and a run
     # where everything failed does not write a cell of a thousand names.
-    mocker.patch("apptests.FAILED_NAMES_LIMIT", 2)
+    mocker.patch(
+        "apptests.APPTESTS_CONVENTIONS",
+        apptests.APPTESTS_CONVENTIONS.model_copy(update={"failed_names_limit": 2}),
+    )
     (tmp_path / "tests.xml").write_text(
         "<testsuite>"
         '<testcase name="a;b"><failure/></testcase>'

@@ -10,21 +10,19 @@ import pytest
 from pydantic import ValidationError
 
 from applications.base import Application, NoDriverSuite, Stage
-from applications.kokkos_smoke.cli import PROJECT_DIR, KokkosSmokeRunSection
+from applications.kokkos_smoke.cli import (
+    KOKKOS_SMOKE_CLI_CONVENTIONS,
+    KokkosSmokeRunSection,
+)
 from applications.kokkos_smoke.settings import KokkosSmokeSettings
 from applications.registry import get_application
-from cli.run_config import HARNESS_ROOT, RunConfig
-from cli.stages import (
-    BUILD_OK_MARKER,
-    HARNESS_VENV_OFF,
-    render_build_finish,
-    render_stage,
-)
+from cli.run_config import IDENTITY_CONVENTIONS, RunConfig
+from cli.stages import STAGE_CONVENTIONS, render_build_finish, render_stage
 from tests.ufs_chem_assay.run_configs import load_run_config, run_config_file
 
 # The first body line of a build or test stage script: after the shebang, strict
 # mode, the banner and the lines that leave the harness venv.
-_BODY = 3 + len(HARNESS_VENV_OFF)
+_BODY = 3 + len(STAGE_CONVENTIONS.harness_venv_off)
 
 _ROOT = Path("/scratch/ursa-run")
 _CHECKOUT = _ROOT / "kokkos-smoke"
@@ -56,15 +54,20 @@ def test_constants_and_stages(app: Application) -> None:
 
 def test_the_project_ships_with_the_harness() -> None:
     assert (
-        PROJECT_DIR == HARNESS_ROOT / "src" / "applications" / "kokkos_smoke" / "cmake"
+        KOKKOS_SMOKE_CLI_CONVENTIONS.project_dir
+        == IDENTITY_CONVENTIONS.harness_root
+        / "src"
+        / "applications"
+        / "kokkos_smoke"
+        / "cmake"
     )
-    cmake = (PROJECT_DIR / "CMakeLists.txt").read_text()
+    cmake = (KOKKOS_SMOKE_CLI_CONVENTIONS.project_dir / "CMakeLists.txt").read_text()
     assert "find_package(Kokkos REQUIRED)" in cmake
     assert "find_package(KokkosKernels REQUIRED)" in cmake
     assert "FetchContent_Declare" not in cmake  # no fallback: that is the point
     assert 'message(STATUS "Found Kokkos ' in cmake
     assert 'message(STATUS "Found KokkosKernels ' in cmake
-    source = (PROJECT_DIR / "smoke.cpp").read_text()
+    source = (KOKKOS_SMOKE_CLI_CONVENTIONS.project_dir / "smoke.cpp").read_text()
     assert "SMOKE TEST PASSED" in source
     assert "KokkosBlas::axpby" in source  # one kokkos-kernels routine
 
@@ -88,9 +91,11 @@ def test_build_stage_configures_the_shipped_project_and_gates_both_packages(
     log = f"{_CHECKOUT}/build/configure.log"
     assert lines[_BODY] == "echo 'build node: login'"
     load = lines.index("module load ufs_ursa.oneapi")
-    assert lines[load - 1] == f"module use {HARNESS_ROOT}/modulefiles"
+    assert (
+        lines[load - 1] == f"module use {IDENTITY_CONVENTIONS.harness_root}/modulefiles"
+    )
     configure = lines.index(
-        f"cmake -S {PROJECT_DIR} -B {_CHECKOUT}/build -DCMAKE_BUILD_TYPE=Release "
+        f"cmake -S {KOKKOS_SMOKE_CLI_CONVENTIONS.project_dir} -B {_CHECKOUT}/build -DCMAKE_BUILD_TYPE=Release "
         f"2>&1 | tee {log}"
     )
     assert lines[configure - 1] == f"mkdir -p {_CHECKOUT}/build"
@@ -112,12 +117,12 @@ def test_compute_build_changes_nothing_but_the_node(
     assert "echo 'build node: compute'" in job
     assert [line for line in job if line.startswith("cmake ")] == [
         (
-            f"cmake -S {PROJECT_DIR} -B {_CHECKOUT}/build "
+            f"cmake -S {KOKKOS_SMOKE_CLI_CONVENTIONS.project_dir} -B {_CHECKOUT}/build "
             f"-DCMAKE_BUILD_TYPE=Release 2>&1 | tee {_CHECKOUT}/build/configure.log"
         ),
         f"cmake --build {_CHECKOUT}/build --parallel 8",
     ]
-    assert job[-1] == f"touch {_CHECKOUT}/build/{BUILD_OK_MARKER}"
+    assert job[-1] == f"touch {_CHECKOUT}/build/{STAGE_CONVENTIONS.build_ok_marker}"
     assert not any(line.startswith("srun ") for line in job)
     assert render_build_finish(config, app) is None
 

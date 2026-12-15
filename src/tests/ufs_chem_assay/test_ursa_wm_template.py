@@ -12,7 +12,7 @@ from pytest_mock import MockerFixture
 from applications.base import BuildNode, MpiLauncher
 from applications.registry import get_application
 from cli.main import main
-from cli.run_config import HARNESS_ROOT
+from cli.run_config import IDENTITY_CONVENTIONS
 from cli.selectors import build_configs, toolchain_configs
 from cli.sessions import current_layout
 from cli.stages import render_build_finish, render_modulefiles
@@ -191,7 +191,7 @@ def test_the_wm_template_renders_the_standard_run(
             # Only the fetched directory: the harness's own modulefiles/ has
             # files of the same names for another environment.
             assert module_lines == ["module purge", use, load, "module list"]
-            assert str(HARNESS_ROOT / "modulefiles") not in build
+            assert str(IDENTITY_CONVENTIONS.harness_root / "modulefiles") not in build
             job = (scripts / f"04-test-{name}-{toolchain}.sbatch").read_text()
             assert use in job
             assert load in job

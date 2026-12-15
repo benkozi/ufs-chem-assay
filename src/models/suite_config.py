@@ -17,15 +17,34 @@ from applications.base import SweepBase, SweepSelectorBase
 from models.base import StrictModel
 from platforms import Platform, Runtime
 
-# General string-assertion sentinel: "don't check". A plain null cannot serve
-# because null already means "assert the value is absent".
-IGNORE_VALUE = "__ignore__"
 
-# An S3 *object* URI: bucket naming rules (lowercase, digits, dots, hyphens,
-# 3-63 chars, no edge dot/hyphen) plus a non-empty key that does not end in a
-# slash — a prefix is not an input.
-S3_OBJECT_URI_PATTERN = r"^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/(?:[^/\s]+/)*[^/\s]+$"
-SHA256_PATTERN = r"^[0-9a-f]{64}$"
+class SuiteConfigConventions(StrictModel):
+    """The sentinels and patterns a suite config is validated with."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ignore_value: str = Field(
+        "__ignore__",
+        description=(
+            'General string-assertion sentinel: "don\'t check". A plain null cannot '
+            'serve because null already means "assert the value is absent".'
+        ),
+    )
+    s3_object_uri_pattern: str = Field(
+        r"^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/(?:[^/\s]+/)*[^/\s]+$",
+        description=(
+            "An S3 *object* URI: bucket naming rules (lowercase, digits, dots, "
+            "hyphens, 3-63 chars, no edge dot/hyphen) plus a non-empty key that does "
+            "not end in a slash — a prefix is not an input."
+        ),
+    )
+    sha256_pattern: str = Field(
+        r"^[0-9a-f]{64}$",
+        description="A SHA-256 digest in lowercase hex",
+    )
+
+
+SUITE_CONFIG_CONVENTIONS = SuiteConfigConventions()
 
 
 class InputFile(StrictModel):
@@ -37,7 +56,7 @@ class InputFile(StrictModel):
 
     url: str | None = Field(
         None,
-        pattern=S3_OBJECT_URI_PATTERN,
+        pattern=SUITE_CONFIG_CONVENTIONS.s3_object_uri_pattern,
         description=(
             "S3 object URI of the file (s3://bucket/key), fetched with one "
             "filtered `aws s3 sync` of the key's parent prefix; null declares an "
@@ -61,7 +80,7 @@ class InputFile(StrictModel):
     )
     sha256: str | None = Field(
         None,
-        pattern=SHA256_PATTERN,
+        pattern=SUITE_CONFIG_CONVENTIONS.sha256_pattern,
         description=(
             "Expected SHA-256 (lowercase hex); a present file with this digest is "
             "skipped, a mismatch is re-fetched, a download is verified before it "
@@ -143,7 +162,7 @@ class InputFile(StrictModel):
 class AttributesAssertion(StrictModel):
     """Expected attribute dictionary for a species' variable. Per-value
     semantics: a string asserts exact equality, null asserts absence, and
-    IGNORE_VALUE ("__ignore__") places no constraint on the value."""
+    SUITE_CONFIG_CONVENTIONS.ignore_value ("__ignore__") places no constraint on the value."""
 
     exact: bool = Field(
         True,

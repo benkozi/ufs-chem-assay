@@ -18,16 +18,16 @@ import pytest
 import yaml
 from pytest_mock import MockerFixture
 
-from applications.ufs_weather_model.summary import WM_PLOTS_DIRNAME
+from applications.ufs_weather_model.summary import WM_SUMMARY_CONVENTIONS
 from cli.graph import NodeRole, NodeState, read_graph, write_graph
 from cli.layout import RunLayout
 from cli.main import main
 from cli.sessions import current_layout
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR
 from tests.ufs_chem_assay.test_stage_scope import _C7_RUN, _evaluated, _run_c7
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 
 
 class _Runs:
@@ -92,7 +92,7 @@ def runs(tmp_path: Path, mocker: MockerFixture) -> _Runs:
         RunLayout(root_dir=root, run_id=ids[1]).test_run_dir(
             "oneapi", "cece", None, tests[1]
         )
-        / WM_PLOTS_DIRNAME
+        / WM_SUMMARY_CONVENTIONS.plots_dirname
     )
     plots.mkdir()
     (plots / "bias.png").write_bytes(b"png")
@@ -208,7 +208,9 @@ def test_the_payload_holds_the_current_run_and_what_it_carried_over(
     )
     # No pointer, no session output, no plots.
     assert "graph.json" not in files
-    assert not any("/sessions/" in f or WM_PLOTS_DIRNAME in f for f in files)
+    assert not any(
+        "/sessions/" in f or WM_SUMMARY_CONVENTIONS.plots_dirname in f for f in files
+    )
     # Only the test run it holds is offered for recording.
     assert _recorded(caplog, archive) == [runs.t2]
 

@@ -36,8 +36,10 @@ class CeceApplication(Application):
     default_suite = "simple-maccity-suite.yaml"
     checkout_dirname = "CECE"
     data_dirname = "data"
-    standard_dimensions = assertions.STANDARD_DIMENSIONS
-    volatile_global_attributes = assertions.VOLATILE_GLOBAL_ATTRIBUTES
+    standard_dimensions = assertions.CECE_ASSERTION_CONVENTIONS.standard_dimensions
+    volatile_global_attributes = (
+        assertions.CECE_ASSERTION_CONVENTIONS.volatile_global_attributes
+    )
     settings_model = CeceSettings
     config_model = CeceConfig
     suite_model = suite.CeceSuiteConfig

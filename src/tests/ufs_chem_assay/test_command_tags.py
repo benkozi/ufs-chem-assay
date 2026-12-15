@@ -24,11 +24,17 @@ def _formatted(message: str, name: str = "cli") -> str:
     """A record as the harness's own handler renders it."""
     (handler,) = [
         h
-        for h in logging.getLogger(logs.LOGGER_NAME).handlers
+        for h in logging.getLogger(logs.LOG_CONVENTIONS.logger_name).handlers
         if not isinstance(h, logging.FileHandler)
     ]
-    record = logging.getLogger(f"{logs.LOGGER_NAME}.{name}").makeRecord(
-        f"{logs.LOGGER_NAME}.{name}", logging.INFO, __file__, 1, message, (), None
+    record = logging.getLogger(f"{logs.LOG_CONVENTIONS.logger_name}.{name}").makeRecord(
+        f"{logs.LOG_CONVENTIONS.logger_name}.{name}",
+        logging.INFO,
+        __file__,
+        1,
+        message,
+        (),
+        None,
     )
     assert handler.filter(record)
     return handler.format(record)

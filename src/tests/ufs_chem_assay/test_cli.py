@@ -28,7 +28,7 @@ from benchmarks import (
 from cli.graph import NodeState, TaskGraph, read_graph, write_graph
 from cli.main import Command, main
 from cli.sessions import current_layout
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from models.conventions import CONVENTIONS
 from platforms import Platform
 from s3_sync import S3SyncConfig
@@ -38,7 +38,7 @@ from tests.ufs_chem_assay.run_configs import run_config_file
 from tests.ufs_chem_assay.stubs import stub_application
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 # The Ursa template: two sessions, each a harness script and (submit_only)
 # a resume script; `run` renders the resume scripts but executes them only
 # when --stage resume asks. Sorted, as _scripts lists them.
@@ -1092,7 +1092,7 @@ def test_publish_baselines_exit_code_follows_the_records(
 ) -> None:
     occupied = frozenset({f"s3://ufs-chem/baselines/{publish_env.combos[1].combo_id}/"})
     mocker.patch("baselines.publish.sync", side_effect=fake_sync(occupied))
-    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+    with caplog.at_level(logging.INFO, logger=LOG_CONVENTIONS.logger_name):
         code = main(["publish-baselines", f"--output-root={publish_env.root}"])
     assert code == 1
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]

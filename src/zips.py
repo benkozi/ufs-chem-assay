@@ -10,13 +10,28 @@ from __future__ import annotations
 import zipfile
 from pathlib import PurePath, PurePosixPath
 
-# Already compressed: stored in a zip as they are.
-STORED_SUFFIXES = frozenset({".png", ".gif", ".jpg", ".jpeg", ".zip", ".gz"})
+from pydantic import ConfigDict, Field
+
+from models.base import StrictModel
+
+
+class ZipConventions(StrictModel):
+    """How the harness writes zips."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    stored_suffixes: frozenset[str] = Field(
+        frozenset({".png", ".gif", ".jpg", ".jpeg", ".zip", ".gz"}),
+        description="Already compressed: stored in a zip as they are.",
+    )
+
+
+ZIP_CONVENTIONS = ZipConventions()
 
 
 def compress_type(path: PurePath) -> int:
     """ZIP_STORED for an already compressed member, ZIP_DEFLATED otherwise."""
-    if path.suffix.lower() in STORED_SUFFIXES:
+    if path.suffix.lower() in ZIP_CONVENTIONS.stored_suffixes:
         return zipfile.ZIP_STORED
     return zipfile.ZIP_DEFLATED
 

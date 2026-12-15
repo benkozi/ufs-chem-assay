@@ -16,7 +16,7 @@ from applications.registry import get_application
 from benchmarks import read_test_benchmarks_csv
 from cli.graph import read_graph
 from cli.main import main
-from cli.run_config import HARNESS_ROOT, RunConfig
+from cli.run_config import IDENTITY_CONVENTIONS, RunConfig
 from cli.run_report import summarize_session
 from cli.selectors import build_configs, toolchain_configs
 from cli.sessions import (
@@ -28,7 +28,7 @@ from cli.sessions import (
 )
 from cli.stages import render_build_finish, render_stage
 from jobs import JobRef, read_test_ledger
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
     TOOLCHAIN_OVERRIDES,
@@ -38,7 +38,7 @@ from tests.ufs_chem_assay.run_configs import (
 )
 
 _CECE = get_application("cece")
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _ROOT = Path("/scratch/ursa-run")
 _ARBORX = "AXIS: ArborX .* found via find_package"
 
@@ -350,7 +350,7 @@ def test_build_stage_loads_the_toolchains_environment_and_appends_its_flags(
     assert lines[start : start + 6] == [
         "module purge",
         "export kokkos_ver=4.5.01",
-        f"module use {HARNESS_ROOT}/modulefiles",
+        f"module use {IDENTITY_CONVENTIONS.harness_root}/modulefiles",
         "module use /envs/oneapi/modules/Core",
         "module load ufs_ursa.oneapi",
         "module list",
@@ -415,7 +415,7 @@ def test_the_driver_sessions_run_against_the_toolchains_build(tmp_path: Path) ->
     for line in (
         f"export CECE_ROOT_DIR={_ROOT}/oneapi/CECE",
         "export CECE_MODULEFILE=ufs_ursa.oneapi",
-        f"export CECE_MODULEPATH={HARNESS_ROOT}/modulefiles:/envs/oneapi/modules/Core",
+        f"export CECE_MODULEPATH={IDENTITY_CONVENTIONS.harness_root}/modulefiles:/envs/oneapi/modules/Core",
         "export CECE_MODULE_ENV=kokkos_ver=4.5.01",
     ):
         assert line in text, line
@@ -1015,7 +1015,7 @@ def test_the_gaea_c7_template_renders_the_build_and_test_stages(
         "module reset",  # never purge on Gaea
         # The toolchain's pins, whatever they currently are, before the load.
         *(f"export {name}={value}" for name, value in pins.items()),
-        f"module use {HARNESS_ROOT / 'modulefiles'}",
+        f"module use {IDENTITY_CONVENTIONS.harness_root / 'modulefiles'}",
         f"module use {_C7_ENVIRONMENT}/modules/Core",
         "module load ufs_gaeac7.oneapi",
         "module list",

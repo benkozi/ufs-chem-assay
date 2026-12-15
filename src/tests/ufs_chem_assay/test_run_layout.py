@@ -25,7 +25,7 @@ from cli.graph import (
     read_graph,
     write_graph,
 )
-from cli.layout import GRAPH_RUN_ID_ENV, RootRecord, RunLayout, root_record
+from cli.layout import LAYOUT_CONVENTIONS, RootRecord, RunLayout, root_record
 from cli.main import main
 from cli.run_config import RunConfig
 from cli.sessions import (
@@ -112,7 +112,7 @@ def test_the_layout_names_are_conventions() -> None:
     assert CONVENTIONS.logs_dirname == "logs"
     assert CONVENTIONS.scripts_dirname == "scripts"
     assert CONVENTIONS.run_transcript == "assay-run.log"
-    assert GRAPH_RUN_ID_ENV == "ASSAY_GRAPH_RUN_ID"
+    assert LAYOUT_CONVENTIONS.graph_run_id_env == "ASSAY_GRAPH_RUN_ID"
 
 
 def test_a_run_id_must_be_a_plain_name(tmp_path: Path) -> None:

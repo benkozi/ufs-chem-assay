@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from applications.base import (
     ApplicationRunSection,
@@ -26,41 +26,99 @@ from cli.stages import (
     q,
     source_lines,
 )
+from models.base import StrictModel
 from platforms import Runtime
 
-# What CATChem's unit tests are built and run against.
-_BUILD_TYPE = "CMAKE_BUILD_TYPE"
-_DEBUG = f"-D{_BUILD_TYPE}=Debug"
-# With Kokkos on, the configure must have found the module environment's:
-# CATChem logs this line then, and fetches its own Kokkos otherwise. Public,
-# with the yaml-cpp check below: ufs-chem-coupling-protos builds CATChem too.
-_KOKKOS = "CATCHEM_ENABLE_KOKKOS"
-_KOKKOS_ON = f"-D{_KOKKOS}=ON"
-KOKKOS_GATE = "Using system Kokkos"
-# fetch_deps: CATChem's own script, the line its configure prints when it
-# read what the script fetched (<checkout>/deps/catchem-deps.cmake), and the
-# line it prints when it builds Kokkos from source: the premise of the key
-# is an environment without Kokkos, so that line is required too.
-_FETCH_SCRIPT = "util/fetch_deps.sh"
-FETCHED_SOURCES_GATE = "Using fetched dependency sources"
-_KOKKOS_FETCHED_GATE = "fetching and building Kokkos"
-# MUSICA fetches its own dependencies (micm, tuv-x, MechanismConfiguration)
-# at configure time: a MUSICA build is the login node's.
-_MUSICA = "-DCATCHEM_BUILD_MUSICA"  # as written in cmake_args, without a value
-_MUSICA_SUBMODULE = "src/external/musica/CMakeLists.txt"
-# With this on, CATChem's NUOPC build takes an installed yaml-cpp instead of
-# its vendored, namespaced copy. It prints nothing when it finds one, and this
-# one status line when it falls back to the vendored copy.
-_SYSTEM_YAML_CPP = "-DCATCHEM_USE_SYSTEM_YAML_CPP"
-_YAML_CPP_FALLBACK = "yaml-cpp not found on system, using internal version"
+
+class CatchemCliConventions(StrictModel):
+    """The CMake options and configure lines the CATChem adapter relies on."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    build_type: str = Field(
+        "CMAKE_BUILD_TYPE",
+        description=(
+            "The CMake variable naming the build type CATChem's unit tests are built "
+            "and run against"
+        ),
+    )
+    kokkos: str = Field(
+        "CATCHEM_ENABLE_KOKKOS",
+        description="CATChem's CMake option that turns Kokkos on",
+    )
+    kokkos_gate: str = Field(
+        "Using system Kokkos",
+        description=(
+            "The configure line saying CATChem found the module environment's Kokkos "
+            "(required with Kokkos on; ufs-chem-coupling-protos holds CATChem to it "
+            "too)"
+        ),
+    )
+    fetch_script: str = Field(
+        "util/fetch_deps.sh",
+        description="CATChem's own fetch_deps script, checkout-relative",
+    )
+    fetched_sources_gate: str = Field(
+        "Using fetched dependency sources",
+        description=(
+            "The configure line saying CATChem read what fetch_deps fetched "
+            "(<checkout>/deps/catchem-deps.cmake)"
+        ),
+    )
+    kokkos_fetched_gate: str = Field(
+        "fetching and building Kokkos",
+        description=(
+            "The configure line saying CATChem builds Kokkos from source: required "
+            "with fetch_deps, whose premise is an environment without Kokkos"
+        ),
+    )
+    musica: str = Field(
+        "-DCATCHEM_BUILD_MUSICA",
+        description=(
+            "CATChem's CMake option for a MUSICA build, which fetches its own "
+            "dependencies (micm, tuv-x, MechanismConfiguration) at configure time: a "
+            "login-node build"
+        ),
+    )
+    musica_submodule: str = Field(
+        "src/external/musica/CMakeLists.txt",
+        description="A file that exists once the MUSICA submodule is initialized",
+    )
+    system_yaml_cpp: str = Field(
+        "-DCATCHEM_USE_SYSTEM_YAML_CPP",
+        description=(
+            "CATChem's CMake option to take an installed yaml-cpp in its NUOPC build "
+            "instead of its vendored, namespaced copy"
+        ),
+    )
+    yaml_cpp_fallback: str = Field(
+        "yaml-cpp not found on system, using internal version",
+        description=(
+            "The one status line CATChem prints when it falls back to its vendored "
+            "yaml-cpp (it prints nothing when it finds one)"
+        ),
+    )
+
+    @property
+    def debug(self) -> str:
+        """The CMake argument for a Debug build"""
+        return f"-D{self.build_type}=Debug"
+
+    @property
+    def kokkos_on(self) -> str:
+        """The CMake argument that turns Kokkos on"""
+        return f"-D{self.kokkos}=ON"
+
+
+CATCHEM_CLI_CONVENTIONS = CatchemCliConventions()
 
 
 class CatchemRunSection(CMakeRunSection):
     cmake_args: list[str] = Field(
         default_factory=lambda: [
-            _DEBUG,
-            _KOKKOS_ON,
-            f"{_MUSICA}=ON",
+            CATCHEM_CLI_CONVENTIONS.debug,
+            CATCHEM_CLI_CONVENTIONS.kokkos_on,
+            f"{CATCHEM_CLI_CONVENTIONS.musica}=ON",
             "-DCATCHEM_BUILD_NUOPC=ON",
         ],
         description=(
@@ -100,26 +158,29 @@ class CatchemRunSection(CMakeRunSection):
                 "or slurm runtime), not the docker runtime: there is no container "
                 "build for it"
             )
-        if not self.cmake_on(_KOKKOS):
+        if not self.cmake_on(CATCHEM_CLI_CONVENTIONS.kokkos):
             kokkos = (
                 "with fetch_deps it is built from the fetched source"
                 if self.fetch_deps
                 else "the harness builds it against the environment's Kokkos"
             )
             problems.append(
-                f"every CATChem build needs {_KOKKOS_ON} in cmake_args: {kokkos} "
+                f"every CATChem build needs {CATCHEM_CLI_CONVENTIONS.kokkos_on} in cmake_args: {kokkos} "
                 "(and MUSICA requires it)"
             )
-        musica = self.cmake_on(_MUSICA.removeprefix("-D"))
+        musica = self.cmake_on(CATCHEM_CLI_CONVENTIONS.musica.removeprefix("-D"))
         if musica and self.build_node is BuildNode.COMPUTE and not self.fetch_deps:
             problems.append(
-                f"{_MUSICA}=ON needs the network at configure time: build it on "
+                f"{CATCHEM_CLI_CONVENTIONS.musica}=ON needs the network at configure time: build it on "
                 "the login node (build_node: login), or turn MUSICA off for a "
                 "compute-node build"
             )
-        if self.tests.enabled and self.cmake_value(_BUILD_TYPE) != "Debug":
+        if (
+            self.tests.enabled
+            and self.cmake_value(CATCHEM_CLI_CONVENTIONS.build_type) != "Debug"
+        ):
             problems.append(
-                f"tests.enabled requires {_DEBUG} in cmake_args (missing: {_DEBUG}): "
+                f"tests.enabled requires {CATCHEM_CLI_CONVENTIONS.debug} in cmake_args (missing: {CATCHEM_CLI_CONVENTIONS.debug}): "
                 "CATChem's unit tests are built and run against a Debug build"
             )
         if self.tests.enabled and "all" not in self.targets:
@@ -139,13 +200,11 @@ def system_yaml_cpp_lines(log: Path, cache: Path) -> list[str]:
     """After a configure with the system yaml-cpp asked for: the fallback to
     the vendored copy must not have happened, and the cache must name the
     install found (printed, so the log says which)."""
-    fallback = (
-        f"configure fell back to CATChem's vendored yaml-cpp ({_YAML_CPP_FALLBACK})"
-    )
+    fallback = f"configure fell back to CATChem's vendored yaml-cpp ({CATCHEM_CLI_CONVENTIONS.yaml_cpp_fallback})"
     missing = "configure found no system yaml-cpp (yaml-cpp_DIR in CMakeCache.txt)"
     entry = "'^yaml-cpp_DIR:[A-Z]+='"
     return [
-        f"if grep -q {q(_YAML_CPP_FALLBACK)} {q(log)}; then echo {q(fallback)} >&2; exit 1; fi",
+        f"if grep -q {q(CATCHEM_CLI_CONVENTIONS.yaml_cpp_fallback)} {q(log)}; then echo {q(fallback)} >&2; exit 1; fi",
         (
             f"grep -Eq {entry} {q(cache)} && ! grep -Eq '^yaml-cpp_DIR:[A-Z]+=.*-NOTFOUND$' "
             f"{q(cache)} || {{ echo {q(missing)} >&2; exit 1; }}"
@@ -159,7 +218,9 @@ def _build(
 ) -> list[str]:
     build = checkout / section.build_dirname
     log = build / "configure.log"
-    system_yaml_cpp = section.cmake_on(_SYSTEM_YAML_CPP.removeprefix("-D"))
+    system_yaml_cpp = section.cmake_on(
+        CATCHEM_CLI_CONVENTIONS.system_yaml_cpp.removeprefix("-D")
+    )
     if section.fetch_deps:
         # No argument names the sources. The configure is told whether its
         # node has a network: on a compute node a source the script did not
@@ -168,11 +229,14 @@ def _build(
         # environment has one, the key is out of date and the gate says so.
         compute = section.build_node is BuildNode.COMPUTE
         fetch_args = [disconnected_arg(offline=compute)]
-        kokkos_gates = [FETCHED_SOURCES_GATE, _KOKKOS_FETCHED_GATE]
+        kokkos_gates = [
+            CATCHEM_CLI_CONVENTIONS.fetched_sources_gate,
+            CATCHEM_CLI_CONVENTIONS.kokkos_fetched_gate,
+        ]
     else:
         # With Kokkos on, it must be the environment's, never a fetched one.
         fetch_args = []
-        kokkos_gates = [KOKKOS_GATE]
+        kokkos_gates = [CATCHEM_CLI_CONVENTIONS.kokkos_gate]
     return cmake_stage(
         config,
         section,
@@ -218,12 +282,16 @@ def stage_lines(
             extra_checks=[
                 # An uninitialized submodule shows up much later as a confusing
                 # configure error — fail fast instead.
-                f"if [ ! -e {q(checkout / _MUSICA_SUBMODULE)} ]; then",
+                f"if [ ! -e {q(checkout / CATCHEM_CLI_CONVENTIONS.musica_submodule)} ]; then",
                 f"  echo {q(f'musica submodule not initialized in {checkout}')} >&2; exit 1",
                 "fi",
             ],
         )
-        fetch = fetch_deps_lines(checkout, _FETCH_SCRIPT) if catchem.fetch_deps else []
+        fetch = (
+            fetch_deps_lines(checkout, CATCHEM_CLI_CONVENTIONS.fetch_script)
+            if catchem.fetch_deps
+            else []
+        )
         return [*lines, *fetch]
     if stage is Stage.BUILD:
         return _build(config, checkout, catchem)

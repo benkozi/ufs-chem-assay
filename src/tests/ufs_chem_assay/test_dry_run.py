@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from benchmarks import BENCHMARK_COLUMNS
+from benchmarks import BENCHMARK_CONVENTIONS
 from cli.graph import read_graph
 from cli.main import main
 from cli.sessions import current_layout
@@ -119,7 +119,7 @@ def test_dry_run_generates_everything_but_never_executes(tmp_path: Path) -> None
     assert not list(root.rglob("*.out"))
     assert not list(root.rglob("*.nc"))
     benchmarks = (root / "benchmarks.csv").read_text().splitlines()
-    assert benchmarks == [",".join(BENCHMARK_COLUMNS)]
+    assert benchmarks == [",".join(BENCHMARK_CONVENTIONS.benchmark_columns)]
     assert not list(root.glob("*/benchmarks.csv"))
 
     report = pd.read_csv(root / "test-report.csv")

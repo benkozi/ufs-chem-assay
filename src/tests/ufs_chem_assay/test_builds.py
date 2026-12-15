@@ -29,7 +29,7 @@ from cli.sessions import (
     provenance_for_tests,
 )
 from cli.stages import render_stage
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
     load_run_config,
@@ -38,7 +38,7 @@ from tests.ufs_chem_assay.run_configs import (
 
 _CATCHEM = get_application("catchem")
 _CECE = get_application("cece")
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _ROOT = Path("/scratch/ursa-run")
 _DEBUG = "-DCMAKE_BUILD_TYPE=Debug"
 _KOKKOS = "-DCATCHEM_ENABLE_KOKKOS=ON"

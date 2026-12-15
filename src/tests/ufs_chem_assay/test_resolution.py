@@ -3,7 +3,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from resolution import (
-    CONTAINER_OUTPUT_ROOT,
+    RESOLUTION_CONVENTIONS,
     ComboRoots,
     resolve_output_roots,
     select_suites,
@@ -43,7 +43,9 @@ def test_an_absolute_host_path_outside_the_checkout_is_mounted_at_combo_runs() -
             option, Path("/host/cece"), container_workdir=_WORK
         )
         assert roots == ComboRoots(
-            host=Path(option), driver=CONTAINER_OUTPUT_ROOT, needs_mount=True
+            host=Path(option),
+            driver=RESOLUTION_CONVENTIONS.container_output_root,
+            needs_mount=True,
         )
         assert roots.output_mount == (Path(option), PurePosixPath("/combo_runs"))
 
@@ -61,7 +63,10 @@ def test_inside_is_judged_on_the_resolved_paths(tmp_path: Path) -> None:
     outside = resolve_output_roots(
         str(checkout / ".." / "runs"), checkout, container_workdir=_WORK
     )
-    assert (outside.driver, outside.needs_mount) == (CONTAINER_OUTPUT_ROOT, True)
+    assert (outside.driver, outside.needs_mount) == (
+        RESOLUTION_CONVENTIONS.container_output_root,
+        True,
+    )
     up = resolve_output_roots("../runs", checkout, container_workdir=_WORK)
     assert (up.host, up.needs_mount) == (checkout / ".." / "runs", True)
 

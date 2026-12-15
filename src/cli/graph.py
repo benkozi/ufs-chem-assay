@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from enum import StrEnum, unique
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from applications.base import Application, BuildNode, Stage
 from cli.layout import RunLayout
@@ -23,7 +23,7 @@ from cli.run_config import ConcurrencySection, ResolvedSession, RunConfig
 from cli.selectors import build_configs
 from cli.shell import write_script
 from cli.stages import (
-    SCRIPT_INDEX,
+    STAGE_CONVENTIONS,
     render_build_finish,
     render_modulefiles,
     render_stage,
@@ -57,6 +57,20 @@ class NodeState(StrEnum):
     BLOCKED = "blocked"
 
 
+class GraphConventions(StrictModel):
+    """The task graph's node states that end a node."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    terminal_states: frozenset[NodeState] = Field(
+        frozenset({NodeState.PASSED, NodeState.FAILED, NodeState.BLOCKED}),
+        description="The node states a node never leaves",
+    )
+
+
+GRAPH_CONVENTIONS = GraphConventions()
+
+
 @unique
 class NodeRole(StrEnum):
     """Logical role of a task-graph node."""
@@ -69,9 +83,6 @@ class NodeRole(StrEnum):
     TEST = "test"
     HARNESS = "harness"
     RESUME = "resume"
-
-
-_TERMINAL_STATES = frozenset({NodeState.PASSED, NodeState.FAILED, NodeState.BLOCKED})
 
 
 class GraphNode(StrictModel):
@@ -299,7 +310,7 @@ def _stage_node_id(
     build: str | None = None,
 ) -> str:
     name = stage_name(stage, application, toolchain, session=session, build=build)
-    return f"{SCRIPT_INDEX[stage]:02d}-{name}"
+    return f"{STAGE_CONVENTIONS.script_index[stage]:02d}-{name}"
 
 
 def _build_finish_node_id(
@@ -310,7 +321,7 @@ def _build_finish_node_id(
 ) -> str:
     parts = ["build-finish", application, toolchain, build]
     name = "-".join(part for part in parts if part is not None)
-    return f"{SCRIPT_INDEX[Stage.BUILD]:02d}-{name}"
+    return f"{STAGE_CONVENTIONS.script_index[Stage.BUILD]:02d}-{name}"
 
 
 def _canonical_parents_for_toolchain(
@@ -508,7 +519,7 @@ class _TaskGraphBuilder:
             path = write_script(
                 render_stage(Stage.SOURCE, tc_config, app),
                 self._scripts_dir,
-                SCRIPT_INDEX[Stage.SOURCE],
+                STAGE_CONVENTIONS.script_index[Stage.SOURCE],
             )
             logger.info("wrote %s", path)
             tc_nodes[path.stem] = GraphNode(
@@ -530,7 +541,7 @@ class _TaskGraphBuilder:
                 path = write_script(
                     render_stage(Stage.BUILD, variant, app),
                     self._scripts_dir,
-                    SCRIPT_INDEX[Stage.BUILD],
+                    STAGE_CONVENTIONS.script_index[Stage.BUILD],
                 )
                 logger.info("wrote %s", path)
                 node_id = path.stem
@@ -563,7 +574,9 @@ class _TaskGraphBuilder:
                 finish_script = render_build_finish(variant, app)
                 if finish_script is not None:
                     finish_path = write_script(
-                        finish_script, self._scripts_dir, SCRIPT_INDEX[Stage.BUILD]
+                        finish_script,
+                        self._scripts_dir,
+                        STAGE_CONVENTIONS.script_index[Stage.BUILD],
                     )
                     logger.info("wrote %s", finish_path)
                     tc_nodes[finish_path.stem] = GraphNode(
@@ -591,7 +604,7 @@ class _TaskGraphBuilder:
                     sessions=self._sessions,
                 ),
                 self._scripts_dir,
-                SCRIPT_INDEX[Stage.DATA],
+                STAGE_CONVENTIONS.script_index[Stage.DATA],
             )
             logger.info("wrote %s", path)
             tc_nodes[path.stem] = GraphNode(
@@ -616,7 +629,7 @@ class _TaskGraphBuilder:
                 path = write_script(
                     script,
                     self._scripts_dir,
-                    SCRIPT_INDEX[Stage.TEST],
+                    STAGE_CONVENTIONS.script_index[Stage.TEST],
                 )
                 logger.info("wrote %s", path)
                 node_id = path.stem
@@ -683,7 +696,7 @@ class _TaskGraphBuilder:
                         graph_run_id=self._run_id,
                     ),
                     self._scripts_dir,
-                    SCRIPT_INDEX[Stage.HARNESS],
+                    STAGE_CONVENTIONS.script_index[Stage.HARNESS],
                 )
                 logger.info("wrote %s", path)
                 if session.harness.submit_only:
@@ -724,7 +737,7 @@ class _TaskGraphBuilder:
                         graph_run_id=harness_run_id,
                     ),
                     self._scripts_dir,
-                    SCRIPT_INDEX[Stage.RESUME],
+                    STAGE_CONVENTIONS.script_index[Stage.RESUME],
                 )
                 logger.info("wrote %s", path)
                 tc_nodes[path.stem] = GraphNode(
@@ -754,7 +767,7 @@ class _TaskGraphBuilder:
             node_id: node
             for node_id, node in combined.items()
             if (self._dry_run or node_id not in nodes)
-            and node.state in _TERMINAL_STATES
+            and node.state in GRAPH_CONVENTIONS.terminal_states
         }
 
 

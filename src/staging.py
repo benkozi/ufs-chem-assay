@@ -35,6 +35,38 @@ from models.suite_config import InputFile, SuiteConfig
 from platforms import Platform
 from s3_sync import S3SyncConfig, check_reachable, sync
 
+
+class StagingConventions(StrictModel):
+    """The suite-config lines staging rewrites in place."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    dst_line: re.Pattern[str] = Field(
+        re.compile(
+            r"^(?P<indent>[ \t]*)(?:-[ \t]+)?dst:[ \t]*(?P<dst>\S+)[ \t]*(?:#.*)?$"
+        ),
+        description=(
+            "An input's dst: line, in a list item or not: its indent and destination"
+        ),
+    )
+    item_start: re.Pattern[str] = Field(
+        re.compile(r"^[ \t]*-[ \t]+\w"),
+        description="The first line of a list item",
+    )
+    sha_line: re.Pattern[str] = Field(
+        re.compile(
+            r"^(?P<head>[ \t]*(?:-[ \t]+)?sha256:[ \t]*)(?P<quote>['\"]?)(?P<value>[^'\"#\s]+)(?P=quote)(?P<tail>[ \t]*(?:#.*)?)$"
+        ),
+        description=(
+            "An input's sha256: line: what precedes the value, its quote, the value, "
+            "and what follows"
+        ),
+    )
+
+
+STAGING_CONVENTIONS = StagingConventions()
+
+
 logger = get_logger("staging")
 
 
@@ -418,14 +450,6 @@ def stage_inputs(
 
 # ── Recording digests into a suite file ───────────────────────────────────────
 
-_DST_LINE = re.compile(
-    r"^(?P<indent>[ \t]*)(?:-[ \t]+)?dst:[ \t]*(?P<dst>\S+)[ \t]*(?:#.*)?$"
-)
-_ITEM_START = re.compile(r"^[ \t]*-[ \t]+\w")
-_SHA_LINE = re.compile(
-    r"^(?P<head>[ \t]*(?:-[ \t]+)?sha256:[ \t]*)(?P<quote>['\"]?)(?P<value>[^'\"#\s]+)(?P=quote)(?P<tail>[ \t]*(?:#.*)?)$"
-)
-
 
 def _entry_sha_line(lines: list[str], dst: PurePosixPath) -> int:
     """The index of the `sha256:` line of the inputs entry whose `dst:` is
@@ -435,26 +459,28 @@ def _entry_sha_line(lines: list[str], dst: PurePosixPath) -> int:
         (
             i
             for i, line in enumerate(lines)
-            if (m := _DST_LINE.match(line)) and m["dst"].strip("'\"") == str(dst)
+            if (m := STAGING_CONVENTIONS.dst_line.match(line))
+            and m["dst"].strip("'\"") == str(dst)
         ),
         None,
     )
     if dst_index is None:
         raise ValueError(f"no `dst: {dst}` entry")
     start = dst_index
-    while start > 0 and not _ITEM_START.match(lines[start]):
+    while start > 0 and not STAGING_CONVENTIONS.item_start.match(lines[start]):
         start -= 1
     item_indent = len(lines[start]) - len(lines[start].lstrip())
     end = start + 1
     while end < len(lines):
         line = lines[end]
         if line.strip() and (
-            _ITEM_START.match(line) or len(line) - len(line.lstrip()) <= item_indent
+            STAGING_CONVENTIONS.item_start.match(line)
+            or len(line) - len(line.lstrip()) <= item_indent
         ):
             break
         end += 1
     for i in range(start, end):
-        if _SHA_LINE.match(lines[i]):
+        if STAGING_CONVENTIONS.sha_line.match(lines[i]):
             return i
     raise ValueError(f"the `dst: {dst}` entry has no `sha256:` line")
 
@@ -478,7 +504,7 @@ def _rewrite_suite_digests(path: Path, updates: dict[PurePosixPath, str]) -> Non
     lines = original.splitlines(keepends=True)
     for dst, digest in updates.items():
         index = _entry_sha_line(lines, dst)
-        match = _SHA_LINE.match(lines[index])
+        match = STAGING_CONVENTIONS.sha_line.match(lines[index])
         assert match is not None  # _entry_sha_line found it by this pattern
         lines[index] = (
             f"{match['head']}{match['quote']}{digest}{match['quote']}{match['tail']}"

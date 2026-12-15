@@ -17,7 +17,7 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import ClassVar, Self
 
-from pydantic import model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from applications.base import (
     Application,
@@ -28,9 +28,25 @@ from applications.base import (
     SweepSelectorBase,
 )
 from combos import Combo, Dimension, ParameterRow
+from models.base import StrictModel
 from models.suite_config import SuiteConfig
 
-_NO_CONFIG = "an application without a driver suite has no driver configuration"
+
+class NoDriverConventions(StrictModel):
+    """What an application without a driver suite says when asked for one."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    no_config: str = Field(
+        "an application without a driver suite has no driver configuration",
+        description=(
+            "The error raised when a driver configuration is asked of an application "
+            "that has no driver suite"
+        ),
+    )
+
+
+NO_DRIVER_CONVENTIONS = NoDriverConventions()
 
 
 class NoDriverConfig(DriverConfig):
@@ -39,10 +55,10 @@ class NoDriverConfig(DriverConfig):
 
     @classmethod
     def from_yaml(cls, path: Path) -> Self:
-        raise NoDriverSuite(f"{path}: {_NO_CONFIG}")
+        raise NoDriverSuite(f"{path}: {NO_DRIVER_CONVENTIONS.no_config}")
 
     def to_yaml(self, path: Path) -> None:
-        raise NoDriverSuite(f"{path}: {_NO_CONFIG}")
+        raise NoDriverSuite(f"{path}: {NO_DRIVER_CONVENTIONS.no_config}")
 
 
 class NoDriverSuiteConfig(SuiteConfig):

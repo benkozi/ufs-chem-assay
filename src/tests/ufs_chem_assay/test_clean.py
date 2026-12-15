@@ -30,11 +30,11 @@ from jobs import (
     write_ledger,
     write_test_ledger,
 )
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from platforms import Platform, Runtime
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _T0 = datetime(2026, 12, 14, 12, tzinfo=UTC)
 
 

@@ -16,9 +16,7 @@ from pydantic import ValidationError
 from pytest_mock import MockerFixture
 
 from benchmarks import (
-    BENCHMARK_COLUMNS,
     BENCHMARK_CONVENTIONS,
-    TEST_BENCHMARK_COLUMNS,
     AppendResult,
     BenchmarkRow,
     SlurmAccounting,
@@ -36,7 +34,7 @@ from benchmarks import (
 from models.conventions import CONVENTIONS
 from models.suite_config import LaunchRecord, RunManifest
 from platforms import Platform, Runtime
-from selection import BUILTIN_CONFIG_DIR
+from selection import SELECTION_CONVENTIONS
 
 _RECORDED = datetime(2026, 10, 23, 15, 0, tzinfo=UTC)
 _RUN = RunManifest(
@@ -107,8 +105,8 @@ def _row(**overrides: object) -> BenchmarkRow:
 
 
 def test_columns_are_the_model_fields_in_order() -> None:
-    assert list(BenchmarkRow.model_fields) == BENCHMARK_COLUMNS
-    assert BENCHMARK_COLUMNS[:6] == [
+    assert list(BenchmarkRow.model_fields) == BENCHMARK_CONVENTIONS.benchmark_columns
+    assert BENCHMARK_CONVENTIONS.benchmark_columns[:6] == [
         "recorded_at",
         "run_id",
         "application",
@@ -116,7 +114,7 @@ def test_columns_are_the_model_fields_in_order() -> None:
         "combo",
         "combo_id",
     ]
-    assert BENCHMARK_COLUMNS[-3:] == [
+    assert BENCHMARK_CONVENTIONS.benchmark_columns[-3:] == [
         "baseline_ulid",
         "baseline_state",
         "comparison_result",
@@ -265,10 +263,10 @@ def test_write_and_read_round_trip_with_empty_cells_as_none(tmp_path: Path) -> N
     rows = [_row(), _row(combo_id="01JOTHEROTHEROTHEROTHEROTH", wall_s=12.5)]
     path = tmp_path / CONVENTIONS.benchmarks
     frame = write_benchmarks_csv(rows, path)
-    assert list(frame.columns) == BENCHMARK_COLUMNS
+    assert list(frame.columns) == BENCHMARK_CONVENTIONS.benchmark_columns
     with open(path, newline="") as f:
         header = next(csv.reader(f))
-    assert header == BENCHMARK_COLUMNS
+    assert header == BENCHMARK_CONVENTIONS.benchmark_columns
     assert read_benchmarks_csv(path) == rows
     text = path.read_text()
     assert ",," in text  # None cells are empty (exit_code), never "None" or "nan"
@@ -279,7 +277,9 @@ def test_write_and_read_round_trip_with_empty_cells_as_none(tmp_path: Path) -> N
 def test_write_an_empty_file_is_the_header_only(tmp_path: Path) -> None:
     path = tmp_path / CONVENTIONS.benchmarks
     write_benchmarks_csv([], path)
-    assert path.read_text().splitlines() == [",".join(BENCHMARK_COLUMNS)]
+    assert path.read_text().splitlines() == [
+        ",".join(BENCHMARK_CONVENTIONS.benchmark_columns)
+    ]
     assert read_benchmarks_csv(path) == []
 
 
@@ -349,7 +349,9 @@ def test_rows_end_with_a_line_feed_and_existing_lines_are_left_alone(
 
 
 def test_no_committed_benchmarks_file_has_a_carriage_return() -> None:
-    committed = sorted(BUILTIN_CONFIG_DIR.rglob("*benchmarks.csv"))
+    committed = sorted(
+        SELECTION_CONVENTIONS.builtin_config_dir.rglob("*benchmarks.csv")
+    )
     assert committed
     for path in committed:
         assert b"\r" not in path.read_bytes(), path
@@ -399,7 +401,9 @@ def test_append_treats_an_empty_file_as_absent(tmp_path: Path) -> None:
     repo = tmp_path / CONVENTIONS.benchmarks
     repo.touch()
     assert append_benchmarks(repo, [_row()]) == AppendResult(appended=1, skipped=0)
-    assert repo.read_text().startswith(",".join(BENCHMARK_COLUMNS) + "\n")
+    assert repo.read_text().startswith(
+        ",".join(BENCHMARK_CONVENTIONS.benchmark_columns) + "\n"
+    )
     assert read_benchmarks_csv(repo) == [_row()]
 
 
@@ -442,8 +446,8 @@ def test_append_from_two_threads_keeps_both_sets_and_one_header(
         thread.join(timeout=30)
     assert not errors
     lines = repo.read_text().splitlines()
-    assert lines[0] == ",".join(BENCHMARK_COLUMNS)
-    assert lines.count(",".join(BENCHMARK_COLUMNS)) == 1
+    assert lines[0] == ",".join(BENCHMARK_CONVENTIONS.benchmark_columns)
+    assert lines.count(",".join(BENCHMARK_CONVENTIONS.benchmark_columns)) == 1
     assert sorted(
         (row.run_id, row.combo_id) for row in read_benchmarks_csv(repo)
     ) == sorted((row.run_id, row.combo_id) for row in first + second)
@@ -610,8 +614,8 @@ def test_accounting_model_is_frozen() -> None:
 
 
 def test_build_type_sits_after_the_application_commit() -> None:
-    commit = BENCHMARK_COLUMNS.index("application_commit")
-    assert BENCHMARK_COLUMNS[commit + 1] == "build_type"
+    commit = BENCHMARK_CONVENTIONS.benchmark_columns.index("application_commit")
+    assert BENCHMARK_CONVENTIONS.benchmark_columns[commit + 1] == "build_type"
     assert BenchmarkRow.model_fields["build_type"].description
 
 
@@ -642,7 +646,7 @@ def test_a_file_older_than_build_type_still_reads(tmp_path: Path) -> None:
     current = tmp_path / "current.csv"
     write_benchmarks_csv([_row()], current)
     header, line = current.read_text().splitlines()
-    position = BENCHMARK_COLUMNS.index("build_type")
+    position = BENCHMARK_CONVENTIONS.benchmark_columns.index("build_type")
     legacy = tmp_path / "legacy.csv"
     legacy.write_text(
         "\n".join(
@@ -664,10 +668,15 @@ def test_a_file_older_than_build_type_still_reads(tmp_path: Path) -> None:
 
 def test_the_committed_files_carry_the_current_header() -> None:
 
-    committed = sorted(BUILTIN_CONFIG_DIR.rglob(CONVENTIONS.benchmarks))
+    committed = sorted(
+        SELECTION_CONVENTIONS.builtin_config_dir.rglob(CONVENTIONS.benchmarks)
+    )
     assert committed  # maccity and gcafs-anthro at least
     for path in committed:
-        assert path.read_text().splitlines()[0].split(",") == BENCHMARK_COLUMNS, path
+        assert (
+            path.read_text().splitlines()[0].split(",")
+            == BENCHMARK_CONVENTIONS.benchmark_columns
+        ), path
         assert read_benchmarks_csv(path)
 
 
@@ -710,8 +719,11 @@ def _test_row(**overrides: object) -> TestBenchmarkRow:
 
 
 def test_test_benchmark_columns_are_described_and_ordered() -> None:
-    assert list(TestBenchmarkRow.model_fields) == TEST_BENCHMARK_COLUMNS
-    assert TEST_BENCHMARK_COLUMNS[:6] == [
+    assert (
+        list(TestBenchmarkRow.model_fields)
+        == BENCHMARK_CONVENTIONS.test_benchmark_columns
+    )
+    assert BENCHMARK_CONVENTIONS.test_benchmark_columns[:6] == [
         "recorded_at",
         "run_id",
         "graph_run_id",  # the test run's graph run (2026-12-14); empty before
@@ -719,10 +731,12 @@ def test_test_benchmark_columns_are_described_and_ordered() -> None:
         "toolchain",
         "build",  # the build variant (2026-11-20); empty for the unnamed build
     ]
-    assert TEST_BENCHMARK_COLUMNS[-1] == "tests_root"
+    assert BENCHMARK_CONVENTIONS.test_benchmark_columns[-1] == "tests_root"
     for field in TestBenchmarkRow.model_fields.values():
         assert field.description, field
-    assert not {"suite", "combo", "combo_id", "nc_files"} & set(TEST_BENCHMARK_COLUMNS)
+    assert not {"suite", "combo", "combo_id", "nc_files"} & set(
+        BENCHMARK_CONVENTIONS.test_benchmark_columns
+    )
 
 
 def test_test_benchmarks_append_one_row_per_run(tmp_path: Path) -> None:
@@ -741,7 +755,10 @@ def test_test_benchmarks_append_one_row_per_run(tmp_path: Path) -> None:
     rows = read_test_benchmarks_csv(path)
     assert rows == [_test_row(), second]
     assert rows[0].toolchain is None  # an empty cell
-    assert path.read_text().splitlines()[0].split(",") == TEST_BENCHMARK_COLUMNS
+    assert (
+        path.read_text().splitlines()[0].split(",")
+        == BENCHMARK_CONVENTIONS.test_benchmark_columns
+    )
 
 
 def test_test_benchmarks_refuse_another_schema(tmp_path: Path) -> None:
@@ -766,7 +783,7 @@ def test_a_tests_root_file_older_than_build_reads_and_is_migrated_on_append(
     header, line = current.read_text().splitlines()
     # As such a file was written: without build, and without what came later.
     later = {
-        TEST_BENCHMARK_COLUMNS.index(name)
+        BENCHMARK_CONVENTIONS.test_benchmark_columns.index(name)
         for name in ("build", "failed_tests", "graph_run_id")
     }
     legacy = tmp_path / "tests" / "cece" / "benchmarks.csv"
@@ -786,7 +803,10 @@ def test_a_tests_root_file_older_than_build_reads_and_is_migrated_on_append(
     # Such a file is three columns behind: failed_tests came after build,
     # graph_run_id after both.
     assert "added the graph_run_id, build, failed_tests columns" in caplog.text
-    assert legacy.read_text().splitlines()[0].split(",") == TEST_BENCHMARK_COLUMNS
+    assert (
+        legacy.read_text().splitlines()[0].split(",")
+        == BENCHMARK_CONVENTIONS.test_benchmark_columns
+    )
     assert read_test_benchmarks_csv(legacy) == [_test_row(), newer]
 
 
@@ -801,10 +821,11 @@ def test_a_tests_root_file_older_than_failed_tests_reads_and_is_migrated(
     append_test_benchmarks(current, [failed])
     header, line = current.read_text().splitlines()
     later = {
-        TEST_BENCHMARK_COLUMNS.index(name) for name in ("failed_tests", "graph_run_id")
+        BENCHMARK_CONVENTIONS.test_benchmark_columns.index(name)
+        for name in ("failed_tests", "graph_run_id")
     }
-    assert TEST_BENCHMARK_COLUMNS.index("failed_tests") == (
-        TEST_BENCHMARK_COLUMNS.index("tests_root") - 1
+    assert BENCHMARK_CONVENTIONS.test_benchmark_columns.index("failed_tests") == (
+        BENCHMARK_CONVENTIONS.test_benchmark_columns.index("tests_root") - 1
     )
     legacy = tmp_path / "tests" / "cece" / "benchmarks.csv"
     legacy.parent.mkdir(parents=True)
@@ -826,12 +847,15 @@ def test_a_tests_root_file_older_than_failed_tests_reads_and_is_migrated(
     with caplog.at_level(logging.WARNING):
         assert append_test_benchmarks(legacy, [newer]).appended == 1
     assert "added the graph_run_id, failed_tests columns to its 1 row(s)" in caplog.text
-    assert legacy.read_text().splitlines()[0].split(",") == TEST_BENCHMARK_COLUMNS
+    assert (
+        legacy.read_text().splitlines()[0].split(",")
+        == BENCHMARK_CONVENTIONS.test_benchmark_columns
+    )
     assert read_test_benchmarks_csv(legacy) == [failed, newer]
     # A file older only than graph_run_id (every tests root before the test
     # run directories) reads with it null and gains it on the next append.
     before = tmp_path / "before.csv"
-    gone = TEST_BENCHMARK_COLUMNS.index("graph_run_id")
+    gone = BENCHMARK_CONVENTIONS.test_benchmark_columns.index("graph_run_id")
     header, line = current.read_text().splitlines()[:2]
     before.write_text(
         "\n".join(
@@ -852,6 +876,11 @@ def test_a_tests_root_file_older_than_failed_tests_reads_and_is_migrated(
     # A header that is no generation of the columns is still refused: build
     # without what came before it never existed.
     odd = tmp_path / "odd.csv"
-    odd.write_text(",".join(c for c in TEST_BENCHMARK_COLUMNS if c != "build") + "\n")
+    odd.write_text(
+        ",".join(
+            c for c in BENCHMARK_CONVENTIONS.test_benchmark_columns if c != "build"
+        )
+        + "\n"
+    )
     with pytest.raises(ValueError, match="is not the test benchmark columns"):
         read_test_benchmarks_csv(odd)

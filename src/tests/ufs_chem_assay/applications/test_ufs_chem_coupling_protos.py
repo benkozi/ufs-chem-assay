@@ -20,14 +20,9 @@ from applications.ufs_chem_coupling_protos.settings import (
     UfsChemCouplingProtosSettings,
 )
 from cli.main import main
-from cli.run_config import HARNESS_ROOT, RunConfig
+from cli.run_config import IDENTITY_CONVENTIONS, RunConfig
 from cli.sessions import current_layout
-from cli.stages import (
-    BUILD_OK_MARKER,
-    HARNESS_VENV_OFF,
-    render_build_finish,
-    render_stage,
-)
+from cli.stages import STAGE_CONVENTIONS, render_build_finish, render_stage
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
     load_run_config,
@@ -37,7 +32,7 @@ from tests.ufs_chem_assay.run_configs import (
 _NAME = "ufs-chem-coupling-protos"
 # The first body line of a build or test stage script: after the shebang, strict
 # mode, the banner and the lines that leave the harness venv.
-_BODY = 3 + len(HARNESS_VENV_OFF)
+_BODY = 3 + len(STAGE_CONVENTIONS.harness_venv_off)
 
 _ROOT = Path("/scratch/ursa-run")
 _CLONE = _ROOT / _NAME
@@ -164,21 +159,24 @@ def test_source_stage_fetches_what_the_tests_would_download(
     # own arguments, and the Python suite's three fixture files are copied.
     lines = _lines(_config(tmp_path), Stage.SOURCE, app)
     start = lines.index(f"git -C {_CLONE} submodule status --recursive") + 1
-    assert lines[start:] == [
-        *HARNESS_VENV_OFF,  # uv must not see the harness's venv as active
-        _UV_ON_PATH,
-        f"cd {_CLONE}",
-        "uv sync --frozen",
-        *(
-            f"uv run --no-sync python -m tools.make_mock_data {arguments} --fetch-only"
-            for arguments in _FETCHES
-        ),
-        "mkdir -p data/fixtures/C48",
-        (
-            "cp -p data/C48/fix/C48_mosaic.nc data/C48/fix/C48_grid.tile1.nc "
-            "data/C48/fix/C48_grid_spec.tile1.nc data/fixtures/C48/"
-        ),
-    ]
+    assert (
+        lines[start:]
+        == [
+            *STAGE_CONVENTIONS.harness_venv_off,  # uv must not see the harness's venv as active
+            _UV_ON_PATH,
+            f"cd {_CLONE}",
+            "uv sync --frozen",
+            *(
+                f"uv run --no-sync python -m tools.make_mock_data {arguments} --fetch-only"
+                for arguments in _FETCHES
+            ),
+            "mkdir -p data/fixtures/C48",
+            (
+                "cp -p data/C48/fix/C48_mosaic.nc data/C48/fix/C48_grid.tile1.nc "
+                "data/C48/fix/C48_grid_spec.tile1.nc data/fixtures/C48/"
+            ),
+        ]
+    )
 
 
 def test_source_stage_quotes_a_checkout_path_whole(
@@ -200,7 +198,7 @@ def test_login_build_is_the_superbuild_as_one_cmake_build(
     node = lines.index("echo 'build node: login'")
     load = lines.index("module load ufs_ursa.oneapi")
     assert lines[load - 2 : load] == [
-        f"module use {HARNESS_ROOT}/modulefiles",
+        f"module use {IDENTITY_CONVENTIONS.harness_root}/modulefiles",
         "module use /envs/stack/modules/Core",
     ]
     configure = lines.index(_CONFIGURE)
@@ -400,11 +398,11 @@ def test_a_compute_build_is_sbatch_job_then_the_gates(
     # rm -f <marker> precedes _pins; exports precede configure/build;
     # touch <marker> comes AFTER _gates so a failing post-build gate never
     # creates .assay-build-ok.
-    rm_marker = job.index(f"rm -f {_BUILD}/{BUILD_OK_MARKER}")
+    rm_marker = job.index(f"rm -f {_BUILD}/{STAGE_CONVENTIONS.build_ok_marker}")
     first_pin = next(i for i, line in enumerate(job) if line.startswith("pin_cece="))
     first_gate = next(i for i, line in enumerate(job) if line.startswith("cat "))
     last_gate = max(i for i, line in enumerate(job) if line.startswith("grep -F "))
-    touch_marker = job.index(f"touch {_BUILD}/{BUILD_OK_MARKER}")
+    touch_marker = job.index(f"touch {_BUILD}/{STAGE_CONVENTIONS.build_ok_marker}")
     assert rm_marker < first_pin < job.index(_UV_ON_PATH) < job.index(_CONFIGURE)
     assert job.index(_COMPILE) < first_gate < last_gate < touch_marker
     assert touch_marker == len(job) - 1

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from platforms import Platform
-from selection import BUILTIN_CONFIG_DIR, ResolvedSuites, resolve_suites
+from selection import SELECTION_CONVENTIONS, ResolvedSuites, resolve_suites
 from settings import Settings
 
 
@@ -19,9 +19,15 @@ def _settings(**overrides: object) -> Settings:
 
 
 def test_builtin_config_dir_is_the_checked_in_tree() -> None:
-    assert Path(__file__).resolve().parents[1] / "config" == BUILTIN_CONFIG_DIR
     assert (
-        BUILTIN_CONFIG_DIR / "cece" / "maccity" / "simple-maccity-suite.yaml"
+        Path(__file__).resolve().parents[1] / "config"
+        == SELECTION_CONVENTIONS.builtin_config_dir
+    )
+    assert (
+        SELECTION_CONVENTIONS.builtin_config_dir
+        / "cece"
+        / "maccity"
+        / "simple-maccity-suite.yaml"
     ).is_file()
 
 

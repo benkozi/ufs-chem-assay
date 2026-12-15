@@ -17,7 +17,7 @@ import pytest
 from ulid import ULID
 
 from cli.main import main
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from platforms import Platform
 from s3_sync import S3ListConfig, S3SyncConfig, ls, sync
 from s3_sync import logger as s3_logger
@@ -94,7 +94,7 @@ def test_a_run_zip_goes_to_the_store_once_and_comes_back(
         assert isinstance(manifest, StoredManifest)
         assert (manifest.digest, manifest.zip_key) == (_DIGEST, stored.key)
         assert manifest.members[0].path == f"{_NAME}/report.txt"
-        with caplog.at_level(logging.INFO, logger=f"{LOGGER_NAME}.cli"):
+        with caplog.at_level(logging.INFO, logger=f"{LOG_CONVENTIONS.logger_name}.cli"):
             assert main(["fetch-transfer", "--list", f"--store={store}"]) == 0
         assert any(
             r.getMessage().endswith(": report ok; no nodes; no tests")
@@ -102,7 +102,7 @@ def test_a_run_zip_goes_to_the_store_once_and_comes_back(
         )
 
         dest = tmp_path / ".transfers"
-        with caplog.at_level(logging.INFO, logger=f"{LOGGER_NAME}.cli"):
+        with caplog.at_level(logging.INFO, logger=f"{LOG_CONVENTIONS.logger_name}.cli"):
             code = main(
                 [
                     "fetch-transfer",

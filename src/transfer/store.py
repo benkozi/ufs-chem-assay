@@ -25,7 +25,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from baselines.store import is_s3
 from models.base import StrictModel
@@ -33,12 +33,30 @@ from models.conventions import CONVENTIONS
 from s3_sync import S3ListConfig, S3SyncConfig, check_reachable, ls, sync
 from transfer.payload import PayloadName, human_size
 
-DIGEST_CHARS = 12
-# <name>.<digest>.zip, the name a plain file name of its own.
-_RUN_ZIP = re.compile(
-    rf"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\.(?P<digest>[0-9a-f]{{{DIGEST_CHARS}}})\.zip"
-)
-ROOTS_DIRNAME = "roots"
+
+class TransferStoreConventions(StrictModel):
+    """How run zips are laid out in the output store."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    digest_chars: int = Field(
+        12,
+        description="How many hex characters of a run zip's digest its name carries",
+    )
+    roots_dirname: str = Field(
+        "roots",
+        description="The output store's directory of run zips",
+    )
+
+    @property
+    def run_zip(self) -> re.Pattern[str]:
+        """A run zip's name: <name>.<digest>.zip, the name a plain file name of its own"""
+        return re.compile(
+            rf"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\.(?P<digest>[0-9a-f]{{{self.digest_chars}}})\.zip"
+        )
+
+
+TRANSFER_STORE_CONVENTIONS = TransferStoreConventions()
 
 
 class StoredZip(StrictModel):
@@ -63,7 +81,7 @@ class StoredZip(StrictModel):
 
 def files_digest(files: list[tuple[Path, Path]]) -> str:
     """The digest of a run's own files among a payload's: each one's path in
-    the zip, size and modification time (ns), sorted; DIGEST_CHARS hex
+    the zip, size and modification time (ns), sorted; TRANSFER_STORE_CONVENTIONS.digest_chars hex
     characters. Only files under runs/ count: the tests roots' histories
     and the CMake caches are the root's, rewritten by later runs and
     rebuilds, and would otherwise change an old run's digest after it was
@@ -73,7 +91,9 @@ def files_digest(files: list[tuple[Path, Path]]) -> str:
         for path, under in files
         if under.parts[:1] == (CONVENTIONS.runs_dirname,)
     )
-    return hashlib.sha256("".join(lines).encode()).hexdigest()[:DIGEST_CHARS]
+    return hashlib.sha256("".join(lines).encode()).hexdigest()[
+        : TRANSFER_STORE_CONVENTIONS.digest_chars
+    ]
 
 
 def run_zip_key(run_id: str, name: str, digest: str) -> str:
@@ -95,7 +115,7 @@ def _parsed(key: str, size: int, modified: datetime, store: str) -> StoredZip | 
     parts = PurePosixPath(key).parts
     if len(parts) != 3 or parts[0] != CONVENTIONS.runs_dirname:
         return None  # a session's or a test run's zip, deeper under the run
-    match = _RUN_ZIP.fullmatch(parts[2])
+    match = TRANSFER_STORE_CONVENTIONS.run_zip.fullmatch(parts[2])
     if match is None:
         return None
     return StoredZip(
@@ -250,7 +270,7 @@ def get_matching(
 
 
 def shared_key(root_id: str) -> str:
-    return f"{ROOTS_DIRNAME}/{root_id}"
+    return f"{TRANSFER_STORE_CONVENTIONS.roots_dirname}/{root_id}"
 
 
 def put_shared(

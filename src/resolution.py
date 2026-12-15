@@ -9,11 +9,33 @@ from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from models.base import StrictModel
 from platforms import Runtime
 
-# The container path an output root outside the application's checkout is
-# bind-mounted at (docker only): one fixed path, wherever the host root is.
-CONTAINER_OUTPUT_ROOT = PurePosixPath("/combo_runs")
+
+class ResolutionConventions(StrictModel):
+    """How suites are found and output roots mounted."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    container_output_root: PurePosixPath = Field(
+        PurePosixPath("/combo_runs"),
+        description=(
+            "The container path an output root outside the application's checkout is "
+            "bind-mounted at (docker only): one fixed path, wherever the host root is."
+        ),
+    )
+    suite_suffix: str = Field(
+        "-suite.yaml",
+        description=(
+            "The suite naming rule: suite X lives in X-suite.yaml. Discovery globs it,"
+            " so a configuration's own YAML files beside a suite are never mistaken "
+            "for one."
+        ),
+    )
+
+
+RESOLUTION_CONVENTIONS = ResolutionConventions()
 
 
 class ComboRoots(BaseModel):
@@ -28,7 +50,7 @@ class ComboRoots(BaseModel):
     needs_mount: bool = Field(
         description=(
             "docker only: the host root is outside the checkout mount, so it is "
-            "bind-mounted at CONTAINER_OUTPUT_ROOT"
+            "bind-mounted at RESOLUTION_CONVENTIONS.container_output_root"
         )
     )
 
@@ -52,7 +74,7 @@ def resolve_output_roots(
     the same path. docker: a root inside the checkout (judged on the
     resolved paths) is seen under the application's container workdir with
     no extra mount; any other is bind-mounted read-write at
-    CONTAINER_OUTPUT_ROOT.
+    RESOLUTION_CONVENTIONS.container_output_root.
     """
     host = Path(option) if Path(option).is_absolute() else root_dir / option
     if runtime is not Runtime.DOCKER:
@@ -63,12 +85,9 @@ def resolve_output_roots(
         return ComboRoots(
             host=host, driver=container_workdir / relative, needs_mount=False
         )
-    return ComboRoots(host=host, driver=CONTAINER_OUTPUT_ROOT, needs_mount=True)
-
-
-# The suite naming rule: suite X lives in X-suite.yaml. Discovery globs it, so
-# a configuration's own YAML files beside a suite are never mistaken for one.
-SUITE_SUFFIX = "-suite.yaml"
+    return ComboRoots(
+        host=host, driver=RESOLUTION_CONVENTIONS.container_output_root, needs_mount=True
+    )
 
 
 def select_suites(option: str, search_paths: list[Path]) -> list[Path]:
@@ -99,7 +118,7 @@ def select_suites(option: str, search_paths: list[Path]) -> list[Path]:
     candidates: list[str] = []
     matches: list[Path] = []
     for root in search_paths:
-        for path in sorted(root.rglob(f"*{SUITE_SUFFIX}")):
+        for path in sorted(root.rglob(f"*{RESOLUTION_CONVENTIONS.suite_suffix}")):
             resolved = path.resolve()
             if resolved in seen:
                 continue

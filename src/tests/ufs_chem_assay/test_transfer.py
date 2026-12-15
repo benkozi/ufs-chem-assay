@@ -21,13 +21,13 @@ from pytest_mock import MockerFixture
 
 from cli.main import main
 from cli.sessions import current_layout
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from s3_sync import S3ListConfig, S3Object, S3SyncConfig, S3SyncResult
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR, run_config_file
 from tests.ufs_chem_assay.test_tests_watch import _TESTS_ENABLED
 from transfer.manifest import RunManifest
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 
 
 _URI = "s3://ufs-chem/assay-output"

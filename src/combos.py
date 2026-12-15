@@ -19,14 +19,33 @@ from enum import StrEnum
 from pathlib import Path
 
 import pandas as pd
+from pydantic import ConfigDict, Field
 from ulid import ULID
 
 from applications.base import DriverConfig
 from logs import get_logger
+from models.base import StrictModel
+
+
+class ComboConventions(StrictModel):
+    """How a combination's name is put together."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name_separator: str = Field(
+        "__",
+        description=(
+            "What joins the parts of a combination's name: shell-safe; nothing parses "
+            "the name back (combos.csv does)"
+        ),
+    )
+
+
+COMBO_CONVENTIONS = ComboConventions()
+
 
 logger = get_logger("combos")
 
-NAME_SEPARATOR = "__"  # shell-safe; nothing parses the name back (combos.csv does)
 
 # One combos.csv row: (target, field, value, swept).
 ParameterRow = tuple[str, str, str, bool]
@@ -70,7 +89,7 @@ class Combo:
         empty string cannot serve as a pytest id or directory-name seed."""
         if not self.values:
             return "base"
-        return NAME_SEPARATOR.join(
+        return COMBO_CONVENTIONS.name_separator.join(
             f"{dim.target}.{dim.tag}-{value.value}" for dim, value in self.values
         )
 

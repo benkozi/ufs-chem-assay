@@ -14,15 +14,42 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
-from pydantic import Field, field_validator
+from pydantic import ConfigDict, Field, field_validator
 from ulid import ULID
 
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from platforms import Platform
 
-# A run id names a directory: a plain name, never a path or a dotfile.
-_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+
+class LayoutConventions(StrictModel):
+    """How runs are laid out and named."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id_pattern: re.Pattern[str] = Field(
+        re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*"),
+        description=(
+            "A run id names a directory: a plain name, never a path or a dotfile."
+        ),
+    )
+    graph_run_id_env: str = Field(
+        CONVENTIONS.env_var("GRAPH_RUN_ID"),
+        description=(
+            "The environment variable a stage script's process carries: the graph run "
+            "that started it (a driver session records it in its run.yaml)."
+        ),
+    )
+    test_run_id_env: str = Field(
+        CONVENTIONS.env_var("TEST_RUN_ID"),
+        description=(
+            "A test stage's process (and its Slurm job): the test run it is, minted by"
+            " the scheduler when it starts the test node (apptests exports the same)."
+        ),
+    )
+
+
+LAYOUT_CONVENTIONS = LayoutConventions()
 
 
 class RunLayout(StrictModel):
@@ -34,7 +61,7 @@ class RunLayout(StrictModel):
     @field_validator("run_id")
     @classmethod
     def _plain(cls, value: str) -> str:
-        if not _RUN_ID.fullmatch(value):
+        if not LAYOUT_CONVENTIONS.run_id_pattern.fullmatch(value):
             raise ValueError(f"run_id {value!r} is not a plain directory name")
         return value
 
@@ -104,19 +131,11 @@ class RunLayout(StrictModel):
     ) -> Path:
         """One test run's directory: its ledger, output, junit reports and
         benchmark row, under the lane's directory by its own id."""
-        if not _RUN_ID.fullmatch(test_run_id):
+        if not LAYOUT_CONVENTIONS.run_id_pattern.fullmatch(test_run_id):
             raise ValueError(
                 f"test run id {test_run_id!r} is not a plain directory name"
             )
         return self.tests_lane_dir(toolchain, application, build) / test_run_id
-
-
-# The environment variable a stage script's process carries: the graph run
-# that started it (a driver session records it in its run.yaml).
-GRAPH_RUN_ID_ENV = CONVENTIONS.env_var("GRAPH_RUN_ID")
-# A test stage's process (and its Slurm job): the test run it is, minted by
-# the scheduler when it starts the test node (apptests exports the same).
-TEST_RUN_ID_ENV = CONVENTIONS.env_var("TEST_RUN_ID")
 
 
 class RootRecord(StrictModel):

@@ -27,7 +27,7 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 from ulid import ULID
 
 from cli.graph import NodeState, TaskGraph, read_run_graph
@@ -41,13 +41,28 @@ from transfer.payload import payload_files
 from transfer.s3 import why
 from transfer.store import files_digest, keys_under, stored_zips
 
-_AGE = re.compile(r"(?P<count>[1-9][0-9]*)(?P<unit>[dh])")
-_GRAPH_RUN = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+
+class CleanConventions(StrictModel):
+    """What `clean` reads from its arguments."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    age: re.Pattern[str] = Field(
+        re.compile(r"(?P<count>[1-9][0-9]*)(?P<unit>[dh])"),
+        description="An age: a positive count of days (d) or hours (h)",
+    )
+    graph_run: re.Pattern[str] = Field(
+        re.compile(r"[0-9A-HJKMNP-TV-Z]{26}"),
+        description="A graph run id: a ULID (Crockford base32, 26 characters)",
+    )
+
+
+CLEAN_CONVENTIONS = CleanConventions()
 
 
 def parse_age(text: str) -> timedelta:
     """`14d` or `36h`; ValueError otherwise."""
-    match = _AGE.fullmatch(text.strip())
+    match = CLEAN_CONVENTIONS.age.fullmatch(text.strip())
     if match is None:
         raise ValueError(f"{text!r} is not an age: give days or hours, e.g. 14d or 36h")
     count = int(match["count"])
@@ -90,7 +105,9 @@ def graph_runs(root: Path) -> list[str]:
     if not runs.is_dir():
         return []
     names = [
-        p.name for p in runs.iterdir() if p.is_dir() and _GRAPH_RUN.fullmatch(p.name)
+        p.name
+        for p in runs.iterdir()
+        if p.is_dir() and CLEAN_CONVENTIONS.graph_run.fullmatch(p.name)
     ]
     return sorted(names, reverse=True)
 

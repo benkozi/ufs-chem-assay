@@ -15,7 +15,7 @@ from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
 from applications.ufs_weather_model.evaluate import evaluate_wm_run
 from benchmarks import SlurmAccounting
 from cli.commands import Subparsers, add_run_id_argument
-from cli.run_config import HARNESS_ROOT
+from cli.run_config import IDENTITY_CONVENTIONS
 from cli.selectors import one_build_config, one_toolchain_config, selected_applications
 from cli.sessions import current_test_run_dir, load_effective, tests_line
 from cli.stages import tests_enabled
@@ -96,7 +96,7 @@ def handler(args: argparse.Namespace) -> int:
     verdict, which the log line and the ledger carry (the stage script
     exits with the tests' own status). Every failure to evaluate is one
     ERROR line and exit 1."""
-    root_dir = args.root_dir or HARNESS_ROOT.parent
+    root_dir = args.root_dir or IDENTITY_CONVENTIONS.harness_root.parent
     try:
         config = one_toolchain_config(
             load_effective(root_dir, args.run_id), args.toolchain

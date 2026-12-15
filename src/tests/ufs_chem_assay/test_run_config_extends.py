@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from applications.base import Stage
-from identity import HARNESS_ROOT
+from identity import IDENTITY_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR, load_run_config
 
 
@@ -115,7 +115,9 @@ def test_a_missing_base_is_an_error_naming_it(tmp_path: Path) -> None:
     daily = _write(tmp_path / "daily.yaml", {"extends": "config/no-such.yaml"})
     with pytest.raises(ValueError, match=r"no-such\.yaml") as info:
         load_run_config(daily)
-    assert str(HARNESS_ROOT / "config" / "no-such.yaml") in str(info.value)
+    assert str(IDENTITY_CONVENTIONS.harness_root / "config" / "no-such.yaml") in str(
+        info.value
+    )
     assert str(daily) in str(info.value)
 
 

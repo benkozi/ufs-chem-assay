@@ -11,9 +11,30 @@ from __future__ import annotations
 import re
 
 import yaml
+from pydantic import ConfigDict, Field
 
-_BOOL_TAG = "tag:yaml.org,2002:bool"
-_BOOL_RE = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
+from models.base import StrictModel
+
+
+class StrictYamlConventions(StrictModel):
+    """Which YAML booleans the strict loader accepts."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    bool_tag: str = Field(
+        "tag:yaml.org,2002:bool",
+        description="YAML's boolean tag",
+    )
+    bool_re: re.Pattern[str] = Field(
+        re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
+        description=(
+            "The only spellings read as booleans: true and false, in three cases "
+            "(never yes, no, on, off)"
+        ),
+    )
+
+
+STRICT_YAML_CONVENTIONS = StrictYamlConventions()
 
 
 class StrictBoolLoader(yaml.SafeLoader):
@@ -23,10 +44,16 @@ class StrictBoolLoader(yaml.SafeLoader):
 # A fresh copy of the parent's resolver map with the bool tag removed, then
 # the YAML-1.2-compatible resolver (true/false only) added back.
 StrictBoolLoader.yaml_implicit_resolvers = {
-    ch: [(tag, regexp) for tag, regexp in resolvers if tag != _BOOL_TAG]
+    ch: [
+        (tag, regexp)
+        for tag, regexp in resolvers
+        if tag != STRICT_YAML_CONVENTIONS.bool_tag
+    ]
     for ch, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
 }
-StrictBoolLoader.add_implicit_resolver(_BOOL_TAG, _BOOL_RE, list("tTfF"))
+StrictBoolLoader.add_implicit_resolver(
+    STRICT_YAML_CONVENTIONS.bool_tag, STRICT_YAML_CONVENTIONS.bool_re, list("tTfF")
+)
 
 
 def load_yaml(text: str) -> object:

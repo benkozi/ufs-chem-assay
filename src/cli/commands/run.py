@@ -9,6 +9,7 @@ import socket
 from contextlib import ExitStack
 from pathlib import Path
 
+from pydantic import ConfigDict, Field
 from ulid import ULID
 
 from applications.base import Application, Stage
@@ -32,11 +33,25 @@ from cli.sessions import load_effective
 from cli.stages import tests_enabled
 from identity import harness_commit, harness_version
 from logs import get_logger, log_to_file
+from models.base import StrictModel
 from platforms import Platform
 
-logger = get_logger("cli")
 
-_RESUME_NEEDS_SUBMIT_ONLY = "resume is rendered only with harness.submit_only: true"
+class RunCommandConventions(StrictModel):
+    """What the `run` command says."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    resume_needs_submit_only: str = Field(
+        "resume is rendered only with harness.submit_only: true",
+        description="The error when resume is asked of a run that does not submit only",
+    )
+
+
+RUN_COMMAND_CONVENTIONS = RunCommandConventions()
+
+
+logger = get_logger("cli")
 
 
 def register(subparsers: Subparsers, name: str) -> None:
@@ -222,7 +237,7 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
         if Stage.RESUME in stages and not all(
             session.harness.submit_only for session in sessions
         ):
-            raise ValueError(_RESUME_NEEDS_SUBMIT_ONLY)
+            raise ValueError(RUN_COMMAND_CONVENTIONS.resume_needs_submit_only)
         _refuse_driver_stages_with_builds(config, applications, stages)
         # The test stage is an error for an application with no test suite
         # to enable: ask every variant that will be rendered, before any is.

@@ -41,7 +41,7 @@ from combos import enumerate_combos, write_combos_csv
 from comparison import resolve_baseline_comparisons
 from platforms import ModuleInit, Runtime
 from resolution import select_suites
-from selection import BUILTIN_CONFIG_DIR
+from selection import SELECTION_CONVENTIONS
 
 
 @pytest.fixture
@@ -516,7 +516,9 @@ def test_monetio_stage_lines_source_build_and_data(
 
 def test_builtin_aeronet_suite_loads_and_enumerates() -> None:
     app = get_application("monetio")
-    (suite_path,) = select_suites("aeronet-suite.yaml", [BUILTIN_CONFIG_DIR])
+    (suite_path,) = select_suites(
+        "aeronet-suite.yaml", [SELECTION_CONVENTIONS.builtin_config_dir]
+    )
     suite = load_suite(suite_path, config_search_path=None, root_dir=None)
     assert isinstance(suite, MonetioSuiteConfig)
     assert suite.name == "aeronet"

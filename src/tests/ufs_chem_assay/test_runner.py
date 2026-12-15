@@ -10,7 +10,7 @@ from pytest_mock import MockerFixture
 
 from applications.cece.settings import CeceSettings
 from applications.registry import get_application
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from platforms import Platform
 from resolution import resolve_output_roots
 from runner import build_command, run_driver
@@ -273,7 +273,7 @@ def test_a_mount_docker_desktop_does_not_share_is_one_error(
     error = subprocess.CalledProcessError(125, ["docker"], output=_DENIED)
     mocker.patch("runner.subprocess.check_output", side_effect=error)
     with (
-        caplog.at_level(logging.ERROR, logger=LOGGER_NAME),
+        caplog.at_level(logging.ERROR, logger=LOG_CONVENTIONS.logger_name),
         pytest.raises(subprocess.CalledProcessError),
     ):
         run_driver(
@@ -298,7 +298,7 @@ def test_a_mount_docker_desktop_does_not_share_is_one_error(
         side_effect=subprocess.CalledProcessError(1, ["docker"], output=b"boom\n"),
     )
     with (
-        caplog.at_level(logging.ERROR, logger=LOGGER_NAME),
+        caplog.at_level(logging.ERROR, logger=LOG_CONVENTIONS.logger_name),
         pytest.raises(subprocess.CalledProcessError),
     ):
         run_driver(
@@ -318,7 +318,7 @@ def test_a_denied_checkout_mount_names_the_checkout(
     error = subprocess.CalledProcessError(125, ["docker"], output=_DENIED)
     mocker.patch("runner.subprocess.check_output", side_effect=error)
     with (
-        caplog.at_level(logging.ERROR, logger=LOGGER_NAME),
+        caplog.at_level(logging.ERROR, logger=LOG_CONVENTIONS.logger_name),
         pytest.raises(subprocess.CalledProcessError),
     ):
         run_driver(

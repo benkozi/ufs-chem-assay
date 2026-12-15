@@ -13,7 +13,7 @@ from pytest_mock import MockerFixture
 
 from cli.main import main
 from cli.sessions import current_layout
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR
 
 _TRANSCRIPT = re.compile(r"assay-run\.log")
@@ -138,7 +138,7 @@ def test_every_run_writes_its_transcript(
 ) -> None:
     monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/lib")
     monkeypatch.delenv("PYTHONPATH", raising=False)
-    namespace = logging.getLogger(LOGGER_NAME)
+    namespace = logging.getLogger(LOG_CONVENTIONS.logger_name)
     handlers = list(namespace.handlers)
     config = _daily(tmp_path, selected_stages=["build"])
     assert _run(mocker, config) == 0

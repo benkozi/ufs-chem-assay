@@ -9,6 +9,8 @@ from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pydantic import ConfigDict, Field
+
 from applications.registry import get_application
 from cli.commands import Subparsers
 from cli.graph import (
@@ -18,7 +20,7 @@ from cli.graph import (
     read_graph,
     target_closure,
 )
-from cli.run_config import HARNESS_ROOT, RunConfig
+from cli.run_config import IDENTITY_CONVENTIONS, RunConfig
 from cli.run_report import (
     RunReport,
     SessionSummary,
@@ -45,12 +47,34 @@ from cli.sessions import (
     stage_summaries,
 )
 from logs import as_command, get_logger
+from models.base import StrictModel
+
+
+class WatchCommandConventions(StrictModel):
+    """How often `watch` looks."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    local_poll_s: float = Field(
+        0.5,
+        description="Seconds between looks at a local run's workers",
+    )
+    default_local_interval_s: int = Field(
+        5,
+        description=(
+            "Seconds between status reports of a local run, unless told otherwise"
+        ),
+    )
+    active_states: frozenset[NodeState] = Field(
+        frozenset({NodeState.PENDING, NodeState.RUNNING}),
+        description="The node states of a run still going",
+    )
+
+
+WATCH_COMMAND_CONVENTIONS = WatchCommandConventions()
+
 
 logger = get_logger("cli")
-
-_LOCAL_POLL_S = 0.5
-_DEFAULT_LOCAL_INTERVAL_S = 5
-_ACTIVE_STATES = frozenset({NodeState.PENDING, NodeState.RUNNING})
 
 
 def register(subparsers: Subparsers, name: str) -> None:
@@ -121,7 +145,7 @@ def register(subparsers: Subparsers, name: str) -> None:
         metavar="S",
         help=(
             "seconds between polls (default: the config's slurm.poll_s, "
-            f"else {_DEFAULT_LOCAL_INTERVAL_S})"
+            f"else {WATCH_COMMAND_CONVENTIONS.default_local_interval_s})"
         ),
     )
     watch_parser.add_argument(
@@ -225,7 +249,7 @@ def _wait_tick(interval: int, graph: TaskGraph) -> None:
     while remaining > 0:
         if _any_local_exit_ready(graph):
             return
-        step = min(_LOCAL_POLL_S, remaining)
+        step = min(WATCH_COMMAND_CONVENTIONS.local_poll_s, remaining)
         time.sleep(step)
         remaining -= step
 
@@ -318,7 +342,7 @@ def _build_report(
 def handler(args: argparse.Namespace) -> int:
     """Drive the task graph under `--root-dir` until every targeted node reaches
     a terminal state, then render the run report."""
-    root_dir = args.root_dir or HARNESS_ROOT.parent
+    root_dir = args.root_dir or IDENTITY_CONVENTIONS.harness_root.parent
     try:
         graph = read_graph(root_dir)
         if graph is None:
@@ -342,7 +366,7 @@ def handler(args: argparse.Namespace) -> int:
         interval = (
             config.slurm.poll_s
             if config.slurm is not None
-            else _DEFAULT_LOCAL_INTERVAL_S
+            else WATCH_COMMAND_CONVENTIONS.default_local_interval_s
         )
     elif interval <= 0:
         logger.error(
@@ -360,7 +384,8 @@ def handler(args: argparse.Namespace) -> int:
             if args.once:
                 return 0
             if not any(
-                graph.nodes[node_id].state in _ACTIVE_STATES for node_id in targets
+                graph.nodes[node_id].state in WATCH_COMMAND_CONVENTIONS.active_states
+                for node_id in targets
             ):
                 break
             _wait_tick(interval, graph)

@@ -9,6 +9,8 @@ import argparse
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from pydantic import ConfigDict, Field
+
 from applications.registry import get_application
 from cli import clean
 from cli.commands import Subparsers
@@ -18,14 +20,30 @@ from cli.scheduler import live_running_nodes
 from cli.selectors import build_configs, selected_applications, toolchain_configs
 from cli.sessions import load_effective
 from logs import get_logger
+from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from settings import Settings
 from transfer import store
 from transfer.payload import build_roots, human_size
 
-logger = get_logger("cli")
 
-WORKING_STATE = ("checkout", "build")
+class CleanCommandConventions(StrictModel):
+    """The choices of the `clean` command."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    working_state: tuple[str, ...] = Field(
+        ("checkout", "build"),
+        description=(
+            "The working state `clean --working-state` may remove: a checkout, a build"
+        ),
+    )
+
+
+CLEAN_COMMAND_CONVENTIONS = CleanCommandConventions()
+
+
+logger = get_logger("cli")
 
 
 def register(subparsers: Subparsers, name: str) -> None:
@@ -68,7 +86,7 @@ def register(subparsers: Subparsers, name: str) -> None:
     command.add_argument(
         "--working-state",
         action="append",
-        choices=WORKING_STATE,
+        choices=CLEAN_COMMAND_CONVENTIONS.working_state,
         default=None,
         help=(
             "also remove checkouts (with their deps/) or build trees of the "

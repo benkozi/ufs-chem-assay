@@ -20,7 +20,7 @@ from cli.layout import RunLayout
 from cli.main import main
 from cli.sessions import current_layout
 from jobs import TestProvenance
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from platforms import Platform, Runtime
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
@@ -29,7 +29,7 @@ from tests.ufs_chem_assay.run_configs import (
     run_config_file,
 )
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _GAEA_C7 = TEMPLATES_DIR / "gaea-c7.yaml"
 _C7_RUN = ("--stage=source", "--stage=build", "--stage=test")
 _PROVENANCE = TestProvenance(

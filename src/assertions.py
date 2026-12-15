@@ -11,8 +11,28 @@ from datetime import datetime
 from pathlib import Path
 
 import xarray as xr
+from pydantic import ConfigDict, Field
 
 from logs import get_logger
+from models.base import StrictModel
+
+
+class AssertionConventions(StrictModel):
+    """The sentinels assertions understand."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ignore_value: str = Field(
+        "__ignore__",
+        description=(
+            'The string-assertion sentinel meaning "don\'t check"; mirrors '
+            "SUITE_CONFIG_CONVENTIONS.ignore_value (no import cycle)"
+        ),
+    )
+
+
+ASSERTION_CONVENTIONS = AssertionConventions()
+
 
 logger = get_logger("assertions")
 
@@ -90,15 +110,12 @@ def assert_output_variable_dimensions(
     )
 
 
-IGNORE_VALUE = "__ignore__"  # mirrors suite_config.IGNORE_VALUE (no import cycle)
-
-
 def _attribute_diffs(
     found: dict[str, str], expected: dict[str, str | None], exact: bool
 ) -> list[str]:
     diffs: list[str] = []
     for key, expectation in expected.items():
-        if expectation == IGNORE_VALUE:
+        if expectation == ASSERTION_CONVENTIONS.ignore_value:
             continue
         if expectation is None:
             if key in found:

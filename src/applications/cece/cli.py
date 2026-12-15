@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from applications.base import (
     ApplicationRunSection,
@@ -29,23 +29,65 @@ from cli.stages import (
     q,
     source_lines,
 )
+from models.base import StrictModel
 from platforms import Runtime
 
-# What CECE's unit tests are built and run against.
-_BUILD_TYPE = "CMAKE_BUILD_TYPE"
-_DEBUG = f"-D{_BUILD_TYPE}=Debug"
-_ESMF = "ENABLE_ESMF"
-_ESMF_ON = f"-D{_ESMF}=ON"
-# CECE logs each dependency's provider at configure time: `system <version>`
-# for one found in the environment, `FetchContent (...)` for one it fetched.
-# Public: ufs-chem-coupling-protos builds CECE too and holds it to the same.
-ESMF_GATE = "CECE dependency ESMF: system"
-# GTest and RapidCheck are fetched at configure time when the test stack is on.
-_TESTING = "-DCECE_BUILD_TESTING"
-# fetch_deps: CECE's own script, and the line its configure prints when it
-# read what the script fetched (<checkout>/deps/cece-deps.cmake).
-_FETCH_SCRIPT = "scripts/fetch_deps.sh"
-FETCHED_SOURCES_GATE = "CECE dependency fetched sources:"
+
+class CeceCliConventions(StrictModel):
+    """The CMake options and configure lines the CECE adapter relies on."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    build_type: str = Field(
+        "CMAKE_BUILD_TYPE",
+        description=(
+            "The CMake variable naming the build type CECE's unit tests are built and "
+            "run against"
+        ),
+    )
+    esmf: str = Field(
+        "ENABLE_ESMF",
+        description="CECE's CMake option that turns ESMF on",
+    )
+    esmf_gate: str = Field(
+        "CECE dependency ESMF: system",
+        description=(
+            "The configure line saying CECE took ESMF from the environment (`system "
+            "<version>`, not `FetchContent (...)`); ufs-chem-coupling-protos holds "
+            "CECE to it too"
+        ),
+    )
+    testing: str = Field(
+        "-DCECE_BUILD_TESTING",
+        description=(
+            "CECE's CMake option for its test stack; GTest and RapidCheck are fetched "
+            "at configure time when it is on"
+        ),
+    )
+    fetch_script: str = Field(
+        "scripts/fetch_deps.sh",
+        description="CECE's own fetch_deps script, checkout-relative",
+    )
+    fetched_sources_gate: str = Field(
+        "CECE dependency fetched sources:",
+        description=(
+            "The configure line saying CECE read what fetch_deps fetched "
+            "(<checkout>/deps/cece-deps.cmake)"
+        ),
+    )
+
+    @property
+    def debug(self) -> str:
+        """The CMake argument for a Debug build"""
+        return f"-D{self.build_type}=Debug"
+
+    @property
+    def esmf_on(self) -> str:
+        """The CMake argument that turns ESMF on"""
+        return f"-D{self.esmf}=ON"
+
+
+CECE_CLI_CONVENTIONS = CeceCliConventions()
 
 
 class CeceRunSection(CMakeRunSection):
@@ -92,14 +134,20 @@ class CeceRunSection(CMakeRunSection):
         missing = [
             flag
             for flag, met in (
-                (_DEBUG, self.cmake_value(_BUILD_TYPE) == "Debug"),
-                (_ESMF_ON, self.cmake_on(_ESMF)),
+                (
+                    CECE_CLI_CONVENTIONS.debug,
+                    self.cmake_value(CECE_CLI_CONVENTIONS.build_type) == "Debug",
+                ),
+                (
+                    CECE_CLI_CONVENTIONS.esmf_on,
+                    self.cmake_on(CECE_CLI_CONVENTIONS.esmf),
+                ),
             )
             if not met
         ]
         if missing and runtime is not Runtime.DOCKER:
             problems.append(
-                f"tests.enabled requires {_DEBUG} and {_ESMF_ON} in cmake_args "
+                f"tests.enabled requires {CECE_CLI_CONVENTIONS.debug} and {CECE_CLI_CONVENTIONS.esmf_on} in cmake_args "
                 f"(missing: {', '.join(missing)}): CECE's unit tests are built and "
                 "run against a Debug build with ESMF; other builds keep tests off"
             )
@@ -122,8 +170,16 @@ def _gates(log: Path, section: CeceRunSection) -> list[str]:
         f'grep -q "Found MPI" {q(log)} || {{ echo "configure did not find MPI" >&2; exit 1; }}',
         f'grep -qi "netcdf" {q(log)} || {{ echo "configure did not mention netCDF" >&2; exit 1; }}',
         # With ESMF on, it must be the environment's, never a fetched one.
-        *gate_lines(log, [ESMF_GATE] if section.cmake_on(_ESMF) else []),
-        *gate_lines(log, [FETCHED_SOURCES_GATE] if section.fetch_deps else []),
+        *gate_lines(
+            log,
+            [CECE_CLI_CONVENTIONS.esmf_gate]
+            if section.cmake_on(CECE_CLI_CONVENTIONS.esmf)
+            else [],
+        ),
+        *gate_lines(
+            log,
+            [CECE_CLI_CONVENTIONS.fetched_sources_gate] if section.fetch_deps else [],
+        ),
         # The run config's gates: what this module environment claims to supply.
         *gate_lines(log, section.configure_gates),
     ]
@@ -135,14 +191,18 @@ def _offline(section: CeceRunSection) -> OfflineBuild:
     # A compute node cannot fetch: the test stack is off for the probe
     # and back on for the login-node finish; the test stage never compiles.
     return OfflineBuild(
-        args=[*section.cmake_args, f"{_TESTING}=OFF", *offline],
+        args=[*section.cmake_args, f"{CECE_CLI_CONVENTIONS.testing}=OFF", *offline],
         note=(
-            f"compute-node configure with {_TESTING}=OFF: GTest and RapidCheck "
+            f"compute-node configure with {CECE_CLI_CONVENTIONS.testing}=OFF: GTest and RapidCheck "
             "are fetched at configure time and a compute node has no network"
         ),
-        finish_args=[*section.cmake_args, f"{_TESTING}=ON", *online],
+        finish_args=[
+            *section.cmake_args,
+            f"{CECE_CLI_CONVENTIONS.testing}=ON",
+            *online,
+        ],
         finish_note=(
-            f"login-node finish with {_TESTING}=ON: the test stack, built "
+            f"login-node finish with {CECE_CLI_CONVENTIONS.testing}=ON: the test stack, built "
             "into the same build directory"
         ),
     )
@@ -230,7 +290,11 @@ def stage_lines(
                 "fi",
             ],
         )
-        fetch = fetch_deps_lines(checkout, _FETCH_SCRIPT) if cece.fetch_deps else []
+        fetch = (
+            fetch_deps_lines(checkout, CECE_CLI_CONVENTIONS.fetch_script)
+            if cece.fetch_deps
+            else []
+        )
         return [*lines, *fetch]
     if stage is Stage.BUILD:
         return _build(config, checkout, cece)

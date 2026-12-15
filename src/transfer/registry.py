@@ -4,12 +4,27 @@ subclass and one entry here."""
 
 from __future__ import annotations
 
+from pydantic import ConfigDict, Field
+
+from models.base import StrictModel
 from transfer.config import TransferSection
 from transfer.destinations import Destination
 from transfer.git import GitDestination
 from transfer.s3 import S3Destination
 
-DESTINATION_KINDS: tuple[str, ...] = (GitDestination.kind, S3Destination.kind)
+
+class TransferRegistryConventions(StrictModel):
+    """The kinds of transfer destination."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    destination_kinds: tuple[str, ...] = Field(
+        (GitDestination.kind, S3Destination.kind),
+        description="Every kind a transfer destination may be",
+    )
+
+
+TRANSFER_REGISTRY_CONVENTIONS = TransferRegistryConventions()
 
 
 def location_key(kind: str) -> str:

@@ -20,7 +20,7 @@ from cli.commands import Subparsers
 from logs import get_logger
 from models.conventions import CONVENTIONS
 from models.suite_config import RunManifest
-from selection import BUILTIN_CONFIG_DIR, resolve_suites
+from selection import SELECTION_CONVENTIONS, resolve_suites
 from settings import Settings
 from transfer import read as transfers
 
@@ -118,7 +118,11 @@ def _append_tests(rows: list[TestBenchmarkRow], dry_run: bool) -> int:
     failed = False
     for application in sorted({row.application for row in rows}):
         mine = [row for row in rows if row.application == application]
-        target = BUILTIN_CONFIG_DIR / application / CONVENTIONS.tests_benchmarks
+        target = (
+            SELECTION_CONVENTIONS.builtin_config_dir
+            / application
+            / CONVENTIONS.tests_benchmarks
+        )
         if dry_run:
             for row in mine:
                 logger.info(

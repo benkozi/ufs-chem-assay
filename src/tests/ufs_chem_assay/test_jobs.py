@@ -13,7 +13,7 @@ from pytest_mock import MockerFixture
 
 from benchmarks import SlurmAccounting
 from jobs import (
-    QUEUED_UNKNOWN,
+    JOB_CONVENTIONS,
     JobLedger,
     JobRef,
     SlurmAccountingMissing,
@@ -202,8 +202,8 @@ def test_queue_states_controller_failure_keeps_every_job_queued(
         )
         with caplog.at_level("WARNING", logger="ufs-chem-assay.jobs"):
             assert queue_states(["123", "456"]) == {
-                "123": QUEUED_UNKNOWN,
-                "456": QUEUED_UNKNOWN,
+                "123": JOB_CONVENTIONS.queued_unknown,
+                "456": JOB_CONVENTIONS.queued_unknown,
             }
         assert "treating 2 job(s) as queued" in caplog.records[-1].getMessage()
     # Partial output beside a nonzero exit is still an answer for those ids.
@@ -221,7 +221,7 @@ def test_queue_states_unavailable_keeps_every_job_queued(mocker: MockerFixture) 
         "jobs.subprocess.run",
         side_effect=subprocess.TimeoutExpired(cmd="squeue", timeout=60),
     )
-    assert queue_states(["1"]) == {"1": QUEUED_UNKNOWN}
+    assert queue_states(["1"]) == {"1": JOB_CONVENTIONS.queued_unknown}
 
 
 # ── the wait ─────────────────────────────────────────────────────────────────
