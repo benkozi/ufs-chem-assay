@@ -514,7 +514,8 @@ class _LogLines(StrictModel):
 
 def _parse_log(log: Path | None) -> _LogLines:
     lines = _LogLines()
-    if log is None:
+    # A log is a bonus: one pruned, moved or left on another host is skipped.
+    if log is None or not log.is_file():
         return lines
     for raw in log.read_text(errors="replace").splitlines():
         line = raw.rstrip()

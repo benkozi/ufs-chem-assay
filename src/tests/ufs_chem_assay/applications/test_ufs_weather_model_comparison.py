@@ -140,6 +140,34 @@ def test_an_identical_run_passes_and_a_disagreement_is_a_parity_mismatch(
     assert comparison.parity_mismatches == ["atmf000.nc"]
 
 
+def test_parity_is_not_claimed_under_an_unmodeled_nccmp_option(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The same disagreement, but the test passes nccmp an option the harness
+    # does not model (-N): rt.sh's verdicts say nothing about the harness's.
+    checkout, tests_root, _r, _b = wm_tree(
+        tmp_path,
+        differ=False,
+        verdicts={
+            "atmf000.nc": "NOT IDENTICAL",
+            "GFSPRS.GrbF00": "OK",
+            "RESTART/fv_core.res.tile1.nc": "OK",
+        },
+        regression_log=PASSING_LOG,
+    )
+    definition = checkout / "tests" / "tests" / "catchem_control"
+    definition.write_text(definition.read_text() + 'nccmp_exclude="-N"\n')
+    _exit_status, comparison = evaluate_one(
+        checkout, tests_root, wm_section(), exit_status=0
+    )
+    assert comparison.status == "compared"
+    assert comparison.parity_mismatches == []
+    assert all(m.rt_verdict is None for m in comparison.members_differing)
+    assert f"{TEST}: rt.sh parity not claimed (unmodeled nccmp options: -N)" in (
+        caplog.text
+    )
+
+
 def test_a_missing_member_is_listed_without_variables(tmp_path: Path) -> None:
     checkout, tests_root, rundir, _b = wm_tree(tmp_path)
     (rundir / TEST / "GFSPRS.GrbF00").unlink()

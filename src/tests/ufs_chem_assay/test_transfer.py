@@ -158,7 +158,7 @@ def test_the_transfer_repository_is_pulled_added_committed_and_pushed(
     assert calls == [
         (["git", "pull", "--ff-only"], transfer),
         (["git", "add", "-f", "--", "assay-x.zip"], transfer),
-        (["git", "commit", "-m", "assay-x"], transfer),
+        (["git", "commit", "-m", "assay-x", "--only", "--", "assay-x.zip"], transfer),
         (["git", "push"], transfer),
     ]
 
@@ -174,7 +174,8 @@ def test_a_failing_git_command_stops_the_transfer_and_keeps_the_archive(
     archive = tmp_path / "transfer" / "assay-x.zip"
     assert archive.is_file()
     assert (
-        f"transfer: git: `git commit -m assay-x` failed (exit 1) in {tmp_path / 'transfer'}; "
+        "transfer: git: `git commit -m assay-x --only -- assay-x.zip` failed (exit 1) "
+        f"in {tmp_path / 'transfer'}; "
         f"the payload stays in {archive}"
     ) in messages
     assert messages[-1] == "transfer: not delivered to: git"
@@ -938,7 +939,8 @@ def test_a_dry_run_reports_a_check_that_failed(
     )
     assert code == 1
     git.assert_not_called()
-    reach.assert_not_called()  # a dry run prepares nothing
+    # A dry run prepares nothing but the store's read-only reachability check.
+    reach.assert_called_once_with(_URI)
     assert "dry run: git: would run `git push`" in messages
     assert not any(m.startswith("dry run: s3:") for m in messages)
     assert any(
@@ -986,3 +988,39 @@ def test_run_refuses_a_root_record_that_does_not_parse(
     assert code == 1
     assert not (tmp_path / "root" / "graph.json").exists()
     assert any("root.yaml: not a root record" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.usefixtures("root")
+def test_a_git_directory_that_is_not_there_leaves_the_store_its_delivery(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    bucket = _Bucket(mocker)
+    (tmp_path / "transfer").rmdir()
+    code, messages = _transfer(
+        tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={})
+    )
+    assert code == 1
+    assert any(
+        m.startswith("transfer: git: `git pull --ff-only` failed (")
+        and m.endswith(f"in {tmp_path / 'transfer'}")
+        for m in messages
+    )
+    assert len(bucket.run_zips()) == 1
+
+
+@pytest.mark.usefixtures("root")
+def test_a_dry_run_to_an_unreachable_store_fails_at_once(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    _Bucket(mocker)
+    mocker.patch(
+        "transfer.store.check_reachable",
+        side_effect=ConnectionError("cannot reach ufs-chem.s3.amazonaws.com:443"),
+    )
+    ls = mocker.patch("transfer.store.ls")
+    code, messages = _transfer(
+        tmp_path, caplog, "--dry-run", "--to=s3", config=_config(tmp_path, s3={})
+    )
+    assert code == 1
+    assert any("cannot reach ufs-chem" in m for m in messages)
+    ls.assert_not_called()

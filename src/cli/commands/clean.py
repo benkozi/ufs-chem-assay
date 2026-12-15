@@ -6,7 +6,7 @@ the plan and the removal log the same lines."""
 from __future__ import annotations
 
 import argparse
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from applications.registry import get_application
@@ -111,7 +111,7 @@ class _Plan:
     """What the command removes and keeps, and whether it must exit 1."""
 
     def __init__(self, root: Path, apply: bool) -> None:
-        self.root = root
+        self.root = root.resolve()
         self.apply = apply
         self.removed = 0
         self.freed = 0
@@ -120,7 +120,7 @@ class _Plan:
 
     def remove(self, path: Path) -> None:
         size = clean.size_of(path)
-        line = clean.describe(path, self.root, size)
+        line = f"{self._shown(path)} ({human_size(size)})"
         if self.apply:
             try:
                 clean.remove(path)
@@ -136,12 +136,17 @@ class _Plan:
 
     def keep(self, path: Path, reason: str, *, unsafe: bool) -> None:
         self.held_back += 1
-        what = path.relative_to(self.root)
+        what = self._shown(path)
         if unsafe:
             logger.warning("clean: kept %s: %s", what, reason)
             self.failed = True
         else:
             logger.info("clean: kept %s: %s", what, reason)
+
+    def _shown(self, path: Path) -> Path:
+        """`path` relative to the root, whichever path to the root it was
+        given by."""
+        return path.resolve().relative_to(self.root)
 
     def close(self, *, runs: int, selected: int) -> int:
         """Log the summary: what went, how many runs the root holds, how many
@@ -250,10 +255,30 @@ def _working_state(
                     found.append(
                         checkout / variant.applications[app.name].build_dirname
                     )
+    within = root.resolve()
+    own = [
+        within / CONVENTIONS.root_record,
+        within / CONVENTIONS.task_graph,
+        within / CONVENTIONS.runs_dirname,
+        *(
+            variant.tests_root(app).resolve()
+            for build in toolchain_configs(config, None)
+            for app in selected_applications(build, None)
+            for variant in build_configs(build, app, None)
+        ),
+    ]
+    resolved: list[Path] = []
     for path in found:
-        if not path.resolve().is_relative_to(root.resolve()):
+        target = path.resolve()
+        if not target.is_relative_to(within):
             raise ValueError(f"{path} is outside the root {root}: never removed")
-    present = [path for path in dict.fromkeys(found) if path.exists()]
+        if any(state.is_relative_to(target) for state in own):
+            raise ValueError(
+                f"{path} is or holds the root's own state (root.yaml, "
+                "graph.json, runs/ or a tests root): never removed"
+            )
+        resolved.append(target)
+    present = [path for path in dict.fromkeys(resolved) if path.exists()]
     # A checkout removed takes its build trees with it.
     return [
         p for p in present if not any(p != q and p.is_relative_to(q) for q in present)
@@ -279,7 +304,7 @@ def handler(args: argparse.Namespace) -> int:
         graph, current_live = _current(root, config)
         everything = clean.graph_runs(root)
         candidates = clean.selected_runs(
-            everything, keep=args.keep, older_than=older_than, now=clean.now_utc()
+            everything, keep=args.keep, older_than=older_than, now=datetime.now(UTC)
         )
         working = _working_state(args, config, root) if args.working_state else []
     except ValueError as exc:
@@ -295,8 +320,13 @@ def handler(args: argparse.Namespace) -> int:
     current = None if graph is None else graph.run_id
     scanned = everything if args.working_state else candidates
     live, unreadable = _liveness(root, scanned)
-    if args.working_state and (current_live or live):
-        why = current_live or next(f"{k}: {v}" for k, v in live.items())
+    # A ledger that cannot be read leaves liveness unknown: as good as live.
+    if args.working_state and (current_live or live or unreadable):
+        why = (
+            current_live
+            or next((f"{k}: {v}" for k, v in live.items()), None)
+            or next(f"unreadable: {k}: {v}" for k, v in unreadable.items())
+        )
         logger.error("clean: --working-state refused while the root is live (%s)", why)
         return 1
 
@@ -306,11 +336,17 @@ def handler(args: argparse.Namespace) -> int:
     gaps = {run_id: (reason, True) for run_id, reason in unreadable.items()}
     if args.unmirrored and candidates:
         logger.info("clean: --unmirrored: the output store is not checked")
+    kept = [r for r in everything if r not in candidates]
+    # Runs carried over by a run that stays for good stay too: the store
+    # need not hold them, so it is not asked.
+    staying = set(kept) | set(live) | ({current} if current else set())
+    carried = clean.carried_over(root, staying, candidates)
     pending = [
-        r for r in candidates if r != current and r not in live and r not in gaps
+        r
+        for r in candidates
+        if r != current and r not in live and r not in gaps and r not in carried
     ]
     gaps |= _gaps(root, config, pending, args.unmirrored)
-    kept = [r for r in everything if r not in candidates]
     for decision in clean.decide(
         root, candidates, current=current, kept=kept, live=live, gaps=gaps
     ):

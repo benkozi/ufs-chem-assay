@@ -46,7 +46,7 @@ from tests.ufs_chem_assay.test_tests_watch import (
     _submitted,
 )
 from transfer.payload import build_roots, payload_files
-from transfer.read import runs
+from transfer.read import _remap_log, opened, runs
 
 _T0 = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
 
@@ -727,3 +727,48 @@ def test_payloads_that_lack_things_are_still_read_and_compared(
     )
     # The unreadable root is in neither comparison.
     assert not any("broken" in m for m in messages[start:])
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "../runs/01JRUN1/graph.json",
+        "/abs/report.txt",
+        "p/../../escape.txt",
+        "p/a/../../../x",
+    ],
+)
+def test_a_payload_with_a_member_outside_it_is_refused(
+    tmp_path: Path, member: str
+) -> None:
+    archive = tmp_path / "p.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("p/report.txt", "ok")
+        zf.writestr(member, "no")
+    with (
+        pytest.raises(ValueError, match="is not a plain path inside it"),
+        opened(archive),
+    ):
+        pass
+
+
+def test_a_payload_of_only_dot_dot_is_refused(tmp_path: Path) -> None:
+    archive = tmp_path / "p.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("../runs/01JRUN1/graph.json", "{}")
+    with (
+        pytest.raises(ValueError, match="is not a plain path inside it"),
+        opened(archive),
+    ):
+        pass
+
+
+def test_a_log_path_that_does_not_map_into_the_payload_is_not_read(
+    tmp_path: Path,
+) -> None:
+    assert _remap_log(tmp_path, None) is None
+    assert _remap_log(tmp_path, Path("/etc/passwd")) is None
+    assert _remap_log(tmp_path, Path("/r/runs/01J/logs/../../../etc/passwd")) is None
+    assert _remap_log(tmp_path, Path("/r/runs/01J/logs/a.log")) == (
+        tmp_path / "runs" / "01J" / "logs" / "a.log"
+    )

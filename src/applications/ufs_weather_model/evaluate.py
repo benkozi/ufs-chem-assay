@@ -828,9 +828,17 @@ class WmRunEvaluator:
         )
         rt_log = find_rt_log(self._checkout, self._machine, test_id, rt_suffix)
         # rt.sh's verdicts are about its own directory: parity only means
-        # something when the harness compared against the same one.
+        # something when the harness compared against the same one, under
+        # nccmp options it models.
         if rt_log is not None and baseline.path == baseline.rt_baseline_dir:
-            result = _with_rt_verdicts(result, read_rt_verdicts(rt_log))
+            if result.rules.parity_claimed:
+                result = _with_rt_verdicts(result, read_rt_verdicts(rt_log))
+            else:
+                logger.warning(
+                    "%s: rt.sh parity not claimed (unmodeled nccmp options: %s)",
+                    test_id,
+                    " ".join(result.rules.unsupported_options),
+                )
 
         plotted, plots = (
             self._plot(result, test_id, run_dir, baseline.path)

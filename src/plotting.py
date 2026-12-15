@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime
 import warnings
 from pathlib import Path
+from typing import TypedDict
 
 import matplotlib
 
@@ -167,15 +168,24 @@ def make_norm(scale: VariableScale) -> Normalize | None:
     return SymLogNorm(linthresh=scale.floor, vmin=scale.vmin, vmax=scale.vmax, base=10)
 
 
-def _mesh_kwargs(scale: VariableScale, cmap_name: str) -> dict[str, object]:
+class _MeshKwargs(TypedDict, total=False):
+    """pcolormesh's scale keywords: a norm, or vmin and vmax (typed, so a
+    call checks them against pcolormesh's own)."""
+
+    norm: Normalize
+    vmin: float | None
+    vmax: float | None
+
+
+def _mesh_kwargs(scale: VariableScale) -> _MeshKwargs:
     """pcolormesh keyword arguments for a scale: a norm or vmin/vmax, never
-    both. Masked cells (zeros under log) are left transparent — cartopy
+    both (the colour map is the caller's). Masked cells (zeros under log) are left transparent — cartopy
     needs that to wrap the mesh across the dateline — and show the axes'
     grey face color instead."""
     norm = make_norm(scale)
     if norm is None:
-        return {"cmap": cmap_name, "vmin": scale.vmin, "vmax": scale.vmax}
-    return {"cmap": cmap_name, "norm": norm}
+        return _MeshKwargs(vmin=scale.vmin, vmax=scale.vmax)
+    return _MeshKwargs(norm=norm)
 
 
 def _scale_marker(scale: VariableScale) -> str:
@@ -289,7 +299,8 @@ def render_spatial_plot(
         lats,
         data,
         transform=ccrs.PlateCarree(),
-        **_mesh_kwargs(scale, "viridis"),
+        cmap="viridis",
+        **_mesh_kwargs(scale),
     )
     boundaries = _add_boundaries(ax)
     # Ticker formatters instead of draw_labels=True (cartopy/shapely 2.x issue).
@@ -471,7 +482,8 @@ def render_bias_plot(
         lats,
         data,
         transform=ccrs.PlateCarree(),
-        **_mesh_kwargs(scale, "RdBu_r"),
+        cmap="RdBu_r",
+        **_mesh_kwargs(scale),
     )
     boundaries = _add_boundaries(ax)
     ax.set_xticks(range(-180, 181, 60), crs=ccrs.PlateCarree())
@@ -594,7 +606,10 @@ def wm_field(run: xr.Dataset, baseline: xr.Dataset, variable: str) -> WmField | 
     lowest level, as a 2-D difference on lon/lat (write-component files)
     or on a restart tile's index axes. A string says why there is none."""
     run_da, base_da = run[variable], baseline[variable]
-    if not np.issubdtype(run_da.dtype, np.number):
+    if not (
+        np.issubdtype(run_da.dtype, np.number)
+        and np.issubdtype(base_da.dtype, np.number)
+    ):
         return "not numeric"
     picks: list[str] = []
     for dim in run_da.dims:
@@ -665,7 +680,8 @@ def render_wm_bias_plot(
                 field.y,
                 field.diff,
                 transform=ccrs.PlateCarree(),
-                **_mesh_kwargs(scale, "RdBu_r"),
+                cmap="RdBu_r",
+                **_mesh_kwargs(scale),
             )
             boundaries = _add_boundaries(ax)
             ax.gridlines(
@@ -673,14 +689,7 @@ def render_wm_bias_plot(
             )
         else:
             ax = fig.add_subplot(1, 1, 1)
-            norm = make_norm(scale)
-            mesh = (
-                ax.pcolormesh(
-                    field.diff, cmap="RdBu_r", vmin=scale.vmin, vmax=scale.vmax
-                )
-                if norm is None
-                else ax.pcolormesh(field.diff, cmap="RdBu_r", norm=norm)
-            )
+            mesh = ax.pcolormesh(field.diff, cmap="RdBu_r", **_mesh_kwargs(scale))
             ax.set_xlabel(field.dims[1])
             ax.set_ylabel(field.dims[0])
         fig.colorbar(

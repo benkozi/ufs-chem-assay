@@ -80,6 +80,9 @@ class S3Destination(Destination):
         return store.run_zip_key(payload.run_id, payload.name, payload.digest)
 
     def plan(self, payload: Payload) -> list[str]:
+        # A dry run prepares nothing, but asks the store what it holds: the
+        # same fast reachability check first, so no route fails at once.
+        self.prepare()
         via = "" if self._profile is None else f" (aws profile {self._profile})"
         held = self.held(payload)
         size = payload.archive.stat().st_size

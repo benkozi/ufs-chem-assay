@@ -154,6 +154,7 @@ def _one(
 
 def handler(args: argparse.Namespace) -> int:
     problem = _usage_problem(args)
+    wanted: list[PayloadName] = []
     if problem is None:
         try:
             wanted = [PayloadName.parse(text) for text in args.names]
@@ -194,8 +195,9 @@ def handler(args: argparse.Namespace) -> int:
     if args.list:
         # Each run's manifest says what it holds and how it went; a zip
         # without one is listed as such.
+        manifests = fetch.read_manifests(where, runs, profile=profile)
         for stored in runs:
-            manifest = fetch.read_manifest(where, stored, profile=profile)
+            manifest = manifests[stored.key]
             said = manifest if isinstance(manifest, str) else manifest.summary()
             logger.info("fetch-transfer: %s: %s", stored.describe(), said)
         return 0

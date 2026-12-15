@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -212,7 +213,8 @@ def write_payload(
     deflated. The report goes in as <top>/report.txt and a `manifest` as
     <top>/manifest.json."""
     name = top or archive.stem
-    partial = archive.with_name(f".{archive.name}.partial")
+    # A scratch name of its own: two writers of one archive never share it.
+    partial = archive.with_name(f".{archive.name}.{secrets.token_hex(6)}.partial")
     try:
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as zf:
             for path, under in files:

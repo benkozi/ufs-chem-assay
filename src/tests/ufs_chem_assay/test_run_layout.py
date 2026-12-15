@@ -316,15 +316,45 @@ def test_a_root_record_written_by_another_command_first_stands(
         root_dir=tmp_path,
         created_at=datetime(2026, 12, 14, tzinfo=UTC),
     )
-    real_open = os.open
+    real_link = os.link
 
-    def racing(path: str, flags: int, mode: int = 0o777) -> int:
-        # The other command writes the file between the check and the open.
-        Path(path).write_text(yaml.safe_dump(other.model_dump(mode="json")))
-        return real_open(path, flags, mode)
+    def racing(src: str, dst: str) -> None:
+        # The other command publishes its record between the check and the
+        # link.
+        Path(dst).write_text(yaml.safe_dump(other.model_dump(mode="json")))
+        real_link(src, dst)
 
-    mocker.patch("cli.layout.os.open", side_effect=racing)
+    mocker.patch("cli.layout.os.link", side_effect=racing)
     assert root_record(tmp_path, Platform.GAEA_C7) == other
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["root.yaml"]
+
+
+def test_a_root_record_is_published_whole_and_private(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    real_link = os.link
+    seen: list[str] = []
+
+    def published(src: str, dst: str) -> None:
+        # What a concurrent reader would see the moment the name appears.
+        seen.append(Path(src).read_text())
+        real_link(src, dst)
+
+    mocker.patch("cli.layout.os.link", side_effect=published)
+    record = root_record(tmp_path, Platform.URSA)
+    path = tmp_path / "root.yaml"
+    assert RootRecord.model_validate(yaml.safe_load(seen[0])) == record
+    assert path.stat().st_mode & 0o077 == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["root.yaml"]
+
+
+def test_a_root_record_that_cannot_be_published_leaves_no_scratch(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    mocker.patch("cli.layout.os.link", side_effect=PermissionError("no links"))
+    with pytest.raises(PermissionError):
+        root_record(tmp_path, Platform.URSA)
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("text", ["- a list\n", "root_id: [\n", "root_id: x\n"])

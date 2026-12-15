@@ -20,7 +20,7 @@ import zipfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import yaml
 from pydantic import Field
@@ -46,6 +46,7 @@ from cli.sessions import (
 from jobs import CapturedLine, TestLedger, read_test_ledger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
+from zips import unsafe_member
 
 # Where a transfer keeps its report (cli/commands/transfer.REPORT).
 REPORT = "report.txt"
@@ -69,13 +70,19 @@ def opened(payload: Path) -> Iterator[tuple[Path, str]]:
     except zipfile.BadZipFile:
         raise ValueError(f"{archive} is not a zip file") from None
     with zf, tempfile.TemporaryDirectory() as scratch:
-        tops = sorted({name.split("/", 1)[0] for name in zf.namelist()})
+        unsafe = unsafe_member(zf)
+        if unsafe is not None:
+            raise ValueError(
+                f"{archive} is not a transfer payload: member {unsafe!r} is "
+                "not a plain path inside it"
+            )
+        tops = sorted({PurePosixPath(name).parts[0] for name in zf.namelist()})
         if len(tops) != 1:
             raise ValueError(
                 f"{archive} is not a transfer payload: it must hold one top "
                 f"directory (it holds {', '.join(tops)})"
             )
-        zf.extractall(scratch)  # strips absolute paths and `..`
+        zf.extractall(scratch)
         yield _checked(Path(scratch) / tops[0], f"{archive}:{tops[0]}")
 
 
@@ -171,7 +178,8 @@ def run_config(transfer: Path) -> dict[str, object]:
 
 def _remap_log(transfer: Path, log: Path | None) -> Path | None:
     """A remote root's <root>/runs/<run id>/logs/<…> as the same path in
-    the payload; any other path as it is."""
+    the payload; None for any other path (it is never read where the record
+    says)."""
     if log is None:
         return None
     parts = log.parts
@@ -179,9 +187,10 @@ def _remap_log(transfer: Path, log: Path | None) -> Path | None:
         if (
             parts[index] == CONVENTIONS.runs_dirname
             and parts[index + 2] == CONVENTIONS.logs_dirname
+            and ".." not in parts[index:]
         ):
             return transfer.joinpath(*parts[index:])
-    return log
+    return None
 
 
 def _remap_nodes(transfer: Path, nodes: dict[str, GraphNode]) -> dict[str, GraphNode]:

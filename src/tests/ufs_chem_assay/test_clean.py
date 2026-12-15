@@ -355,6 +355,43 @@ def test_the_current_run_and_what_it_carries_over_stay(
     )
 
 
+def test_a_run_carried_over_needs_no_transfer_of_its_own(
+    tmp_path: Path,
+    runs: list[str],
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _carry(tmp_path, runs[2], runs[0])
+    _mirror(tmp_path, runs[1], runs[2])  # the carried-over run never transferred
+    gap = mocker.spy(clean, "mirror_gap")
+    code, messages = _clean(tmp_path, caplog, "--keep=1", "--apply")
+    assert code == 0
+    assert _warnings(caplog) == []
+    assert _run_dir(tmp_path, runs[0]).is_dir()
+    assert not _run_dir(tmp_path, runs[1]).exists()
+    assert (
+        f"clean: kept runs/{runs[0]}: its nodes are carried over by {runs[2]}"
+        in messages
+    )
+    assert [call.args[1].run_id for call in gap.call_args_list] == [runs[1]]
+
+
+def test_a_run_carried_over_by_a_run_held_back_is_still_unsafe(
+    tmp_path: Path, runs: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    # runs[1] stays because the store lacks it; runs[0], which it carries,
+    # is not in the store either, and nothing that stays for good needs it.
+    _carry(tmp_path, runs[1], runs[0])
+    _mirror(tmp_path, runs[2])
+    code, _ = _clean(tmp_path, caplog, "--keep=1", "--apply")
+    assert code == 1
+    assert all(_run_dir(tmp_path, r).is_dir() for r in runs)
+    assert sorted(w.split(":")[1].strip() for w in _warnings(caplog)) == [
+        f"kept runs/{runs[0]}",
+        f"kept runs/{runs[1]}",
+    ]
+
+
 def test_the_current_run_stays_even_when_selected(
     tmp_path: Path, runs: list[str], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -773,6 +810,66 @@ def test_working_state_outside_the_root_is_refused(
         f"clean: {elsewhere} is outside the root {tmp_path / 'root'}: never removed"
     )
     assert elsewhere.is_dir()
+
+
+def test_working_state_is_refused_while_a_ledger_cannot_be_read(
+    tmp_path: Path, runs: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    tests = _run_dir(tmp_path, runs[0]) / "tests" / "x"
+    tests.mkdir(parents=True)
+    (tests / "tests.yaml").write_text("- not a ledger\n")
+    code, messages = _clean(tmp_path, caplog, "--working-state=build", "--apply")
+    assert code == 1
+    assert messages[-1].startswith(
+        "clean: --working-state refused while the root is live "
+        f"(unreadable: {runs[0]}: "
+    )
+    assert "not a test ledger" in messages[-1]
+    assert (tmp_path / "root" / "oneapi" / "CATChem" / "build-compute").is_dir()
+
+
+@pytest.mark.parametrize("held", [".", "oneapi", "runs"])
+def test_working_state_never_removes_the_roots_own_state(
+    tmp_path: Path,
+    runs: list[str],
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    held: str,
+) -> None:
+    _ = runs
+    root = tmp_path / "root"
+    checkout = root / held
+    mocker.patch("cli.run_config.RunConfig.checkout_dir", return_value=checkout)
+    code, messages = _clean(tmp_path, caplog, "--working-state=checkout", "--apply")
+    assert code == 1
+    assert messages[-1] == (
+        f"clean: {checkout} is or holds the root's own state "
+        "(root.yaml, graph.json, runs/ or a tests root): never removed"
+    )
+    assert (root / "graph.json").is_file()
+    assert (root / "runs").is_dir()
+    assert (
+        root / "oneapi" / "tests" / "catchem" / "compute" / "benchmarks.csv"
+    ).is_file()
+
+
+def test_working_state_through_another_path_to_the_root(
+    tmp_path: Path,
+    runs: list[str],
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _ = runs
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path / "root")
+    mocker.patch(
+        "cli.run_config.RunConfig.checkout_dir",
+        return_value=alias / "oneapi" / "CATChem",
+    )
+    code, messages = _clean(tmp_path, caplog, "--working-state=checkout", "--apply")
+    assert code == 0
+    assert not (tmp_path / "root" / "oneapi" / "CATChem").exists()
+    assert any(m.startswith("clean: removed oneapi/CATChem (") for m in messages)
 
 
 def test_size_of_counts_files_without_following_links(tmp_path: Path) -> None:

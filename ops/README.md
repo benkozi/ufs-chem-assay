@@ -28,8 +28,8 @@ file `extends:` the shared template, so it holds only what is yours, and
    extends: config/gaea-c7.yaml   # relative to the checkout; chains are allowed
    root_dir: /gpfs/f7/epic/proj-shared/<you>/sandbox/work-ufs-chem-assay
    transfer:
-   git:
-     dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
+     git:
+       dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
    selected_stages: [source, build, test]  # selected_applications omitted: every application
    ```
 

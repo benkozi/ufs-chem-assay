@@ -2,6 +2,7 @@
 payload's name, and the git destination. The command over them is
 test_transfer.py."""
 
+import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,7 @@ from transfer.payload import (
 )
 from transfer.registry import DESTINATION_KINDS, configured_destinations
 from transfer.s3 import S3Destination, why
+from transfer.store import atomic_copy, put_shared
 
 
 def test_the_section_defaults_to_no_destination_and_a_25_mib_git_limit() -> None:
@@ -115,7 +117,7 @@ def test_git_plans_the_write_and_the_four_commands(tmp_path: Path) -> None:
         f"would write {tmp_path / 'assay-x.zip'}",
         "would run `git pull --ff-only`",
         "would run `git add -f -- assay-x.zip`",
-        "would run `git commit -m assay-x`",
+        "would run `git commit -m assay-x --only -- assay-x.zip`",
         "would run `git push`",
         "transfer.git.max_mb limit: unlimited",
     ]
@@ -428,3 +430,108 @@ def test_a_payload_takes_only_what_the_graph_names_and_the_root_holds(
         "runs/01JEARLIER/logs/build.log",
         "tests/cece/benchmarks.csv",
     ]
+
+
+def test_git_cannot_write_a_copy_it_cannot_finish(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    run = mocker.patch("transfer.git.subprocess.run", side_effect=_ok)
+    mocker.patch(
+        "transfer.git.atomic_copy", side_effect=OSError(28, "No space left on device")
+    )
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = GitDestination(GitDestinationConfig(dir=repo))
+    with pytest.raises(
+        DeliveryError, match=r"cannot write .*assay-x\.zip: No space left on device"
+    ):
+        git.deliver(_payload(tmp_path))
+    run.assert_not_called()
+
+
+def test_git_failing_to_start_is_a_delivery_error(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    mocker.patch(
+        "transfer.git.subprocess.run",
+        side_effect=FileNotFoundError(2, "No such file or directory"),
+    )
+    git = GitDestination(GitDestinationConfig(dir=tmp_path / "missing"))
+    with pytest.raises(
+        DeliveryError,
+        match=r"`git pull --ff-only` failed \(No such file or directory\) in .*missing",
+    ):
+        git.prepare()
+
+
+def test_s3_plans_only_when_the_bucket_is_reachable(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    mocker.patch(
+        "transfer.store.check_reachable",
+        side_effect=ConnectionError("cannot reach ufs-chem.s3.amazonaws.com:443"),
+    )
+    ls = mocker.patch("transfer.store.ls")
+    with pytest.raises(DeliveryError, match="cannot reach ufs-chem"):
+        _s3().plan(_payload(tmp_path))
+    ls.assert_not_called()
+
+
+def test_an_atomic_copy_replaces_the_target_whole(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    source, target = tmp_path / "new.csv", tmp_path / "store" / "benchmarks.csv"
+    source.write_text("new\n")
+    target.parent.mkdir()
+    target.write_text("old\n")
+
+    def halfway(_src: str, dst: str, **_kw: object) -> None:
+        Path(dst).write_text("ne")
+        raise OSError(28, "No space left on device")
+
+    copy = mocker.patch("transfer.store.shutil.copy2", side_effect=halfway)
+    with pytest.raises(OSError, match="No space left"):
+        atomic_copy(source, target)
+    assert target.read_text() == "old\n"
+    assert sorted(p.name for p in target.parent.iterdir()) == ["benchmarks.csv"]
+    mocker.stopall()
+    atomic_copy(source, target)
+    atomic_copy(source, target)
+    assert target.read_text() == "new\n"
+    assert sorted(p.name for p in target.parent.iterdir()) == ["benchmarks.csv"]
+    _ = copy
+
+
+def test_two_atomic_copies_never_share_a_scratch_file(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    source, target = tmp_path / "a.zip", tmp_path / "out" / "a.zip"
+    source.write_bytes(b"zip")
+    real = shutil.copy2
+    scratch: list[str] = []
+
+    def seen(src: str, dst: str, **kw: object) -> object:
+        scratch.append(dst)
+        return real(src, dst)
+
+    mocker.patch("transfer.store.shutil.copy2", side_effect=seen)
+    atomic_copy(source, target)
+    atomic_copy(source, target)
+    assert len(set(scratch)) == 2
+    assert all(Path(p).name.startswith(".a.zip.") for p in scratch)
+
+
+def test_shared_files_reach_a_directory_store_whole(tmp_path: Path) -> None:
+    history = tmp_path / "benchmarks.csv"
+    history.write_text("rows\n")
+    store = tmp_path / "store"
+    prefix = put_shared(
+        str(store),
+        "ROOT",
+        [(history, Path("oneapi/tests/catchem/benchmarks.csv"))],
+        profile=None,
+    )
+    shared = store / "roots" / "ROOT" / "oneapi" / "tests" / "catchem"
+    assert prefix == str(store / "roots" / "ROOT")
+    assert (shared / "benchmarks.csv").read_text() == "rows\n"
+    assert sorted(p.name for p in shared.iterdir()) == ["benchmarks.csv"]

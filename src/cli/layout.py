@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -133,9 +134,11 @@ class RootRecord(StrictModel):
 
 
 def root_record(root_dir: Path, platform: Platform) -> RootRecord:
-    """The root's record, written first when the root has none (created
-    exclusively, so two commands starting at once agree on one id);
-    ValueError naming the file when it is not a root record."""
+    """The root's record, written first when the root has none: written
+    whole to a private (0o600) scratch file and linked into place, which is
+    exclusive, so two commands starting at once agree on one id and neither
+    reads a half-written file; ValueError naming the file when it is not a
+    root record."""
     path = root_dir / CONVENTIONS.root_record
     if not path.is_file():
         record = RootRecord(
@@ -146,14 +149,17 @@ def root_record(root_dir: Path, platform: Platform) -> RootRecord:
         )
         root_dir.mkdir(parents=True, exist_ok=True)
         text = yaml.safe_dump(record.model_dump(mode="json"), sort_keys=False)
+        fd, scratch = tempfile.mkstemp(dir=root_dir, prefix=".root.", suffix=".tmp")
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        except FileExistsError:
-            pass  # another command wrote it first: its id stands
-        else:
             with os.fdopen(fd, "w") as f:
                 f.write(text)
+            os.link(scratch, path)
+        except FileExistsError:
+            pass  # another command published first: its id stands
+        else:
             return record
+        finally:
+            os.unlink(scratch)
     try:
         return RootRecord.model_validate(yaml.safe_load(path.read_text()))
     except (ValueError, yaml.YAMLError) as exc:

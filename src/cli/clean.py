@@ -24,7 +24,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from pydantic import Field
@@ -33,16 +33,13 @@ from ulid import ULID
 from cli.graph import NodeState, TaskGraph, read_run_graph
 from cli.layout import RunLayout
 from jobs import by_cluster, queue_states, read_ledger, read_test_ledger
-from logs import get_logger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from outputs import session_key
 from transfer import store
-from transfer.payload import human_size, payload_files
+from transfer.payload import payload_files
 from transfer.s3 import why
 from transfer.store import files_digest, keys_under, stored_zips
-
-logger = get_logger("cli")
 
 _AGE = re.compile(r"(?P<count>[1-9][0-9]*)(?P<unit>[dh])")
 _GRAPH_RUN = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
@@ -232,6 +229,30 @@ def mirror_gap(
     return None
 
 
+def carried_over(
+    root: Path, staying: set[str], candidates: list[str]
+) -> dict[str, str]:
+    """The candidates the runs in `staying` carry over, each with the run
+    that carries it, to a fixed point (a run carried over stays, and so do
+    the runs it carries)."""
+    carried: dict[str, str] = {}
+    held = set(staying)
+    changed = True
+    while changed:
+        changed = False
+        for run_id in sorted(held):
+            try:
+                graph = read_run_graph(root, run_id)
+            except ValueError:
+                continue
+            for earlier in sorted(carried_runs(graph) if graph else ()):
+                if earlier in candidates and earlier not in held:
+                    carried[earlier] = run_id
+                    held.add(earlier)
+                    changed = True
+    return carried
+
+
 def decide(
     root: Path,
     candidates: list[str],
@@ -244,32 +265,25 @@ def decide(
     """The decision on each selected run. `kept`: the runs not selected;
     `live`: why a run is live; `gaps`: why a run is not safely elsewhere,
     and whether that makes the command fail. A run carried over by any run
-    that stays, stays too (to a fixed point)."""
+    that stays, stays too (to a fixed point); carried over by a run that
+    stays for good (kept, current or live), it needs no copy of its own in
+    the store, so its gap, if any, is not reported."""
     reasons: dict[str, tuple[str, bool]] = {}
     for run_id in candidates:
         if run_id == current:
             reasons[run_id] = ("the current run", False)
         elif run_id in live:
             reasons[run_id] = (f"live: {live[run_id]}", False)
-        elif run_id in gaps:
+
+    def carry(staying: set[str]) -> None:
+        for earlier, by in carried_over(root, staying, candidates).items():
+            reasons.setdefault(earlier, (f"its nodes are carried over by {by}", False))
+
+    carry(set(kept) | set(reasons))
+    for run_id in candidates:
+        if run_id not in reasons and run_id in gaps:
             reasons[run_id] = gaps[run_id]
-    staying = set(kept) | set(reasons)
-    changed = True
-    while changed:
-        changed = False
-        for run_id in sorted(staying):
-            try:
-                graph = read_run_graph(root, run_id)
-            except ValueError:
-                continue
-            for earlier in sorted(carried_runs(graph) if graph else ()):
-                if earlier in candidates and earlier not in staying:
-                    reasons[earlier] = (
-                        f"its nodes are carried over by {run_id}",
-                        False,
-                    )
-                    staying.add(earlier)
-                    changed = True
+    carry(set(kept) | set(reasons))
     return [
         RunDecision(
             run_id=run_id,
@@ -288,11 +302,3 @@ def remove(path: Path) -> None:
         shutil.rmtree(path)
     else:
         path.unlink()
-
-
-def now_utc() -> datetime:
-    return datetime.now(UTC)
-
-
-def describe(path: Path, root: Path, size: int) -> str:
-    return f"{path.relative_to(root)} ({human_size(size)})"

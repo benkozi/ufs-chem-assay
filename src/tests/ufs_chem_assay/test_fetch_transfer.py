@@ -7,9 +7,11 @@ the real bucket."""
 
 from __future__ import annotations
 
+import fnmatch
 import io
 import logging
 import os
+import shutil
 import subprocess
 import zipfile
 from datetime import UTC, datetime
@@ -96,10 +98,15 @@ class _Bucket:
         assert isinstance(config.source, str)
         assert isinstance(config.destination, Path)
         assert config.exclude == ["*"]
-        (name,) = config.include
-        key = f"{config.source.removeprefix(f'{_URI}/')}/{name}"
-        if key in self.objects:
-            (config.destination / name).write_bytes(self.objects[key][0])
+        (pattern,) = config.include
+        under = f"{config.source.removeprefix(f'{_URI}/')}/"
+        for key, (data, _minute) in self.objects.items():
+            relative = key.removeprefix(under)
+            if key.startswith(under) and fnmatch.fnmatchcase(relative, pattern):
+                (config.destination / relative).parent.mkdir(
+                    parents=True, exist_ok=True
+                )
+                (config.destination / relative).write_bytes(data)
         return S3SyncResult(argv=config.argv, returncode=0, output="", dry_run=False)
 
 
@@ -356,6 +363,48 @@ def test_unzip_refuses_members_outside_the_payloads_directory(
     assert sorted(p.name for p in tmp_path.iterdir()) == ["assay-x.zip"]
 
 
+def test_unzip_replaces_a_link_or_a_file_where_the_payload_goes(
+    tmp_path: Path,
+) -> None:
+    archive = tmp_path / "assay-x.zip"
+    archive.write_bytes(_zip("assay-x", "new"))
+    target = tmp_path / "assay-x"
+    # A broken link is something there, as anything else is.
+    target.symlink_to(tmp_path / "gone")
+    with pytest.raises(FetchError, match="assay-x exists: pass --force"):
+        unzip_payload(archive)
+    unzip_payload(archive, force=True)
+    assert target.is_dir()
+    assert not target.is_symlink()
+    # A link to a directory is replaced, never followed.
+    shutil.rmtree(target)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_text("keep")
+    target.symlink_to(elsewhere, target_is_directory=True)
+    unzip_payload(archive, force=True)
+    assert not target.is_symlink()
+    assert (target / "report.txt").read_text() == "new"
+    assert (elsewhere / "keep.txt").is_file()
+    shutil.rmtree(target)
+    target.write_text("a file")
+    unzip_payload(archive, force=True)
+    assert (target / "report.txt").read_text() == "new"
+
+
+def test_a_payload_that_cannot_be_put_in_place_is_a_fetch_error(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    archive = tmp_path / "assay-x.zip"
+    archive.write_bytes(_zip("assay-x"))
+    mocker.patch(
+        "transfer.fetch.os.replace",
+        side_effect=PermissionError(13, "Permission denied"),
+    )
+    with pytest.raises(FetchError, match=r"cannot put .*assay-x in place: .*denied"):
+        unzip_payload(archive)
+
+
 def test_a_zip_with_nothing_in_it_is_not_unzipped(tmp_path: Path) -> None:
     archive = tmp_path / "assay-x.zip"
     with zipfile.ZipFile(archive, "w"):
@@ -592,3 +641,36 @@ def test_a_dry_run_says_where_each_would_land(
     assert messages[0].endswith(f") to {tmp_path / 'd' / 'by-hand.zip'}")
     assert messages[1:] == [f"dry run: would unzip it to {tmp_path / 'd' / 'by-hand'}"]
     assert not (tmp_path / "d").exists()
+
+
+def test_list_reads_every_manifest_in_one_download(
+    bucket: _Bucket, caplog: pytest.LogCaptureFixture
+) -> None:
+    manifests = [
+        key.removesuffix(".zip") + ".manifest.json"
+        for key in bucket.objects
+        if key.startswith("runs/") and key.endswith(".zip") and key.count("/") == 2
+    ]
+    for key in manifests:
+        bucket.objects[key] = (b"{", 0)
+    code, messages = _fetch(caplog, "--list", f"--store={_URI}")
+    assert code == 0
+    assert len(messages) >= 3
+    assert all(": manifest unreadable: " in m for m in messages)
+    (synced,) = bucket.synced
+    assert (synced.source, synced.include) == (f"{_URI}/runs", ["*.manifest.json"])
+
+
+def test_list_says_why_no_manifest_could_be_read(
+    bucket: _Bucket, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    _ = bucket
+    mocker.patch(
+        "transfer.store.sync", side_effect=FileNotFoundError("'aws' not found on PATH")
+    )
+    code, messages = _fetch(caplog, "--list", f"--store={_URI}")
+    assert code == 0
+    assert messages
+    assert all(
+        m.endswith(": manifest unreadable: 'aws' not found on PATH") for m in messages
+    )

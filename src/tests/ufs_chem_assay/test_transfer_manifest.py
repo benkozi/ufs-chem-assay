@@ -389,14 +389,18 @@ def test_list_shows_each_runs_manifest_summary(
     assert code == 0
     (stored,) = run_zips(str(store), profile=None)
     get = mocker.spy(transfer_store, "get")
+    matching = mocker.spy(transfer_store, "get_matching")
     code, messages = _list(caplog, store)
     assert code == 0
     manifest = StoredManifest.model_validate_json(
         (store / manifest_key(stored.key)).read_text()
     )
     assert messages == [f"fetch-transfer: {stored.describe()}: {manifest.summary()}"]
-    # One small download per run: the manifest, never the zip.
-    assert [c.args[1] for c in get.call_args_list] == [manifest_key(stored.key)]
+    # One download for every run's manifest, never a zip.
+    get.assert_not_called()
+    assert [c.args[1:3] for c in matching.call_args_list] == [
+        ("runs", "*.manifest.json")
+    ]
 
 
 @pytest.mark.usefixtures("root")
@@ -424,10 +428,12 @@ def test_a_manifest_that_cannot_be_fetched_is_unreadable(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     (stored,) = _one_zip(tmp_path)
-    mocker.patch("transfer.fetch.store.get", side_effect=PermissionError("denied"))
-    assert fetch.read_manifest(str(tmp_path), stored, profile=None) == (
-        "manifest unreadable: denied"
+    mocker.patch(
+        "transfer.fetch.store.get_matching", side_effect=PermissionError("denied")
     )
+    assert fetch.read_manifests(str(tmp_path), [stored], profile=None) == {
+        stored.key: "manifest unreadable: denied"
+    }
 
 
 def _one_zip(tmp_path: Path) -> list[StoredZip]:

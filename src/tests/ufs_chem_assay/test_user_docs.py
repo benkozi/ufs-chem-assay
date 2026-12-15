@@ -472,3 +472,29 @@ def test_wm_runbook_names_scripts_the_template_renders(
     cited = set(re.findall(r"\b0\d-[a-z0-9-]+\.(?:sh|sbatch)\b", text))
     assert "02-build-wm-tree-gnu.sh" in cited
     assert cited <= rendered, sorted(cited - rendered)
+
+
+# A fenced ```yaml block, at any indentation (a list item's is indented).
+_YAML_BLOCK = re.compile(r"^( *)```ya?ml\n(.*?)^\1```", re.DOTALL | re.MULTILINE)
+
+
+def _yaml_blocks() -> list[tuple[Path, str]]:
+    found = []
+    for path in [*sorted((_REPO_ROOT / "ops").glob("*.md")), _RUNBOOK, _WM_RUNBOOK]:
+        for block in _YAML_BLOCK.finditer(path.read_text()):
+            indent = len(block[1])
+            found.append(
+                (path, "\n".join(line[indent:] for line in block[2].splitlines()))
+            )
+    return found
+
+
+@pytest.mark.parametrize(("path", "text"), _yaml_blocks())
+def test_the_docs_run_config_snippets_use_real_keys(path: Path, text: str) -> None:
+    from cli.run_config import RunConfig
+
+    data = yaml.safe_load(text)
+    if not (isinstance(data, dict) and {"extends", "root_dir"} & set(data)):
+        return  # not a run config
+    assert set(data) <= set(RunConfig.model_fields) | {"extends"}, path
+    assert "transfer" not in data or isinstance(data["transfer"], dict), path

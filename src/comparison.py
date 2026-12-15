@@ -393,13 +393,14 @@ def _close(
     rtol: float,
     both_nan: dsa.Array | None,
 ) -> dsa.Array:
-    """Elementwise match under `atol + rtol * |base|` (exact when both are
-    0), positions NaN on both sides matching when `both_nan` is given."""
-    equal: dsa.Array = (
-        (real == base)
-        if atol == 0.0 and rtol == 0.0
-        else (abs(real - base) <= atol + rtol * abs(base))
-    )
+    """Elementwise match: equal values (exact, in the arrays' own dtypes, so
+    integers never wrap and matching infinities match), or, with a
+    tolerance, within `atol + rtol * |base|` computed in float64 as nccmp
+    does; positions NaN on both sides matching when `both_nan` is given."""
+    equal: dsa.Array = real == base
+    if atol != 0.0 or rtol != 0.0:
+        real_f, base_f = real.astype(np.float64), base.astype(np.float64)
+        equal = equal | (abs(real_f - base_f) <= atol + rtol * abs(base_f))
     if both_nan is not None:
         equal = equal | both_nan
     return equal
@@ -478,33 +479,48 @@ def _compare_variable(
             within_tolerance=None if tolerance is None else equal,
         )
 
+    if realization.size == 0:
+        # Nothing to compare: identical, with no moments to report.
+        return VariableComparison(
+            name=name,
+            dtype_match=dtype_match,
+            data_match=dtype_match,
+            attributes_match=attributes_match,
+            max_abs_diff=0.0,
+            n_evaluated=0,
+            n_mismatched=0,
+            detail="; ".join(detail_parts) or None,
+            values_match=True,
+            within_tolerance=None if tolerance is None else True,
+        )
+
     real = dsa.asarray(realization.data)
     base = dsa.asarray(baseline.data)
-    if np.issubdtype(realization.dtype, np.floating) and np.issubdtype(
+    # Differences in float64: an integer difference never wraps.
+    real_f, base_f = real.astype(np.float64), base.astype(np.float64)
+    if np.issubdtype(realization.dtype, np.floating) or np.issubdtype(
         baseline.dtype, np.floating
     ):
-        nan_positions_equal = dsa.isnan(real) == dsa.isnan(base)
-        both_nan = (dsa.isnan(real) & dsa.isnan(base)) if nan_equal else None
+        nan_positions_equal = dsa.isnan(real_f) == dsa.isnan(base_f)
+        both_nan = (dsa.isnan(real_f) & dsa.isnan(base_f)) if nan_equal else None
         elements_ok = _close(real, base, atol, rtol, both_nan) & nan_positions_equal
         loose_ok = (
             None
             if tolerance is None
             else _close(real, base, *tolerance, both_nan) & nan_positions_equal
         )
-        diff_graph = dsa.nanmax(abs(real - base))
-        base_max_graph = dsa.nanmax(abs(base))
     else:
         elements_ok = _close(real, base, atol, rtol, None)
         loose_ok = None if tolerance is None else _close(real, base, *tolerance, None)
-        diff_graph = abs(real - base).max()
-        base_max_graph = abs(base).max()
+    diff_graph = dsa.nanmax(abs(real_f - base_f))
+    base_max_graph = dsa.nanmax(abs(base_f))
     equal_graph = elements_ok.all()
     mismatch_graph = dsa.sum(~elements_ok)
     loose_graph = True if loose_ok is None else loose_ok.all()
 
     # Difference statistics: the descriptive set applied to the difference
     # field, plus RMSE — one batched compute alongside the match reductions.
-    diff_flat = (real.astype(float) - base.astype(float)).ravel()
+    diff_flat = (real_f - base_f).ravel()
     stats_graphs = (
         dsa.sqrt(dsa.nanmean(diff_flat**2)),
         dsa.sum(~dsa.isnan(diff_flat)),

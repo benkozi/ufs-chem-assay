@@ -35,6 +35,14 @@ _DEFAULTS = {"CMP_DATAONLY": "false", "nccmp_exclude": "", "nccmp_exclude_attr":
 _REQUIRED = ("LIST_FILES", "CNTL_DIR")
 _ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
 _SOURCE = re.compile(r"^\s*(?:source|\.)\s+(.+)$")
+# Shell blocks whose settings depend on the shell (a condition, a loop, a
+# function's call): a line opening or closing one, and a function header.
+_BLOCK_OPEN = re.compile(r"^\s*(?:if|case|for|while|until|select)\b")
+_BLOCK_CLOSE = re.compile(r"(?:^|[\s;])(?:fi|esac|done)\s*(?:#.*)?$")
+_FUNCTION = re.compile(
+    r"^\s*(?:function\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*\(\))?|[A-Za-z_][A-Za-z0-9_]*\s*\(\))\s*\{?\s*$"
+)
+_FUNCTION_CLOSE = re.compile(r"^\s*\}\s*$")
 # The only forms the weather model's tests use to source another test.
 _SOURCED_TEST = re.compile(r"(?:\$\{PATHRT\}/|\$PATHRT/)?tests/([A-Za-z0-9_.-]+)")
 _MAX_SOURCE_DEPTH = 8
@@ -85,7 +93,7 @@ def _statements(text: str) -> Iterator[str]:
     quoted value spans lines (valid bash, used by some tests' LIST_FILES)
     kept whole."""
     buffer = ""
-    for line in text.replace("\\\n", " ").splitlines():
+    for line in text.replace("\\\n", "").splitlines():
         if not buffer and _ASSIGNMENT.match(line) is None:
             yield line
             continue
@@ -105,9 +113,27 @@ def _assignments(
 ) -> dict[str, tuple[Path, str]]:
     """The last raw assignment of each of `names` in the shell file `path`,
     in execution order; with `follow` (the tests/ directory), a `source
-    tests/<name>` (or `"${PATHRT}"/tests/<name>`) is read where it stands."""
+    tests/<name>` (or `"${PATHRT}"/tests/<name>`) is read where it stands.
+    ValueError for one of `names` set inside a conditional, loop or
+    function: its value depends on the shell."""
     found: dict[str, tuple[Path, str]] = {}
+    watched = re.compile(
+        r"(?:^|[\s;()])(?:export\s+)?("
+        + "|".join(re.escape(name) for name in names)
+        + r")="
+    )
+    nesting = 0
     for statement in _statements(path.read_text()):
+        opens = _BLOCK_OPEN.match(statement) or _FUNCTION.match(statement)
+        closes = _BLOCK_CLOSE.search(statement) or _FUNCTION_CLOSE.match(statement)
+        if (nesting > 0 or opens) and (setting := watched.search(statement)):
+            raise ValueError(
+                f"{path}: {setting[1]} is set inside a conditional, loop or "
+                f"function (`{statement.strip()}`): its value depends on the shell"
+            )
+        nesting = max(0, nesting + bool(opens) - bool(closes))
+        if nesting > 0 or opens:
+            continue
         assignment = _ASSIGNMENT.match(statement)
         if assignment is not None:
             if assignment[1] in names:

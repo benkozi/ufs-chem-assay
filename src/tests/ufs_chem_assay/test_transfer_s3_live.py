@@ -23,7 +23,7 @@ from s3_sync import S3ListConfig, S3SyncConfig, ls, sync
 from s3_sync import logger as s3_logger
 from transfer.config import S3DestinationConfig
 from transfer.destinations import Payload
-from transfer.fetch import list_runs, read_manifest
+from transfer.fetch import list_runs, read_manifests
 from transfer.manifest import RunManifest, StoredManifest
 from transfer.s3 import S3Destination
 
@@ -90,7 +90,7 @@ def test_a_run_zip_goes_to_the_store_once_and_comes_back(
         ]
         (stored,) = list_runs(store, profile=None)
         assert stored.location == key
-        manifest = read_manifest(store, stored, profile=None)
+        manifest = read_manifests(store, [stored], profile=None)[stored.key]
         assert isinstance(manifest, StoredManifest)
         assert (manifest.digest, manifest.zip_key) == (_DIGEST, stored.key)
         assert manifest.members[0].path == f"{_NAME}/report.txt"

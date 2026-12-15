@@ -16,6 +16,7 @@ copy renamed into place)."""
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import os
 import re
@@ -176,15 +177,25 @@ def put(store: str, key: str, file: Path, *, profile: str | None) -> str:
             )
         )
         return location
-    target = Path(location)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_name(f".{name}.partial")
-    try:
-        shutil.copyfile(file, partial)
-        os.replace(partial, target)
-    finally:
-        partial.unlink(missing_ok=True)
+    atomic_copy(file, Path(location))
     return location
+
+
+def atomic_copy(source: Path, target: Path) -> None:
+    """`source` as `target` (with its metadata, shutil.copy2), copied
+    beside it under a scratch name of its own and renamed into place: a
+    reader sees the old file or the new, never part of one, and two copies
+    at once never share a scratch file. OSError propagates."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, scratch = tempfile.mkstemp(
+        dir=target.parent, prefix=f".{target.name}.", suffix=".partial"
+    )
+    os.close(fd)
+    try:
+        shutil.copy2(source, scratch)
+        os.replace(scratch, target)
+    finally:
+        Path(scratch).unlink(missing_ok=True)
 
 
 def get(store: str, key: str, target: Path, *, profile: str | None) -> None:
@@ -212,6 +223,32 @@ def get(store: str, key: str, target: Path, *, profile: str | None) -> None:
         os.replace(fetched, target)
 
 
+def get_matching(
+    store: str, under: str, pattern: str, target: Path, *, profile: str | None
+) -> None:
+    """Every file below <store>/<under> whose path under it matches
+    `pattern` (fnmatch, `*` crossing `/`, as aws's filters do), into
+    `target` at the same path: one `aws s3 sync` for an S3 store."""
+    if is_s3(store):
+        sync(
+            S3SyncConfig(
+                source=join(store, under),
+                destination=target,
+                exclude=["*"],
+                include=[pattern],
+                only_show_errors=True,
+                profile=profile,
+            )
+        )
+        return
+    source = Path(store) / under
+    for path in sorted(source.rglob("*")):
+        relative = path.relative_to(source)
+        if path.is_file() and fnmatch.fnmatchcase(relative.as_posix(), pattern):
+            (target / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target / relative)
+
+
 def shared_key(root_id: str) -> str:
     return f"{ROOTS_DIRNAME}/{root_id}"
 
@@ -223,18 +260,23 @@ def put_shared(
     replacing what is there; nothing there is ever deleted. Returns the
     prefix."""
     prefix = join(store, shared_key(root_id))
+    if not is_s3(store):
+        for path, under in files:
+            atomic_copy(path, Path(prefix) / under)
+        return prefix
+    if not files:
+        return prefix
     with tempfile.TemporaryDirectory() as staging:
         for path, under in files:
-            target = (Path(staging) if is_s3(store) else Path(prefix)) / under
+            target = Path(staging) / under
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
-        if is_s3(store) and files:
-            sync(
-                S3SyncConfig(
-                    source=Path(staging),
-                    destination=prefix,
-                    only_show_errors=True,
-                    profile=profile,
-                )
+        sync(
+            S3SyncConfig(
+                source=Path(staging),
+                destination=prefix,
+                only_show_errors=True,
+                profile=profile,
             )
+        )
     return prefix

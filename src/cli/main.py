@@ -28,7 +28,7 @@ wrong (cli/run_report.py).
 `ufs-chem-assay submit-tests --application NAME [--root-dir DIR]
 [--resubmit]`, `begin-tests --application NAME [--root-dir DIR]` and
 `evaluate-tests --application NAME [--root-dir DIR] [--test-run-id ULID]
-[--exit-status N] [--dry-run]`: the halves of an application's own test run
+[--exit-status N]`: the halves of an application's own test run
 that the rendered test stage calls — submit the test job as a new test run
 and record it in the run's directory (slurm), or start a run made in place
 (its directory and ledger); turn a finished run into a verdict and a
@@ -36,7 +36,7 @@ benchmark row (apptests.py). Each test run has its own directory under its
 graph run: runs/<run id>/tests/[<toolchain>/]<application>[/<build>]/<test
 run id>/. For ufs-weather-model, evaluate-tests also compares each kept
 run directory against rt.sh's baseline directory (wm-artifacts/<test>/);
---dry-run plans that comparison's upload without making it.
+the comparison reaches the output store with the run's `transfer`.
 
 `ufs-chem-assay fetch [--application NAME] [--suite-config SELECTOR]
 [--dry-run]`: stage the inputs the selected suites declare into the

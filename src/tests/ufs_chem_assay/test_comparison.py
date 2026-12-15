@@ -641,3 +641,110 @@ def test_datetime_variables_treat_matching_nat_as_equal() -> None:
     mismatched = _compare_variable("valid_time", da_diff, da, atol=0.0, rtol=0.0)
     assert not mismatched.passed
     assert mismatched.n_mismatched == 1
+
+
+def _da(values: np.ndarray, chunks: dict[str, int] | None = None) -> xr.DataArray:
+    da = xr.DataArray(values, dims=[f"d{i}" for i in range(values.ndim)])
+    return da if chunks is None else da.chunk(chunks)
+
+
+def test_unsigned_integers_never_wrap() -> None:
+    from comparison import _compare_variable
+
+    run, base = _da(np.array([1], np.uint8)), _da(np.array([2], np.uint8))
+    exact = _compare_variable("mask", run, base, atol=0.0, rtol=0.0, nan_equal=False)
+    assert exact.values_match is False
+    assert (exact.max_abs_diff, exact.diff_min) == (1.0, -1.0)
+    loose = _compare_variable("mask", run, base, atol=1.0, rtol=0.0, nan_equal=False)
+    assert loose.values_match is True
+
+
+def test_signed_integer_extremes_never_wrap_into_a_match() -> None:
+    from comparison import _compare_variable
+
+    run, base = _da(np.array([-128], np.int8)), _da(np.array([127], np.int8))
+    result = _compare_variable("flag", run, base, atol=1.0, rtol=0.0, nan_equal=False)
+    assert result.values_match is False
+    assert result.max_abs_diff == 255.0
+
+
+def test_large_integers_compare_exactly() -> None:
+    from comparison import _compare_variable
+
+    big = 2**53
+    run = _da(np.array([big + 1], np.int64))
+    base = _da(np.array([big], np.int64))
+    result = _compare_variable("id", run, base, atol=0.0, rtol=0.0, nan_equal=False)
+    assert result.values_match is False
+
+
+def test_a_float_against_an_integer_keeps_its_maximum_difference() -> None:
+    from comparison import _compare_variable
+
+    run = _da(np.array([np.nan, 1.0, 3.0], np.float32))
+    base = _da(np.array([0, 1, 1], np.int32))
+    result = _compare_variable("x", run, base, atol=0.0, rtol=0.0, nan_equal=False)
+    assert result.values_match is False
+    assert result.max_abs_diff == 2.0
+    assert result.n_mismatched == 2
+
+
+def test_matching_infinities_match_under_a_tolerance() -> None:
+    from comparison import _compare_variable
+
+    values = _da(np.array([np.inf, -np.inf, 1.0]))
+    result = _compare_variable(
+        "x",
+        values,
+        values,
+        atol=1e-6,
+        rtol=0.0,
+        nan_equal=False,
+        tolerance=(1e-6, 0.0),
+    )
+    assert result.values_match is True
+    assert result.within_tolerance is True
+
+
+def test_an_empty_variable_compares_as_identical() -> None:
+    from comparison import _compare_variable
+
+    empty = _da(np.zeros((0, 3, 4)))
+    result = _compare_variable(
+        "x", empty, empty, atol=0.0, rtol=0.0, nan_equal=False, tolerance=(1.0, 0.0)
+    )
+    assert result.passed
+    assert result.values_match is True
+    assert result.within_tolerance is True
+    assert (result.n_evaluated, result.n_mismatched, result.max_abs_diff) == (0, 0, 0.0)
+    assert result.rmse is None
+    assert result.diff_median is None
+
+
+def test_an_empty_variable_of_another_dtype_is_reported() -> None:
+    from comparison import _compare_variable
+
+    run, base = _da(np.zeros((0, 2), np.float32)), _da(np.zeros((0, 2), np.float64))
+    result = _compare_variable("x", run, base, atol=0.0, rtol=0.0, nan_equal=False)
+    assert result.values_match is True
+    assert result.data_match is False
+    assert result.detail == "dtype float32 != float64"
+
+
+def test_chunking_does_not_change_the_statistics() -> None:
+    from comparison import _compare_variable
+
+    values = np.arange(24.0).reshape(2, 3, 4)
+    shift = values + np.linspace(0, 1, 24).reshape(2, 3, 4)
+    whole = _compare_variable(
+        "x", _da(shift), _da(values), atol=0.0, rtol=0.0, nan_equal=False
+    )
+    chunked = _compare_variable(
+        "x",
+        _da(shift, {"d0": 1, "d1": 1}),
+        _da(values, {"d0": 1, "d1": 1}),
+        atol=0.0,
+        rtol=0.0,
+        nan_equal=False,
+    )
+    assert chunked == whole

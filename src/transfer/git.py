@@ -5,14 +5,13 @@ is checked after it, since the pull may be what brings the name in."""
 
 from __future__ import annotations
 
-import os
-import shutil
 import subprocess
 from typing import ClassVar
 
 from logs import get_logger
 from transfer.config import GitDestinationConfig
 from transfer.destinations import Delivered, DeliveryError, Destination, Payload
+from transfer.store import atomic_copy
 
 logger = get_logger("cli")
 
@@ -34,12 +33,22 @@ class GitDestination(Destination):
         return self._max_mb
 
     def _commands(self, name: str) -> list[list[str]]:
-        return [["add", "-f", "--", f"{name}.zip"], ["commit", "-m", name], ["push"]]
+        # The commit takes the payload alone, never what else is staged.
+        return [
+            ["add", "-f", "--", f"{name}.zip"],
+            ["commit", "-m", name, "--only", "--", f"{name}.zip"],
+            ["push"],
+        ]
 
     def _git(self, command: list[str], after: str = "") -> None:
         shown = " ".join(["git", *command])
         logger.info("transfer: git: %s", shown)
-        result = subprocess.run(["git", *command], cwd=self._dir, check=False)
+        try:
+            result = subprocess.run(["git", *command], cwd=self._dir, check=False)
+        except OSError as exc:  # no such directory, or no git
+            raise DeliveryError(
+                f"`{shown}` failed ({exc.strerror or exc}) in {self._dir}{after}"
+            ) from exc
         if result.returncode != 0:
             raise DeliveryError(
                 f"`{shown}` failed (exit {result.returncode}) in {self._dir}{after}"
@@ -68,12 +77,11 @@ class GitDestination(Destination):
 
     def deliver(self, payload: Payload) -> Delivered:
         target = self._dir / f"{payload.name}.zip"
-        partial = target.with_name(f".{target.name}.partial")
+        if not self._dir.is_dir():
+            raise DeliveryError(f"cannot write {target}: no such directory")
         try:
-            shutil.copyfile(payload.archive, partial)
-            os.replace(partial, target)
+            atomic_copy(payload.archive, target)
         except OSError as exc:
-            partial.unlink(missing_ok=True)
             raise DeliveryError(
                 f"cannot write {target}: {exc.strerror or exc}"
             ) from exc

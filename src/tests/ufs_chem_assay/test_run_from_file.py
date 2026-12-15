@@ -123,7 +123,8 @@ def test_the_effective_config_reruns_the_same_run(
     # The same run, but its own graph run: run mints a fresh id over the
     # file's.
     again = _effective(tmp_path)
-    assert again.pop("run_id") != first.pop("run_id")
+    again_id, first_id = again.pop("run_id"), first.pop("run_id")
+    assert again_id != first_id
     assert again == first
     assert _scripts(tmp_path) == scripts
     assert first["transfer"] == {

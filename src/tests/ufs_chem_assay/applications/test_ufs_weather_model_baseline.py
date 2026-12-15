@@ -206,6 +206,50 @@ def test_a_quoted_value_may_span_lines_without_backslashes(tmp_path: Path) -> No
     ]
 
 
+def test_a_continuation_joins_with_nothing_as_bash_does(tmp_path: Path) -> None:
+    test_file = 'CNTL_DIR=x\nLIST_FILES="atmf\\\n000.nc sfcf000.nc"\n'
+    definition = read_test_definition(
+        _checkout(tmp_path, test_file), "catchem_control", {}
+    )
+    assert definition.list_files == ["atmf000.nc", "sfcf000.nc"]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "if [[ $MACHINE_ID = ursa ]]; then\n  CMP_DATAONLY=true\nfi\n",
+        'if [[ $X = y ]]; then nccmp_exclude="-N"; fi\n',
+        'case $MACHINE_ID in\n  ursa) LIST_FILES="a.nc" ;;\nesac\n',
+        "for f in a b; do\n  export CNTL_DIR=$f\ndone\n",
+        "set_cntl() {\n  CNTL_DIR=other\n}\n",
+        "set_cntl ()\n{\n  CNTL_DIR=other\n}\n",
+        "function set_cntl {\n  CNTL_DIR=other\n}\n",
+    ],
+)
+def test_a_watched_setting_inside_a_block_is_refused(
+    tmp_path: Path, block: str
+) -> None:
+    checkout = _checkout(tmp_path, TEST_FILE + block)
+    with pytest.raises(ValueError, match="inside a conditional, loop or function"):
+        read_test_definition(checkout, "catchem_control", {})
+
+
+def test_other_settings_inside_blocks_are_ignored(tmp_path: Path) -> None:
+    test_file = TEST_FILE + (
+        "if [[ $MACHINE_ID = ursa ]]; then\n  TPN=192\nfi\n"
+        "if [[ $X = y ]]; then WLCLK=30; fi\n"
+        "helper() {\n  NPZ=64\n}\n"
+    )
+    # default_vars.sh's own functions set CNTL_DIR and LIST_FILES (as
+    # export_35d_run does); only its defaults are read from it.
+    defaults = DEFAULT_VARS + 'export_35d_run() {\n  CNTL_DIR=""\n  LIST_FILES=""\n}\n'
+    definition = read_test_definition(
+        _checkout(tmp_path, test_file, defaults), "catchem_control", {}
+    )
+    assert definition.cntl_dir == "catchem_control"
+    assert definition.cmp_dataonly is False
+
+
 def test_defaults_missing_from_default_vars_are_rt_shs(tmp_path: Path) -> None:
     definition = read_test_definition(
         _checkout(tmp_path, defaults="WLCLK=30\n"), "catchem_control", {}

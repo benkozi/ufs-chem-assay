@@ -122,6 +122,17 @@ def test_a_field_that_cannot_be_drawn_is_skipped_with_why(
         assert wm_field(ds, ds, variable) == why
 
 
+@pytest.mark.parametrize(
+    "baseline",
+    [np.array([["a", "b"], ["c", "d"]]), np.zeros((2, 2), "datetime64[ns]")],
+)
+def test_a_baseline_that_is_not_numeric_is_not_drawn(baseline: np.ndarray) -> None:
+    dims = ("grid_yt", "grid_xt")
+    run = xr.Dataset({"so2": (dims, np.zeros((2, 2)))})
+    base = xr.Dataset({"so2": (dims, baseline)})
+    assert wm_field(run, base, "so2") == "not numeric"
+
+
 def test_render_writes_a_png_for_both_kinds_and_skips_the_rest(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

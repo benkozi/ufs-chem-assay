@@ -181,7 +181,12 @@ extension starts with `nc` (`rt.sh`'s rule) and is otherwise byte-compared
 only, global attributes unless `CMP_DATAONLY`, the `--exclude=` / `-x` and
 `--globalex=` options of `nccmp_exclude` / `nccmp_exclude_attr`, NaN never
 equal to NaN; any other option is recorded, and parity is then not
-claimed). Format, dimensions, dtype and variable attributes do not decide
+claimed: `rt.sh`'s verdicts are not attached and a warning names the
+options). Values match when equal (integers exactly, never wrapping;
+matching infinities match), or, with a tolerance, within
+`atol + rtol * |baseline|` computed in float64 as nccmp does; the
+difference statistics are float64 too, and an empty variable compares
+as identical with no statistics. Format, dimensions, dtype and variable attributes do not decide
 it: they are reported as metadata changes (a `checksum` attribute only
 when the data is identical). Optional `atol` / `rtol` add a
 `within_tolerance` answer beside the zero-tolerance verdict, never instead
@@ -705,7 +710,9 @@ transfer:
 anywhere). It runs `git pull --ff-only` in the transfer repo first, so a
 repository that cannot be brought up to date gets no payload left in it,
 refuses a name already there, then writes the zip and runs `add -f`,
-`commit` and `push`.
+`commit --only` (the zip alone, never anything else staged) and `push`;
+a transfer directory that is not there, or no `git`, is that
+destination's failure, and the others still get the payload.
 
 **The output store** (`transfer.s3`; an `s3://bucket/prefix` or a local
 directory, the same store `upload-output` uses) gets the run's complete
@@ -722,7 +729,8 @@ key there with the digest means nothing is uploaded. A run whose files
 changed (a later stage, a rerun's logs) gets a second zip beside the
 first, which stays. What the runs on a root share goes as it is to
 `<store>/roots/<root id>/`: `root.yaml` and each tests root's
-`benchmarks.csv`, replaced there, never deleted. Beside each run zip goes
+`benchmarks.csv`, replaced there whole (a directory store's copies are
+renamed into place), never deleted. Beside each run zip goes
 its manifest, `runs/<graph run id>/<name>.<digest>.manifest.json`,
 uncompressed: the zip's `manifest.json` plus what is known only once the
 zip exists (the digest, the zip's key and size, and every member's path,
@@ -730,12 +738,15 @@ size and compressed size). It is uploaded just before its zip and only
 with it, so an unchanged run uploads nothing and a stored zip always has
 its manifest (zips stored before manifests existed have none).
 `<root>/root.yaml` holds
-the root's id (a ULID), platform, path and creation time; the first `run`
-(or `transfer`) on a root writes it, and each run's `graph.json` names the
+the root's id (a ULID), platform, path and creation time, readable by
+its owner only; the first `run` (or `transfer`) on a root writes it,
+whole and linked into place, so commands starting at once agree on one
+id, and each run's `graph.json` names the
 root by its `root_id`. An S3 store is reached with one TCP connection
 first (so a node without a route fails at once) and written with
 `aws s3 sync` (AWS CLI v2 on `PATH`, credentials from the CLI's own chain
-or `profile`); a dry run lists too, so it needs credentials. The harness
+or `profile`); a dry run makes the same connection first and lists too,
+so it needs a route and credentials. The harness
 never deletes anything in the store, and nothing under the old
 `s3://ufs-chem/assay-logs/`.
 
@@ -762,15 +773,18 @@ payload name (with or without `.zip`), the newest run (`--latest`, of
 graph run id, that fetches no zip (`--list`): each line is the run's
 newest zip and its manifest's one-line summary, e.g.
 `report ok; nodes 4 passed; tests 40 passed, 2 skipped; wm 5 of 6 compared identical`,
-or `no manifest` / `manifest unreadable: <why>` (not an error). Each
-manifest is one small download. The store is `--store`,
+or `no manifest` / `manifest unreadable: <why>` (not an error). Every
+run's manifest comes in one download (one `aws s3 sync` of
+`runs/*.manifest.json`), never a zip. The store is `--store`,
 else `--config-file`'s `outputs.store` (and its `transfer.s3.profile`),
 else `ASSAY_OUTPUT_STORE`. Each zip lands as `<dest>/<name>.zip`, the
 digest dropped (default `--dest` the current directory; `.transfers/` in
 the checkout is gitignored for this), downloaded into scratch beside it
 and renamed, so an interrupted fetch leaves nothing that looks complete;
 `--unzip` also extracts `<dest>/<name>/`, refusing any member outside it.
-An existing zip or directory is refused unless `--force`; a run the store
+An existing zip or directory (a link, even a broken one, included) is
+refused unless `--force`, which replaces it (a link is replaced, never
+followed); a run the store
 does not hold is an error that lists the newest runs there. `--dry-run`
 finds each run's zip and writes nothing. Credentials are the AWS CLI's own
 (`AWS_PROFILE=<profile>` for an SSO profile).
@@ -1075,7 +1089,10 @@ builds under the docker runtime.
   `RTPWD`), and the members and nccmp rules from the test's own file read
   statically (`LIST_FILES`, `CNTL_DIR`, `CMP_DATAONLY`, `nccmp_exclude`,
   `nccmp_exclude_attr`; a `source tests/<name>` is followed, `test_vars`
-  apply last, and a value that needs the shell is refused).
+  apply last, and a value that needs the shell is refused, as is one of
+  those set inside an `if`, `case`, loop or function, whose value
+  depends on the shell; a backslash-newline joins with nothing, as in
+  bash).
   `evaluate-tests` compares each test with a kept run directory
   (`keep_rundir`, not `skip_baseline`, `compile_only` or `create_baseline`
   without `against_staged_when_creating`) and writes
@@ -1522,7 +1539,9 @@ over, at their own runs' paths) and the tests roots, so a payload
 written by an older harness is read with today's report, and it says
 what `report --run <that run>` says on the root; every path those records
 hold is the remote root's, and each file is read by its name where the
-payload keeps it. Under each test run it adds what the run ran against
+payload keeps it (a log path that does not map inside the payload is not
+read at all). A zip with a member outside its one top directory (an
+absolute path or a `..`) is refused before anything is unpacked. Under each test run it adds what the run ran against
 (`ran: commit <7>, harness <7> (<version>), <build type>, <configure
 arguments>`: the checkouts are not at hand to look at). It has
 no sessions: a transfer carries no output roots, and the payload's own
@@ -1955,7 +1974,9 @@ A selected run stays, with one line saying why, when it is:
 
 The last kind is logged as a WARNING and makes the command exit 1, so a
 script notices evidence it was about to lose; a run kept because it is
-current or live does not. The store is `outputs.store` (`ASSAY_OUTPUT_STORE`),
+current or live does not, nor does one carried over by a run that stays
+for good (not selected, current or live): the store need not hold it,
+and is not asked. The store is `outputs.store` (`ASSAY_OUTPUT_STORE`),
 asked only when `transfer.s3.enabled` is true; otherwise, or to remove runs
 the store does not hold, pass `--unmirrored`.
 
@@ -1966,8 +1987,11 @@ only when given: `--working-state checkout|build` (repeatable) removes the
 checkouts (with their `deps/`) or build trees of the selected
 applications, toolchains and builds, narrowed by `--application`,
 `--toolchain` and `--build`; it is refused while the current graph has a
-running or unstarted node or any run is live. The next `run` clones and
-builds again.
+running or unstarted node, any run is live, or a run's ledger cannot be
+read (its liveness unknown), and for a checkout that is or holds the
+root's own state (`root.yaml`, `graph.json`, `runs/` or a tests root),
+whatever path to the root names it. The next `run` clones and builds
+again.
 
 ## Benchmarks
 

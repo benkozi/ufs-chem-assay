@@ -20,10 +20,11 @@ from pydantic import ValidationError
 
 from platforms import Platform
 from transfer import store
-from transfer.manifest import StoredManifest, manifest_key
+from transfer.manifest import MANIFEST_SUFFIX, StoredManifest, manifest_key
 from transfer.payload import PayloadName
 from transfer.s3 import why
 from transfer.store import StoredZip
+from zips import unsafe_member
 
 # How many names a missing payload's error offers.
 NEWEST_OFFERED = 5
@@ -81,29 +82,42 @@ def find_run(where: str, runs: list[StoredZip], wanted: PayloadName) -> StoredZi
     raise FetchError(f"no run zip of {wanted.name} under {under}{offered}")
 
 
-def read_manifest(
-    where: str, stored: StoredZip, *, profile: str | None
-) -> StoredManifest | str:
-    """The manifest beside the run zip `stored` (one small download, never
-    the zip), or why there is none to read: `no manifest` (a zip from before
-    manifests) or `manifest unreadable: <why>`."""
+def read_manifests(
+    where: str, runs: list[StoredZip], *, profile: str | None
+) -> dict[str, StoredManifest | str]:
+    """The manifest beside each run zip of `runs` (by its key), or why there
+    is none to read: `no manifest` (a zip from before manifests) or
+    `manifest unreadable: <why>`. Every manifest under <store>/runs/ comes
+    in one download (one `aws s3 sync`), never a zip."""
     with tempfile.TemporaryDirectory() as scratch:
-        target = Path(scratch) / "manifest.json"
         try:
-            store.get(where, manifest_key(stored.key), target, profile=profile)
-        except FileNotFoundError:
-            return "no manifest"
+            store.get_matching(
+                where, "runs", f"*{MANIFEST_SUFFIX}", Path(scratch), profile=profile
+            )
         except (OSError, subprocess.SubprocessError) as exc:
-            return f"manifest unreadable: {why(exc)}"
-        try:
-            return StoredManifest.model_validate_json(target.read_text())
-        except (ValidationError, ValueError) as exc:
-            first = str(exc).splitlines()[0]
-            return f"manifest unreadable: {first}"
+            said = f"manifest unreadable: {why(exc)}"
+            return {stored.key: said for stored in runs}
+        found: dict[str, StoredManifest | str] = {}
+        for stored in runs:
+            under = PurePosixPath(manifest_key(stored.key)).relative_to("runs")
+            path = Path(scratch) / under
+            found[stored.key] = (
+                _parsed_manifest(path) if path.is_file() else "no manifest"
+            )
+        return found
+
+
+def _parsed_manifest(path: Path) -> StoredManifest | str:
+    try:
+        return StoredManifest.model_validate_json(path.read_text())
+    except (ValidationError, ValueError) as exc:
+        first = str(exc).splitlines()[0]
+        return f"manifest unreadable: {first}"
 
 
 def _refuse_existing(path: Path, force: bool) -> None:
-    if path.exists() and not force:
+    # A link, even a broken one, is something there.
+    if (path.exists() or path.is_symlink()) and not force:
         raise FetchError(f"{path} exists: pass --force to replace it")
 
 
@@ -135,12 +149,13 @@ def fetch_run(
 
 
 def _members_under(archive: zipfile.ZipFile, top: str) -> None:
-    for member in archive.namelist():
-        parts = PurePosixPath(member).parts
-        if member.startswith("/") or not parts or parts[0] != top or ".." in parts:
-            raise FetchError(
-                f"{archive.filename}: member {member!r} is not under {top}/; not unzipped"
-            )
+    unsafe = unsafe_member(archive) or next(
+        (m for m in archive.namelist() if PurePosixPath(m).parts[0] != top), None
+    )
+    if unsafe is not None:
+        raise FetchError(
+            f"{archive.filename}: member {unsafe!r} is not under {top}/; not unzipped"
+        )
 
 
 def unzip_payload(archive: Path, *, force: bool = False) -> Path:
@@ -159,7 +174,13 @@ def unzip_payload(archive: Path, *, force: bool = False) -> Path:
         extracted = Path(scratch) / top
         if not extracted.is_dir():
             raise FetchError(f"{archive}: holds nothing under {top}/; not unzipped")
-        if target.exists():
-            shutil.rmtree(target)
-        os.replace(extracted, target)
+        try:
+            # A link or a file is replaced, never followed.
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+            elif target.is_dir():
+                shutil.rmtree(target)
+            os.replace(extracted, target)
+        except OSError as exc:
+            raise FetchError(f"cannot put {target} in place: {exc}") from exc
     return target
