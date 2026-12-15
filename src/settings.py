@@ -116,7 +116,7 @@ class Settings(BaseSettings):
         ),
     )
     slurm_poll_s: int = Field(
-        default=30,
+        default=15,
         gt=0,
         description=(
             "slurm runtime: seconds between squeue polls while a driver job is "

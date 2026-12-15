@@ -149,6 +149,25 @@ def test_source_stage_update_source_fast_forwards(tmp_path: Path) -> None:
         f"  git -C {clone} fetch origin",
     ]
     assert "submodule update --init --recursive" in script.text
+    # The submodules' remotes follow the checkout's .gitmodules before they
+    # are updated, so a submodule moved to a fork is fetched from the fork.
+    assert lines[start + 3 : start + 7] == [
+        f"  git -C {clone} checkout develop",
+        f"  git -C {clone} pull --ff-only origin develop",
+        f"  git -C {clone} submodule sync --recursive",
+        f"  git -C {clone} submodule update --init --recursive",
+    ]
+
+
+def test_source_stage_syncs_submodules_only_on_an_update(tmp_path: Path) -> None:
+    # a new clone takes its submodules' URLs from .gitmodules already, and an
+    # existing clone used as-is is not touched
+    no_pin: dict[str, object] = {}
+    pin: dict[str, object] = {"applications.cece.ref": _PIN}
+    for overrides in (no_pin, pin):
+        config = _ursa(tmp_path, overrides)
+        lines = render_stage(Stage.SOURCE, config, _CECE).text.splitlines()
+        assert not any("submodule sync" in line for line in lines)
 
 
 # A ref of forty hex characters is a commit: checked out detached, never
@@ -183,10 +202,11 @@ def test_source_stage_commit_ref_update_source_fetches_without_a_pull(
     lines = render_stage(Stage.SOURCE, config, _CECE).text.splitlines()
     clone = str(config.checkout_dir(_CECE))
     start = lines.index("else")
-    assert lines[start + 1 : start + 6] == [
+    assert lines[start + 1 : start + 7] == [
         f"  git -C {clone} remote set-url origin git@github.com:ufs-community/CECE.git",
         f"  git -C {clone} fetch origin",
         f"  git -C {clone} checkout --detach {_PIN}",
+        f"  git -C {clone} submodule sync --recursive",
         f"  git -C {clone} submodule update --init --recursive",
         "fi",
     ]
@@ -559,7 +579,7 @@ def test_harness_stage_exports_every_setting_and_runs_pytest(ursa: RunConfig) ->
         "export ASSAY_OUTPUT_STORE=s3://ufs-chem/assay-output",
         "export ASSAY_RUN_TIMEOUT_S=300",
         "export ASSAY_SLURM_QUEUE_WAIT_S=3600",
-        "export ASSAY_SLURM_POLL_S=30",  # the asynchronous wait's cadence
+        "export ASSAY_SLURM_POLL_S=15",  # the asynchronous wait's cadence
         "export ASSAY_DASK_NWORKERS=2",
         f"export ASSAY_CARTOPY_DATA_DIR={ursa.root_dir}/cartopy",  # the plots' map data
         f"export UV_CACHE_DIR={ursa.root_dir}/uv-cache",

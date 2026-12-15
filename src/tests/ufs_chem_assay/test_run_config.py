@@ -1038,14 +1038,14 @@ def test_override_reaches_a_session_overlay(tmp_path: Path) -> None:
 def test_slurm_poll_s_defaults_and_is_a_setting() -> None:
     from cli.run_config import SlurmSection
 
-    assert SlurmSection().poll_s == 30
-    assert Settings(platform=Platform.URSA).slurm_poll_s == 30
+    assert SlurmSection().poll_s == 15
+    assert Settings(platform=Platform.URSA).slurm_poll_s == 15
     assert Settings(platform=Platform.URSA, slurm_poll_s=5).slurm_poll_s == 5
     with pytest.raises(ValidationError):
         Settings(platform=Platform.URSA, slurm_poll_s=0)
     ursa = load_run_config(TEMPLATES_DIR / "ursa.yaml")
     assert ursa.slurm is not None
-    assert ursa.slurm.poll_s == 30
+    assert ursa.slurm.poll_s == 15
 
 
 def test_the_slurm_runtime_needs_a_slurm_section(tmp_path: Path) -> None:

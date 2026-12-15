@@ -243,7 +243,7 @@ uv run ufs-chem-assay report --session simple-maccity --write $RUN/report-$(date
 The harness stage returns within minutes: it logs to
 `$RUN/logs/05-harness-cece-simple-maccity-<timestamp>.log`, and
 `squeue -u $USER` shows the per-combo jobs (`ufs-chem-assay-<combo_id>`)
-queued together. `watch` polls `squeue` every `slurm.poll_s` seconds (30
+queued together. `watch` polls `squeue` every `slurm.poll_s` seconds (15
 as shipped; `--interval`), reports each session's jobs as `queued`,
 `running` and `done`, and once a session's jobs have all left the queue
 runs its `06-resume-*` script — the pytest session that evaluates every

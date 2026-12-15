@@ -84,4 +84,4 @@ slurm:
   qos: batch
   partition: u1-compute
   queue_wait_s: 3600
-  poll_s: 30
+  poll_s: 15

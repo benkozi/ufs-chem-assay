@@ -1572,7 +1572,9 @@ submodule update) and never pulls, and `update_source: true` moves an
 existing checkout to it with `git fetch` and the same checkout. An
 update is always from `git_url`: the checkout's remote is set to it
 before the fetch, so a `git_url` moved to a fork is followed in a
-checkout that was cloned from somewhere else. With
+checkout that was cloned from somewhere else, and `git submodule sync
+--recursive` runs before the submodule update, so a submodule whose URL
+in `.gitmodules` moved to a fork is fetched from the fork. With
 `update_source: false` an existing checkout is still left alone, but
 the stage fails when its `HEAD` is another commit and names both, so a
 run config that pins a commit never builds a different one. An
@@ -2061,7 +2063,7 @@ Harness-wide:
 | `ASSAY_SBATCH_ARGS`             | slurm runtime: sbatch options per driver job (`-A … -q … -p … -N 1 -n 1 -c …`) | empty |
 | `ASSAY_SRUN_ARGS`               | slurm runtime: options of the `srun` that launches the driver inside each job (the run config renders `--ntasks=<slurm.ntasks> <slurm.srun_args>`) | `--ntasks=1` |
 | `ASSAY_SLURM_QUEUE_WAIT_S`      | slurm runtime: seconds a driver job may wait in the queue before the harness cancels it (the run config's `slurm.queue_wait_s`) | `3600` |
-| `ASSAY_SLURM_POLL_S`            | slurm runtime: seconds between `squeue` polls while a driver job is queued or running (the run config's `slurm.poll_s`) | `30` |
+| `ASSAY_SLURM_POLL_S`            | slurm runtime: seconds between `squeue` polls while a driver job is queued or running (the run config's `slurm.poll_s`) | `15` |
 | `ASSAY_JOB_ENV`                 | slurm runtime: `NAME=VALUE` pairs exported inside each driver job; each name a shell variable name; values are written as given, so `$VAR` expands in the job | empty |
 | `ASSAY_RUN_TIMEOUT_S`           | caps the suite `timeout_s` when smaller        | `300`                            |
 | `ASSAY_LOG_LEVEL`               | runner log level (`DEBUG`, `INFO`, ...)        | `INFO`                           |

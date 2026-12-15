@@ -140,4 +140,4 @@ slurm:  # the account, QOS and partition of the compute build jobs and the test 
   qos: debug  # 30 min cap per job; compute builds take build_minutes, test jobs tests.minutes
   partition: u1-compute
   queue_wait_s: 3600  # queue allowance per test job before the harness cancels it
-  poll_s: 30
+  poll_s: 15

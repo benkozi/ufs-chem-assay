@@ -362,7 +362,9 @@ def source_lines(
     update is from git_url: the clone's remote is set to it first, because
     the checkout is the application's whatever the repository, and a clone
     made from another one (the upstream, before git_url moved to a fork)
-    would otherwise be updated from where it was cloned."""
+    would otherwise be updated from where it was cloned. For the same reason
+    an update syncs the submodules' remotes to the checkout's .gitmodules
+    before updating them."""
     clone = q(checkout)
     commit = section.commit
     fetch = [
@@ -374,6 +376,12 @@ def source_lines(
         if recurse_submodules
         else []
     )
+    # An existing clone keeps each submodule's remote from when it was first
+    # initialized: sync it to the checkout's .gitmodules, so a submodule moved
+    # to a fork is fetched from the fork.
+    sync = (
+        [f"  git -C {clone} submodule sync --recursive"] if recurse_submodules else []
+    )
     lines = [f"if [ ! -d {clone}/.git ]; then"]
     if commit is None:
         ref = q(section.ref)
@@ -383,6 +391,7 @@ def source_lines(
             *fetch,
             f"  git -C {clone} checkout {ref}",
             f"  git -C {clone} pull --ff-only origin {ref}",
+            *sync,
             *submodules,
         ]
         as_is: list[str] = []
@@ -391,7 +400,12 @@ def source_lines(
         # the branch a clone starts on.
         checkout_commit = [f"  git -C {clone} checkout --detach {commit}", *submodules]
         lines += [f"  git clone {q(section.git_url)} {clone}", *checkout_commit]
-        update = [*fetch, *checkout_commit]
+        update = [
+            *fetch,
+            f"  git -C {clone} checkout --detach {commit}",
+            *sync,
+            *submodules,
+        ]
         message = (
             "%s is at %s and the run config pins %s: set update_source: true "
             "to check the pin out, or move the checkout to it yourself\\n"

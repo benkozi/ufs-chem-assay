@@ -166,7 +166,7 @@ slurm:  # the account, QOS and partition of the test job
   qos: normal
   partition: batch
   queue_wait_s: 3600  # queue allowance for the test job before the harness cancels it
-  poll_s: 30
+  poll_s: 15
   extra_args: --clusters=c7  # Gaea is several clusters behind one scheduler: every job names its own
 uv:
   cache_dir:  # UV_CACHE_DIR; default <root_dir>/uv-cache

@@ -701,8 +701,9 @@ class ApplicationRunSection(StrictModel):
             "(with a commit for ref, the stage fails when HEAD is another "
             "commit). true: set the clone's remote to git_url, git fetch, "
             "checkout ref, pull --ff-only (a commit: checkout --detach, no "
-            "pull), then submodule update --init --recursive, so a git_url "
-            "moved to a fork is followed. Never destructive — a dirty or diverged clone makes "
+            "pull), then submodule sync and submodule update --init --recursive, "
+            "so a git_url, or a submodule's URL in .gitmodules, moved to a fork "
+            "is followed. Never destructive — a dirty or diverged clone makes "
             "git fail. A missing clone is always cloned with its submodules"
         ),
     )

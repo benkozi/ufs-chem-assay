@@ -233,7 +233,7 @@ class SlurmSection(StrictModel):
     )
 
     poll_s: int = Field(
-        default=30,
+        default=15,
         gt=0,
         description=(
             "ASSAY_SLURM_POLL_S: seconds between squeue polls while a driver job "
