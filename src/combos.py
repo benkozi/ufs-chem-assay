@@ -14,12 +14,11 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Callable
-from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
 import pandas as pd
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, InstanceOf
 from ulid import ULID
 
 from applications.base import DriverConfig
@@ -51,24 +50,30 @@ logger = get_logger("combos")
 ParameterRow = tuple[str, str, str, bool]
 
 
-@dataclass(frozen=True)
-class Dimension:
+class Dimension(StrictModel):
     """One swept dimension: where it attaches, what it sets, how it is
     named, and how to apply a value to a config. `group`/`key`/`index` are
     the adapter's attachment metadata (e.g. stream vs species entry), which
     its selector matching reads back."""
 
-    target: str  # attachment target label, e.g. "MACCITY", "co", "co-1"
-    field: str  # config field name, e.g. "mapalgo"
-    tag: str  # short tag used in combination names, e.g. "map"
-    apply: Callable[[DriverConfig, StrEnum], None]
-    group: str  # attachment group, e.g. "stream" or "species"
-    key: str  # attachment key, e.g. stream name or species name
-    index: int  # attachment index within the key (0 when not positional)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    target: str = Field(
+        description='The attachment target label, e.g. "MACCITY", "co", "co-1"'
+    )
+    field: str = Field(description='The config field it sets, e.g. "mapalgo"')
+    tag: str = Field(description='The short tag in combination names, e.g. "map"')
+    apply: Callable[[DriverConfig, StrEnum], None] = Field(
+        description="Sets one of the dimension's values on a generated config"
+    )
+    group: str = Field(description='The attachment group, e.g. "stream" or "species"')
+    key: str = Field(description="The attachment key, e.g. a stream or species name")
+    index: int = Field(
+        description="The attachment index within the key (0 when not positional)"
+    )
 
 
-@dataclass(frozen=True)
-class Combo:
+class Combo(StrictModel):
     """One point in the combination space: swept dimensions in canonical order
     plus a runtime id.
 
@@ -79,8 +84,14 @@ class Combo:
     joins use application + suite + name (or the parameter columns), not
     the id."""
 
-    values: tuple[tuple[Dimension, StrEnum], ...]
-    combo_id: str
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    values: tuple[tuple[Dimension, InstanceOf[StrEnum]], ...] = Field(
+        description="The swept dimensions in canonical order, each with its value"
+    )
+    combo_id: str = Field(
+        description="A ULID minted at enumeration: unique per combo per run, runtime-only"
+    )
 
     @property
     def name(self) -> str:

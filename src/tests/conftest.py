@@ -1,4 +1,3 @@
-import dataclasses
 import hashlib
 import os
 import shutil
@@ -531,7 +530,7 @@ def _reopen_root(
             key = (context.suite.name, combo.name)
             if key in recorded_ids:
                 claimed.add(key)
-                rebound.append(dataclasses.replace(combo, combo_id=recorded_ids[key]))
+                rebound.append(combo.model_copy(update={"combo_id": recorded_ids[key]}))
             else:
                 missing.append(f"{context.suite.name}/{combo.name}")
                 rebound.append(combo)

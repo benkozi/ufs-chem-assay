@@ -79,10 +79,17 @@ Don't grow the allowlist to make the test pass.
 
 ### 2. Pydantic models, not dataclasses
 
-- New structured data is a pydantic model, usually `models.base.StrictModel`,
-  which rejects unknown keys.
+- Structured data is a pydantic model, usually `models.base.StrictModel`,
+  which rejects unknown keys. **No `dataclasses`, anywhere in `src/`**, tests
+  included.
 - Every field has a description: `x: int = Field(description="...")`.
-- Frozen where nothing should change it.
+- Frozen where nothing should change it. Change a copy with
+  `model.model_copy(update={...})`, the pydantic counterpart of
+  `dataclasses.replace`.
+
+**Enforced twice:** by the `no-dataclasses` pre-commit hook on every commit,
+and by `src/tests/ufs_chem_assay/test_combos.py::test_no_dataclasses_anywhere_in_src`
+in the test suite.
 
 ### 3. Types
 

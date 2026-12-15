@@ -141,10 +141,10 @@ def _species_dimensions(
                     dimensions.append(
                         (
                             Dimension(
-                                target,
-                                field,
-                                tag,
-                                _apply_species_field(species, index, field),
+                                target=target,
+                                field=field,
+                                tag=tag,
+                                apply=_apply_species_field(species, index, field),
                                 group="species",
                                 key=species,
                                 index=index,
@@ -176,10 +176,10 @@ def _stream_dimensions(
                 dimensions.append(
                     (
                         Dimension(
-                            stream_sweep.name,
-                            field,
-                            tag,
-                            _apply_stream_field(stream_sweep.name, field),
+                            target=stream_sweep.name,
+                            field=field,
+                            tag=tag,
+                            apply=_apply_stream_field(stream_sweep.name, field),
                             group="stream",
                             key=stream_sweep.name,
                             index=0,
