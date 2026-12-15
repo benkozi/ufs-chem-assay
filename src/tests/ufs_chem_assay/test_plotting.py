@@ -556,7 +556,9 @@ def test_spatial_plot_survives_natural_earth_failing_at_draw_time(
             tmp_path / "a.png",
         )
     assert (tmp_path / "a.png").is_file()
-    assert Image.open(tmp_path / "a.png").size == (1200, 600)
+    with Image.open(tmp_path / "a.png") as image:
+        size = image.size
+    assert size == (1200, 600)
     messages = [r.getMessage() for r in caplog.records]
     assert any("a.png without map boundaries (boom)" in m for m in messages)
 

@@ -51,14 +51,6 @@ _CECE_SCRIPTS = [
     "06-resume-cece-gcafs-anthro.sh",
     "06-resume-cece-simple-maccity.sh",
 ]
-# What a plain `run` executes, in order (sessions in config order).
-_CECE_RUN_ORDER = [
-    "01-source-cece.sh",
-    "02-build-cece.sh",
-    "03-data-cece.sh",
-    "05-harness-cece-simple-maccity.sh",
-    "05-harness-cece-gcafs-anthro.sh",
-]
 # The local template: one nameless session, no resume.
 _LOCAL_SCRIPTS = [
     "01-source-cece.sh",

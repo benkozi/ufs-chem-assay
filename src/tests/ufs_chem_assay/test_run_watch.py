@@ -17,10 +17,9 @@ from cli.graph import NodeState, TaskGraph, read_graph, write_graph
 from cli.main import main
 from cli.sessions import current_layout
 from cli.stages import BUILD_OK_MARKER
-from logs import LOGGER_NAME
 from tests.ufs_chem_assay.run_configs import REMOVE, TEMPLATES_DIR, run_config_file
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{logs.LOGGER_NAME}.cli"
 
 
 def _daily(tmp_path: Path, stages: list[str]) -> Path:

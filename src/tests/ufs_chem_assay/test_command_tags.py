@@ -15,7 +15,6 @@ from cli.main import main
 from cli.shell import log_header, write_script
 from cli.stages import ShellScript
 from identity import harness_commit, harness_version
-from logs import LOGGER_NAME
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR
 
 _GAEA_C7 = TEMPLATES_DIR / "gaea-c7.yaml"
@@ -25,11 +24,11 @@ def _formatted(message: str, name: str = "cli") -> str:
     """A record as the harness's own handler renders it."""
     (handler,) = [
         h
-        for h in logging.getLogger(LOGGER_NAME).handlers
+        for h in logging.getLogger(logs.LOGGER_NAME).handlers
         if not isinstance(h, logging.FileHandler)
     ]
-    record = logging.getLogger(f"{LOGGER_NAME}.{name}").makeRecord(
-        f"{LOGGER_NAME}.{name}", logging.INFO, __file__, 1, message, (), None
+    record = logging.getLogger(f"{logs.LOGGER_NAME}.{name}").makeRecord(
+        f"{logs.LOGGER_NAME}.{name}", logging.INFO, __file__, 1, message, (), None
     )
     assert handler.filter(record)
     return handler.format(record)
