@@ -84,7 +84,7 @@ APPLICATION_BASE_CONVENTIONS = ApplicationBaseConventions()
 
 
 if TYPE_CHECKING:
-    from combos import Combo, Dimension, ParameterRow
+    import combos
     from models.suite_config import SuiteConfig
 
 
@@ -1087,21 +1087,21 @@ class Application(ABC):
     @abstractmethod
     def dimensions(
         self, sweep: SweepBase, base_config: DriverConfig
-    ) -> list[tuple[Dimension, tuple[StrEnum, ...]]]:
+    ) -> list[tuple[combos.Dimension, tuple[StrEnum, ...]]]:
         """The sweep's dimensions with their value lists, validated against
         the base config (unknown targets fail here, before any run)."""
 
     @abstractmethod
     def build_config(
-        self, combo: Combo, output_directory: str, config_path: Path
+        self, combo: combos.Combo, output_directory: str, config_path: Path
     ) -> DriverConfig:
         """A fresh base config with the combo's values applied and every
         output (files, logs) pointed into the combo's own directory."""
 
     @abstractmethod
     def effective_parameters(
-        self, combo: Combo, config: DriverConfig
-    ) -> list[ParameterRow]:
+        self, combo: combos.Combo, config: DriverConfig
+    ) -> list[combos.ParameterRow]:
         """(target, field, value, swept) for every sweepable dimension of the
         combo, read from its generated config — the combos.csv rows."""
 
@@ -1123,7 +1123,9 @@ class Application(ABC):
     # -- baseline selectors (comparison.py) -----------------------------------
 
     @abstractmethod
-    def selector_matches(self, selector: SweepSelectorBase, combo: Combo) -> bool:
+    def selector_matches(
+        self, selector: SweepSelectorBase, combo: combos.Combo
+    ) -> bool:
         """Whether a baseline entry's sweep selector matches the combo."""
 
     # -- CLI stage bodies (cli/stages.py) -------------------------------------
