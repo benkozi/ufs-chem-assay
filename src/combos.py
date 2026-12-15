@@ -21,7 +21,7 @@ import pandas as pd
 from pydantic import ConfigDict, Field, InstanceOf
 from ulid import ULID
 
-from applications.base import DriverConfig
+from applications.driver_config import DriverConfig
 from logs import get_logger
 from models.base import StrictModel
 

@@ -21,12 +21,12 @@ from pydantic import ConfigDict, Field, model_validator
 
 from applications.base import (
     Application,
-    DriverConfig,
     NoDriverSuite,
     Stage,
     SweepBase,
     SweepSelectorBase,
 )
+from applications.driver_config import DriverConfig
 from combos import Combo, Dimension, ParameterRow
 from models.base import StrictModel
 from models.suite_config import SuiteConfig

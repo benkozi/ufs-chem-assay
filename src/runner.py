@@ -23,7 +23,8 @@ from pathlib import Path, PurePosixPath
 from jinja2 import Environment, StrictUndefined
 from pydantic import BaseModel, ConfigDict, Field, InstanceOf
 
-from applications.base import Application, ApplicationSettings, DriverConfig
+from applications.base import Application, ApplicationSettings
+from applications.driver_config import DriverConfig
 from benchmarks import SlurmAccounting
 from combos import Combo
 from identity import IDENTITY_CONVENTIONS

@@ -32,6 +32,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from applications.driver_config import DriverConfig
 from models.base import StrictModel
 from platforms import ModuleInit, Runtime
 from settings import SETTINGS_CONVENTIONS, parse_env_pairs
@@ -288,21 +289,6 @@ class ApplicationSettings(BaseSettings):
                 "git checkout"
             )
         return sha
-
-
-class DriverConfig(StrictModel, ABC):
-    """The driver's configuration file as a strict pydantic model. Every
-    generated config is built as an instance and written only via to_yaml,
-    so the driver never receives anything that did not pass validation."""
-
-    @classmethod
-    @abstractmethod
-    def from_yaml(cls, path: Path) -> Self:
-        """Parse and validate the driver's YAML at path."""
-
-    @abstractmethod
-    def to_yaml(self, path: Path) -> None:
-        """Write the validated config as the driver's YAML at path."""
 
 
 class SweepBase(StrictModel):

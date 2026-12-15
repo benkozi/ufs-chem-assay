@@ -8,7 +8,7 @@ from typing import Self
 import yaml
 from pydantic import Field
 
-from applications.base import DriverConfig
+from applications.driver_config import DriverConfig
 from models.base import StrictModel
 from models.strict_yaml import StrictBoolLoader
 

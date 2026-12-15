@@ -9,12 +9,12 @@ from pathlib import Path, PurePosixPath
 from applications.base import (
     Application,
     ApplicationRunSection,
-    DriverConfig,
     RunConfigView,
     Stage,
     SweepBase,
     SweepSelectorBase,
 )
+from applications.driver_config import DriverConfig
 from applications.monetio import assertions, cli, combos, suite
 from applications.monetio.config import KwargValue, MonetioConfig, ScalarKwarg
 from applications.monetio.settings import MonetioSettings

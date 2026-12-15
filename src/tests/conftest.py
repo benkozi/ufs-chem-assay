@@ -13,7 +13,8 @@ from pydantic import BaseModel, ConfigDict, InstanceOf, ValidationError
 from ulid import ULID
 
 from analysis import RunContext, concatenate_stats_csvs
-from applications.base import Application, ApplicationSettings, DriverConfig
+from applications.base import Application, ApplicationSettings
+from applications.driver_config import DriverConfig
 from baselines import StagedBaseline, SuiteInput, ensure_baselines, publish_session
 from baselines.plan import read_run
 from benchmarks import (
