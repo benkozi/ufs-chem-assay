@@ -127,7 +127,7 @@ class WmComparisonSection(StrictModel):
         description="symlog: the linear core is max |diff| / 10**plot_decades",
     )
     plot_max_variables: int = Field(
-        default=10,
+        default=20,
         ge=1,
         description="Plots per member at most, the largest max_abs_diff first",
     )

@@ -478,10 +478,12 @@ def test_the_comparison_section_defaults() -> None:
     assert not section.against_staged_when_creating
     assert section.report_top_variables == 5
     assert section.plot == "off"
+    # 20: catchem_control has 15 differing tracers, and at 10 the largest
+    # absolute differences (dust, PM) crowded out DMS and MSA
     assert (section.plot_atol, section.plot_rtol, section.plot_max_variables) == (
         0.0,
         0.0,
-        10,
+        20,
     )
     run_section = UfsWeatherModelRunSection(
         git_url="https://github.com/benkozi/ufs-weather-model.git",

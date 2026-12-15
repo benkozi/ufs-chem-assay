@@ -1091,8 +1091,8 @@ builds under the docker runtime.
   metadata changes, and a skip or error with its reason; a member where
   the harness and `rt.sh` disagree is a `tests-parity` issue. With
   `comparison.plot: differing`, each differing variable over
-  `plot_atol + plot_rtol * baseline_abs_max` (at most `plot_max_variables`
-  per member, largest difference first) gets a bias map in
+  `plot_atol + plot_rtol * baseline_abs_max` (at most `plot_max_variables`,
+  20 by default, per member, largest difference first) gets a bias map in
   `<test run dir>/wm-plots/<test>/<member, / as __>__<variable>.png`: the
   first time and lowest model level, on `lon`/`lat` for write-component
   files and on the index axes for restart tiles; anything else is logged

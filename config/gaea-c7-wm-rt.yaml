@@ -57,7 +57,7 @@ applications:
       plot_rtol: 0.0
       plot_scale: symlog  # or linear; symmetric at the exact max |diff| either way
       plot_decades: 4  # symlog: the linear core is max |diff| / 10**plot_decades
-      plot_max_variables: 10  # per member, largest difference first
+      plot_max_variables: 20  # per member, largest difference first
     # Sweepable variants (uncomment to run both sequentially via --build all):
     # builds:
     #   threaded:
