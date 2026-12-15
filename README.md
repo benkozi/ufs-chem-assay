@@ -1643,7 +1643,10 @@ checkout's `.uv/`, for the assay alone; see [ops/](ops/README.md). Reading a
 transfer on another machine (what the run did, why something failed, what
 changed since the last one) is written down as an Agent Skill, for people
 and coding agents alike:
-[.agents/skills/read-assay-transfer/](.agents/skills/read-assay-transfer/SKILL.md). The gcafs-anthro
+[.agents/skills/read-assay-transfer/](.agents/skills/read-assay-transfer/SKILL.md). How a
+weather-model run differs from its baseline (sizing, maps, causes, and a
+write-up) is a second one:
+[.agents/skills/analyze-wm-comparison/](.agents/skills/analyze-wm-comparison/SKILL.md). The gcafs-anthro
 configuration is the `gcafs-anthro` session of `config/ursa.yaml` (an
 overlay with the suite, a raised timeout cap, and one task on one bound
 core with the single-thread exports and `--mem=0`; its inputs' Ursa
