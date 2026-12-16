@@ -355,6 +355,21 @@ class TestUrsaKokkosAndSessions:
         builds = toolchain_configs(config, ["oneapi"])
         sessions = selected_sessions(config, ["simple-maccity"])
 
+        previous = TaskGraph(
+            run_id="RUN-H",
+            created_at=datetime(2026, 12, 14, tzinfo=UTC),
+            nodes={
+                "05-harness-cece-oneapi-simple-maccity": _sample_node(
+                    "05-harness-cece-oneapi-simple-maccity",
+                    role=NodeRole.HARNESS,
+                    stage=Stage.HARNESS,
+                    state=NodeState.PASSED,
+                    run_id="RUN-H",
+                ).model_copy(
+                    update={"toolchain": "oneapi", "session": "simple-maccity"}
+                )
+            },
+        )
         graph = build_task_graph(
             config,
             builds,
@@ -365,10 +380,79 @@ class TestUrsaKokkosAndSessions:
             tmp_path / "scripts",
             run_id="RUN-R",
             dry_run=False,
+            previous=previous,
         )
 
         assert list(graph.nodes) == ["06-resume-cece-oneapi-simple-maccity"]
-        assert graph.nodes["06-resume-cece-oneapi-simple-maccity"].needs == []
+        resume = graph.nodes["06-resume-cece-oneapi-simple-maccity"]
+        assert resume.needs == []
+        # The session it resumes is the carried harness node's, under that
+        # node's graph run: the resume line and the node both name it.
+        earlier = (
+            tmp_path
+            / "runs"
+            / "RUN-H"
+            / "sessions"
+            / "oneapi"
+            / "cece"
+            / "simple-maccity"
+        )
+        assert resume.session_root == earlier
+        assert resume.run_id == "RUN-R"
+        script = (tmp_path / "scripts" / resume.script).read_text()
+        assert f"--combo-output-root={earlier}" in script
+        assert "RUN-R" not in script
+
+    def test_resume_only_needs_an_earlier_harness_node(self, tmp_path: Path) -> None:
+        cfg_file = run_config_file(
+            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
+        )
+        config = load_run_config(cfg_file)
+        with pytest.raises(ValueError, match=r"05-harness-cece-oneapi-simple-maccity"):
+            build_task_graph(
+                config,
+                toolchain_configs(config, ["oneapi"]),
+                selected_applications(config, ["cece"]),
+                selected_sessions(config, ["simple-maccity"]),
+                [Stage.RESUME],
+                None,
+                tmp_path / "scripts",
+                run_id="RUN-R",
+                dry_run=False,
+            )
+
+    def test_harness_and_resume_nodes_record_the_session_root(
+        self, tmp_path: Path
+    ) -> None:
+        cfg_file = run_config_file(
+            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
+        )
+        config = load_run_config(cfg_file)
+        graph = build_task_graph(
+            config,
+            toolchain_configs(config, ["oneapi"]),
+            selected_applications(config, ["cece"]),
+            selected_sessions(config, ["simple-maccity"]),
+            [Stage.HARNESS],
+            None,
+            tmp_path / "scripts",
+            run_id="RUN-H",
+            dry_run=False,
+        )
+        root = (
+            tmp_path
+            / "runs"
+            / "RUN-H"
+            / "sessions"
+            / "oneapi"
+            / "cece"
+            / "simple-maccity"
+        )
+        for node in graph.nodes.values():
+            assert node.session_root == root
+            text = (tmp_path / "scripts" / node.script).read_text()
+            assert f"--combo-output-root={root}" in text
+            assert "--combo-clean-root" not in text
 
     def test_build_variants_compute_and_login(self, tmp_path: Path) -> None:
         cfg_file = run_config_file(

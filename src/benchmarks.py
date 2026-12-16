@@ -68,6 +68,46 @@ class BenchmarkConventions(StrictModel):
         description="Multipliers to KiB of the suffix `sacct` puts on MaxRSS",
     )
 
+    added_columns: dict[str, tuple[tuple[str, ...], ...]] = Field(
+        {
+            "BenchmarkRow": (("build_type",),),
+            "TestBenchmarkRow": (("build",), ("failed_tests",), ("graph_run_id",)),
+        },
+        description=(
+            "Columns added after files were already written, per kind of file: a file "
+            "without them still reads (the cells are null). A driver rows' file — an "
+            "old output root, a published baseline's row — is never appended to (the "
+            "committed files were migrated); a test rows' file — a tests root, "
+            "evaluated once per run — is rewritten with the current header on its next"
+            " append (migrated_on_append), since a tests root outlives harness "
+            "updates. Each model's additions are in the order they were made, one "
+            "tuple per change: a file is as old as the first change it lacks, and "
+            "lacks every later one too."
+        ),
+    )
+    migrated_on_append: frozenset[str] = Field(
+        frozenset({"TestBenchmarkRow"}),
+        description=(
+            "The kinds of file rewritten with the current header on their next append "
+            "(a tests root outlives harness updates)"
+        ),
+    )
+
+    @property
+    def benchmark_columns(self) -> list[str]:
+        """The driver benchmark file's columns, in order"""
+        return list(BenchmarkRow.model_fields)
+
+    @property
+    def test_benchmark_columns(self) -> list[str]:
+        """The test benchmark file's columns, in order"""
+        return list(TestBenchmarkRow.model_fields)
+
+    @property
+    def kinds(self) -> dict[type[StrictModel], str]:
+        """What a header error calls each model's columns"""
+        return {BenchmarkRow: "benchmark", TestBenchmarkRow: "test benchmark"}
+
 
 BENCHMARK_CONVENTIONS = BenchmarkConventions()
 
@@ -329,24 +369,6 @@ class BenchmarkRow(StrictModel):
     )
 
 
-BENCHMARK_COLUMNS = list(BenchmarkRow.model_fields)
-
-# Columns added after files were already written, per kind of file: a file
-# without them still reads (the cells are null). A driver rows' file — an old
-# output root, a published baseline's row — is never appended to (the
-# committed files were migrated); a test rows' file — a tests root, evaluated
-# once per run — is rewritten with the current header on its next append
-# (_MIGRATED_ON_APPEND), since a tests root outlives harness updates.
-# Each model's additions are in the order they were made, one tuple per
-# change: a file is as old as the first change it lacks, and lacks every
-# later one too.
-_ADDED_COLUMNS: dict[str, tuple[tuple[str, ...], ...]] = {
-    "BenchmarkRow": (("build_type",),),
-    "TestBenchmarkRow": (("build",), ("failed_tests",)),
-}
-_MIGRATED_ON_APPEND = frozenset({"TestBenchmarkRow"})
-
-
 class TestBenchmarkRow(StrictModel):
     """One run of an application's own test suite — the whole run is the
     benchmarked unit (the junit report under the tests root has the
@@ -356,6 +378,13 @@ class TestBenchmarkRow(StrictModel):
 
     recorded_at: datetime = Field(description="When the run was evaluated (UTC, aware)")
     run_id: str = Field(description="The test run's ULID (the test ledger's)")
+    graph_run_id: str | None = Field(
+        description=(
+            "The graph run the test run belongs to (its directory is "
+            "runs/<graph_run_id>/tests/…/<run_id>/); null in rows from before "
+            "the column"
+        )
+    )
     application: str = Field(description="Registry name of the application")
     toolchain: str | None = Field(
         description="The run config's toolchain the build used; null without one"
@@ -423,19 +452,14 @@ class TestBenchmarkRow(StrictModel):
         )
     )
     tests_root: Path = Field(
-        description="The tests root the run's output and junit report are under"
+        description=(
+            "The tests root whose benchmarks.csv holds the row (the run's own "
+            "files are in its test run directory)"
+        )
     )
 
 
-TEST_BENCHMARK_COLUMNS = list(TestBenchmarkRow.model_fields)
-
 RowT = TypeVar("RowT", BenchmarkRow, TestBenchmarkRow)
-
-# What a header error calls each model's columns.
-_KINDS: dict[type[StrictModel], str] = {
-    BenchmarkRow: "benchmark",
-    TestBenchmarkRow: "test benchmark",
-}
 
 
 def _cells(row: StrictModel) -> list[str]:
@@ -456,7 +480,9 @@ def _write_csv(
 def write_benchmarks_csv(rows: Sequence[BenchmarkRow], path: Path) -> pd.DataFrame:
     """Write rows as a CSV with the model's columns (an empty list writes the
     header alone); None cells are empty. Returns the frame written."""
-    frame = pd.DataFrame([_cells(row) for row in rows], columns=BENCHMARK_COLUMNS)
+    frame = pd.DataFrame(
+        [_cells(row) for row in rows], columns=BENCHMARK_CONVENTIONS.benchmark_columns
+    )
     _write_csv(BenchmarkRow, rows, path)
     logger.info("wrote %s benchmark row(s) to %s", len(rows), path)
     return frame
@@ -466,7 +492,7 @@ def _older_headers(model: type[StrictModel]) -> list[list[str]]:
     """The headers files of this model were written with before its columns
     grew: the model's columns less each change and every change after it,
     oldest first."""
-    changes = _ADDED_COLUMNS.get(model.__name__, ())
+    changes = BENCHMARK_CONVENTIONS.added_columns.get(model.__name__, ())
     return [
         [
             name
@@ -488,7 +514,7 @@ def _read_csv(model: type[RowT], path: Path, *, legacy: bool = False) -> list[Ro
         header = next(reader, [])
         if header != columns and not (legacy and header in _older_headers(model)):
             raise ValueError(
-                f"{path}: header {header} is not the {_KINDS[model]} columns "
+                f"{path}: header {header} is not the {BENCHMARK_CONVENTIONS.kinds[model]} columns "
                 f"{columns}; a schema change edits the file deliberately"
             )
         return [
@@ -549,10 +575,18 @@ def _append_locked(
     rows = list(first_of.values())
     if not repo_csv.is_file() or repo_csv.stat().st_size == 0:
         _write_csv(model, rows, repo_csv)
-        logger.info("wrote %s %s row(s) to %s", len(rows), _KINDS[model], repo_csv)
+        logger.info(
+            "wrote %s %s row(s) to %s",
+            len(rows),
+            BENCHMARK_CONVENTIONS.kinds[model],
+            repo_csv,
+        )
         return AppendResult(appended=len(rows), skipped=offered - len(rows))
     header = _header(repo_csv)
-    if model.__name__ in _MIGRATED_ON_APPEND and header in _older_headers(model):
+    if (
+        model.__name__ in BENCHMARK_CONVENTIONS.migrated_on_append
+        and header in _older_headers(model)
+    ):
         rows_before = _read_csv(model, repo_csv, legacy=True)
         _write_csv(model, rows_before, repo_csv)
         added = [name for name in model.model_fields if name not in header]

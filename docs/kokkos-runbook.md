@@ -61,8 +61,9 @@ cd $ROOT/ufs-chem-assay
 KOKKOS=(--config-file=config/ursa-kokkos.yaml --application all --toolchain all
         --stage source --stage build --stage test)
 uv run ufs-chem-assay run "${KOKKOS[@]}" --dry-run
-ls $ROOT/scripts/
-less $ROOT/scripts/02-build-cece-oneapi.sh $ROOT/scripts/04-test-cece-gnu.sbatch
+RUN=$(ls -d $ROOT/runs/* | tail -1)   # the newest run (ULIDs sort by time)
+ls $RUN/scripts/
+less $RUN/scripts/02-build-cece-oneapi.sh $RUN/scripts/04-test-cece-gnu.sbatch
 ```
 
 A dry run writes every script of every toolchain and executes nothing.
@@ -114,8 +115,10 @@ packages found for the smoke project.
 The test stage **submits and returns**: one job per application, `ctest`
 directly on a compute node (each MPI test launches its own ranks: an
 `srun` step under the `gnu` toolchain, an `mpiexec` fork under `oneapi` —
-the toolchain's `mpi_launcher`). The job is recorded in
-`$ROOT/<toolchain>/tests/<application>/tests.yaml`. `watch --only tests`
+the toolchain's `mpi_launcher`). Each test run has its own directory
+under the graph run that started it,
+`$ROOT/runs/<run id>/tests/<toolchain>/<application>/<test run id>/`, and
+the job is recorded there in `tests.yaml`. `watch --only tests`
 polls the queue and evaluates each job when it leaves it:
 
 ```
@@ -126,13 +129,13 @@ tests kokkos-smoke/gnu: evaluated (exit 0), 1 passed / 0 failed / 0 skipped
 `report --only tests` prints the same from the files, any time later;
 for a failed run it names the failed tests and tails the job's output.
 The job's files are `tests-<job id>.out` and `tests-<job id>.xml` (the
-junit report) in the tests root.
+junit report) in the test run's directory; `report` names it.
 
 To submit a test job again after a fix, run its stage again
 (`--stage test`); a job still in the queue is refused, and
 
 ```bash
-uv run ufs-chem-assay cancel --tests-root $ROOT/gnu/tests/cece
+uv run ufs-chem-assay cancel --test-run $ROOT/runs/<run id>/tests/gnu/cece/<test run id>
 uv run ufs-chem-assay submit-tests --root-dir $ROOT --application cece --toolchain gnu --resubmit
 ```
 
@@ -170,7 +173,7 @@ cmake --build $ROOT/oneapi/CECE/build --target all --parallel 8
 
 # the tests (the rendered job script; or, inside an allocation with the
 # modules loaded: cd $ROOT/oneapi/CECE && ctest --test-dir build --output-on-failure)
-sbatch $ROOT/scripts/04-test-cece-oneapi.sbatch
+sbatch $RUN/scripts/04-test-cece-oneapi.sbatch
 ```
 
 A job submitted with `sbatch` by hand is not recorded in `tests.yaml`,
@@ -242,7 +245,7 @@ git -C $ROOT/ufs-chem-assay diff -- src/tests/config/cece/tests-benchmarks.csv
 The rows are appended to the committed per-application file; review the
 diff and commit it. From a transfer (`ufs-chem-assay transfer`'s zip, or
 the directory it unzips to), `record-benchmarks --transfer <payload>` does
-this for every tests root it holds, on the laptop (see `ops/README.md`).
+this for every evaluated test run it holds, on the laptop (see `ops/README.md`).
 
 ## 8. Gaea C7
 
@@ -290,8 +293,8 @@ build on C7, count the `YAML::` symbols the environment's ESMF exports
 For the everyday loop, a personal run config extending
 `config/gaea-c7.yaml` names the root, the selection and the transfer
 directory; `ops/assay-run.sh <run config>` runs it and then `watch`, with a
-transcript in `<root>/logs`, and `ops/assay-transfer.sh <run config>`
-sends the root's logs, records and report to the transfer repo
+transcript in `<root>/runs/<run id>/logs`, and `ops/assay-transfer.sh <run config>`
+sends the current graph run's logs, records and report to the transfer repo
 (`ops/assay` keeps uv's cache and Pythons in the checkout's `.uv/`; see
 `ops/README.md` and `ops/c7-runbook.md`).
 The same steps by hand:

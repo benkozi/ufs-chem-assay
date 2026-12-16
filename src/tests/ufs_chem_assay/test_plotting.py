@@ -18,9 +18,7 @@ from pytest_mock import MockerFixture
 from applications.registry import load_suite
 from models.suite_config import BiasColorScale, ColorScale, Plotting
 from plotting import (
-    BIAS_PLOTS_DIRNAME,
-    PLOTS_DIRNAME,
-    ZERO_COLOR,
+    PLOT_CONVENTIONS,
     VariableScale,
     derive_bias_scales,
     derive_scales,
@@ -208,7 +206,9 @@ def test_render_spatial_plot_log_masks_zeros_and_marks_the_title(
     data = mesh.call_args.args[3]
     assert np.ma.is_masked(data)
     assert int(np.ma.count_masked(data)) == 8  # the zeros, transparent …
-    assert face.call_args.args[1] == ZERO_COLOR  # … over a grey axes face
+    assert (
+        face.call_args.args[1] == PLOT_CONVENTIONS.zero_color
+    )  # … over a grey axes face
     assert title.call_args.args[1].endswith("[log]")
 
 
@@ -556,7 +556,9 @@ def test_spatial_plot_survives_natural_earth_failing_at_draw_time(
             tmp_path / "a.png",
         )
     assert (tmp_path / "a.png").is_file()
-    assert Image.open(tmp_path / "a.png").size == (1200, 600)
+    with Image.open(tmp_path / "a.png") as image:
+        size = image.size
+    assert size == (1200, 600)
     messages = [r.getMessage() for r in caplog.records]
     assert any("a.png without map boundaries (boom)" in m for m in messages)
 
@@ -629,14 +631,14 @@ def test_combo_plots_skip_without_files_or_scale(
     empty = tmp_path / "empty"
     empty.mkdir()
     render_combo_plots(empty, {}, gif_enabled=True)
-    assert not (empty / PLOTS_DIRNAME).exists()
+    assert not (empty / PLOT_CONVENTIONS.plots_dirname).exists()
     combo = tmp_path / "combo"
     combo.mkdir()
     _write_nc(combo / "cece_20100101_010000.nc", np.ones((1, 4, 5)), hour=1)
     with caplog.at_level(logging.WARNING):
         render_combo_plots(combo, {}, gif_enabled=True)  # no scale for co
     assert any("no scale for variable co" in r.getMessage() for r in caplog.records)
-    assert not list((combo / PLOTS_DIRNAME).glob("*.png"))
+    assert not list((combo / PLOT_CONVENTIONS.plots_dirname).glob("*.png"))
 
 
 def test_combo_plots_log_render_and_gif_failures(
@@ -676,7 +678,7 @@ def test_bias_plots_skip_fallbacks_and_log_failures(
     realization.mkdir()
     baseline.mkdir()
     render_combo_bias_plots(realization, baseline, {})  # no common files
-    assert not (realization / BIAS_PLOTS_DIRNAME).exists()
+    assert not (realization / PLOT_CONVENTIONS.bias_plots_dirname).exists()
     _write_pair(realization, baseline, 0.5, hour=1)
     with caplog.at_level(logging.WARNING):
         render_combo_bias_plots(realization, baseline, {})  # no bias scale

@@ -6,26 +6,46 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from pydantic import ConfigDict, Field
+
 from applications.cece.config import CeceConfig
 from assertions import render_filename_pattern
 from logs import get_logger
+from models.base import StrictModel
+
+
+class CeceAssertionConventions(StrictModel):
+    """The CECE driver's output layout and the attributes a comparison skips."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    standard_dimensions: tuple[str, ...] = Field(
+        ("time", "lev", "lat", "lon"),
+        description=(
+            "The driver's standard output layout: every output variable is 4-D on "
+            "exactly these named dimensions."
+        ),
+    )
+    volatile_global_attributes: tuple[str, ...] = Field(
+        (
+            "date_created",
+            "date_modified",
+            "date_metadata_modified",
+            "history",
+        ),
+        description=(
+            "Provenance the driver (develop, 2026-10-08) stamps into every file with "
+            "the simulation's wall-clock time: never equal across two runs, so the "
+            "baseline comparison requires them present but does not compare their "
+            "values; every other attribute is compared exactly."
+        ),
+    )
+
+
+CECE_ASSERTION_CONVENTIONS = CeceAssertionConventions()
+
 
 logger = get_logger("cece.assertions")
-
-# The driver's standard output layout: every output variable is 4-D on
-# exactly these named dimensions.
-STANDARD_DIMENSIONS = ("time", "lev", "lat", "lon")
-
-# Provenance the driver (develop, 2026-10-08) stamps into every file with
-# the simulation's wall-clock time: never equal across two runs, so the
-# baseline comparison requires them present but does not compare their
-# values; every other attribute is compared exactly.
-VOLATILE_GLOBAL_ATTRIBUTES = (
-    "date_created",
-    "date_modified",
-    "date_metadata_modified",
-    "history",
-)
 
 
 def expected_output_count(config: CeceConfig) -> int:

@@ -7,13 +7,27 @@ from __future__ import annotations
 import re
 from typing import TypeVar
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from cli.run_config.sections import BaselinesSection, HarnessSection, SlurmSection
 from models.base import StrictModel
 
-# Session names become directory and script names: lower-case, digits, dashes.
-SESSION_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+
+class SessionConfigConventions(StrictModel):
+    """What a session may be called."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    session_name_pattern: re.Pattern[str] = Field(
+        re.compile(r"^[a-z0-9][a-z0-9-]*$"),
+        description=(
+            "Session names become directory and script names: lower-case, digits, "
+            "dashes."
+        ),
+    )
+
+
+SESSION_CONFIG_CONVENTIONS = SessionConfigConventions()
 
 
 class SessionOverlay(StrictModel):

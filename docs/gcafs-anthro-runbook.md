@@ -101,12 +101,13 @@ cd $ROOT/ufs-chem-assay
 uv run ufs-chem-assay run --config-file=config/ursa.yaml --dry-run --session gcafs-anthro
 ```
 
-`$ROOT/scripts/run-config.yaml` shows the effective configuration;
+`$ROOT/runs/<run id>/scripts/run-config.yaml` (the newest directory under `$ROOT/runs/`) shows the effective configuration;
 `05-harness-cece-gcafs-anthro.sh` exports
 `ASSAY_SBATCH_ARGS='-A epic -q debug -p u1-compute -N 1 -n 1 -c 1 --mem=0'`,
 `ASSAY_SRUN_ARGS='--ntasks=1 --cpu-bind=cores'`, `ASSAY_RUN_TIMEOUT_S=28800`
 and the nine `ASSAY_JOB_ENV` pairs, and runs pytest with `--submit-only`
-on `--combo-output-root=ufs-chem-assay-output/gcafs-anthro`;
+on `--combo-output-root=$ROOT/runs/<run id>/sessions/gcafs-anthro` (below,
+`RUN=<run id>`: `run_id` in `$ROOT/graph.json`);
 `06-resume-cece-gcafs-anthro.sh` is the session's second half
 (`pytest --resume` over the same root), which `watch` runs. The rendered job script
 (`<combo_id>.sbatch` under the output root after the harness stage starts)
@@ -139,7 +140,7 @@ TIMEOUT`), the `.out` ends without `toc`, and `sacct -j <id> -o
 Elapsed,State` agrees; raise `timeout_s` in the suite (and the QOS,
 step 2) and run again. `squeue -u $USER` shows
 `ufs-chem-assay-<combo_id>` meanwhile. Results land in
-`$ROOT/CECE/ufs-chem-assay-output/gcafs-anthro/<combo_id>/`: the generated
+`$ROOT/runs/$RUN/sessions/gcafs-anthro/<combo_id>/`: the generated
 configuration, the job script, the `.out` (ending with `toc` and the
 `report-mem` table), `cece.log`, 25 NetCDF files, stats, plots and GIFs.
 `run.yaml` records `launch` (the directives, the srun options, the job
@@ -158,9 +159,9 @@ From the login node, with the AWS CLI configured as in the Ursa runbook
 ```bash
 cd $ROOT/ufs-chem-assay
 AWS_PROFILE=<profile> uv run ufs-chem-assay publish-baselines \
-    --output-root=$ROOT/CECE/ufs-chem-assay-output/gcafs-anthro --dry-run
+    --output-root=$ROOT/runs/$RUN/sessions/gcafs-anthro --dry-run
 AWS_PROFILE=<profile> uv run ufs-chem-assay publish-baselines \
-    --output-root=$ROOT/CECE/ufs-chem-assay-output/gcafs-anthro
+    --output-root=$ROOT/runs/$RUN/sessions/gcafs-anthro
 ```
 
 One baseline goes to `s3://ufs-chem/baselines/<combo_id>/` with its
@@ -183,7 +184,7 @@ checkout — the first rows are the point of the 30-minute experiment:
 and the launch columns saying one task, one bound core, the single-thread
 exports. The same row sits in the combination directory as
 `benchmarks.csv` (so it travels with the baseline when published), and the
-run's own copy is `$ROOT/CECE/ufs-chem-assay-output/gcafs-anthro/benchmarks.csv`.
+run's own copy is `$ROOT/runs/$RUN/sessions/gcafs-anthro/benchmarks.csv`.
 
 ```bash
 git diff src/tests/config/cece/gcafs-anthro/benchmarks.csv
@@ -196,7 +197,7 @@ afterwards:
 
 ```bash
 cd $ROOT/ufs-chem-assay
-uv run --no-sync ufs-chem-assay record-benchmarks --output-root=$ROOT/CECE/ufs-chem-assay-output/gcafs-anthro
+uv run --no-sync ufs-chem-assay record-benchmarks --output-root=$ROOT/runs/$RUN/sessions/gcafs-anthro
 ```
 
 Raise `timeout_s`, run again, and the next row lands beside the first;
@@ -205,25 +206,26 @@ that pair is the measurement.
 ## 5b. Upload the run
 
 The timeout run is worth inspecting away from Ursa — its `.out`, `cece.log`,
-and the partial output — so copy the whole output root to
-`s3://ufs-chem/assay-output/<run ULID>/` from the login node (dry run
-first; the ULID is `run_id` in `run.yaml`):
+and the partial output — so zip the whole output root to
+`s3://ufs-chem/assay-output/runs/$RUN/sessions/gcafs-anthro/<session ULID>.zip`
+from the login node (dry run first; the session ULID is `run_id` in
+`run.yaml`):
 
 ```bash
 cd $ROOT/ufs-chem-assay
-AWS_PROFILE=<profile> uv run --no-sync ufs-chem-assay upload-output --output-root=$ROOT/CECE/ufs-chem-assay-output/gcafs-anthro --dry-run
-AWS_PROFILE=<profile> uv run --no-sync ufs-chem-assay upload-output --output-root=$ROOT/CECE/ufs-chem-assay-output/gcafs-anthro
+AWS_PROFILE=<profile> uv run --no-sync ufs-chem-assay upload-output --output-root=$ROOT/runs/$RUN/sessions/gcafs-anthro --dry-run
+AWS_PROFILE=<profile> uv run --no-sync ufs-chem-assay upload-output --output-root=$ROOT/runs/$RUN/sessions/gcafs-anthro
 ```
 
 Re-run it after the publish (step 5) and the `baseline.yaml` it wrote goes
-up too; nothing is re-transferred that did not change. Then, on a laptop
-with the bucket credentials:
+up too (the zip is replaced). Then, on a laptop with the bucket
+credentials:
 
 ```bash
-AWS_PROFILE=<profile> uv run ufs-chem-assay download-output --ulid <run ULID> --dest ~/gcafs-runs
+AWS_PROFILE=<profile> uv run ufs-chem-assay download-output --ulid <session ULID> --run $RUN --dest ~/gcafs-runs
 ```
 
-lands the root at `~/gcafs-runs/<run ULID>/`. To upload every run
+unpacks the root at `~/gcafs-runs/<session ULID>/`. To upload every run
 automatically, set `harness.upload_output: true` in `config/ursa.yaml` —
 or for this session alone, `--override
 sessions:gcafs-anthro:harness:upload_output=true` (off as shipped); the

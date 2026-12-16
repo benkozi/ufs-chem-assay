@@ -20,13 +20,9 @@ from applications.ufs_chem_coupling_protos.settings import (
     UfsChemCouplingProtosSettings,
 )
 from cli.main import main
-from cli.run_config import HARNESS_ROOT, RunConfig
-from cli.stages import (
-    BUILD_OK_MARKER,
-    HARNESS_VENV_OFF,
-    render_build_finish,
-    render_stage,
-)
+from cli.run_config import IDENTITY_CONVENTIONS, RunConfig
+from cli.sessions import current_layout
+from cli.stages import STAGE_CONVENTIONS, render_build_finish, render_stage
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
     load_run_config,
@@ -36,7 +32,7 @@ from tests.ufs_chem_assay.run_configs import (
 _NAME = "ufs-chem-coupling-protos"
 # The first body line of a build or test stage script: after the shebang, strict
 # mode, the banner and the lines that leave the harness venv.
-_BODY = 3 + len(HARNESS_VENV_OFF)
+_BODY = 3 + len(STAGE_CONVENTIONS.harness_venv_off)
 
 _ROOT = Path("/scratch/ursa-run")
 _CLONE = _ROOT / _NAME
@@ -59,6 +55,9 @@ _FETCHES = [
     "--resolution C48 --out data/C48_realistic --profile realistic --grid-factor 10",
     "--resolution C96 --out data/C96_realistic --profile realistic --grid-factor 5",
 ]
+
+# The test job's run: the id submit-tests exports to it.
+_TEST_RUN = '"${ASSAY_TEST_RUN_ID:?set by submit-tests}"'
 
 
 @pytest.fixture
@@ -160,21 +159,24 @@ def test_source_stage_fetches_what_the_tests_would_download(
     # own arguments, and the Python suite's three fixture files are copied.
     lines = _lines(_config(tmp_path), Stage.SOURCE, app)
     start = lines.index(f"git -C {_CLONE} submodule status --recursive") + 1
-    assert lines[start:] == [
-        *HARNESS_VENV_OFF,  # uv must not see the harness's venv as active
-        _UV_ON_PATH,
-        f"cd {_CLONE}",
-        "uv sync --frozen",
-        *(
-            f"uv run --no-sync python -m tools.make_mock_data {arguments} --fetch-only"
-            for arguments in _FETCHES
-        ),
-        "mkdir -p data/fixtures/C48",
-        (
-            "cp -p data/C48/fix/C48_mosaic.nc data/C48/fix/C48_grid.tile1.nc "
-            "data/C48/fix/C48_grid_spec.tile1.nc data/fixtures/C48/"
-        ),
-    ]
+    assert (
+        lines[start:]
+        == [
+            *STAGE_CONVENTIONS.harness_venv_off,  # uv must not see the harness's venv as active
+            _UV_ON_PATH,
+            f"cd {_CLONE}",
+            "uv sync --frozen",
+            *(
+                f"uv run --no-sync python -m tools.make_mock_data {arguments} --fetch-only"
+                for arguments in _FETCHES
+            ),
+            "mkdir -p data/fixtures/C48",
+            (
+                "cp -p data/C48/fix/C48_mosaic.nc data/C48/fix/C48_grid.tile1.nc "
+                "data/C48/fix/C48_grid_spec.tile1.nc data/fixtures/C48/"
+            ),
+        ]
+    )
 
 
 def test_source_stage_quotes_a_checkout_path_whole(
@@ -196,7 +198,7 @@ def test_login_build_is_the_superbuild_as_one_cmake_build(
     node = lines.index("echo 'build node: login'")
     load = lines.index("module load ufs_ursa.oneapi")
     assert lines[load - 2 : load] == [
-        f"module use {HARNESS_ROOT}/modulefiles",
+        f"module use {IDENTITY_CONVENTIONS.harness_root}/modulefiles",
         "module use /envs/stack/modules/Core",
     ]
     configure = lines.index(_CONFIGURE)
@@ -396,11 +398,11 @@ def test_a_compute_build_is_sbatch_job_then_the_gates(
     # rm -f <marker> precedes _pins; exports precede configure/build;
     # touch <marker> comes AFTER _gates so a failing post-build gate never
     # creates .assay-build-ok.
-    rm_marker = job.index(f"rm -f {_BUILD}/{BUILD_OK_MARKER}")
+    rm_marker = job.index(f"rm -f {_BUILD}/{STAGE_CONVENTIONS.build_ok_marker}")
     first_pin = next(i for i, line in enumerate(job) if line.startswith("pin_cece="))
     first_gate = next(i for i, line in enumerate(job) if line.startswith("cat "))
     last_gate = max(i for i, line in enumerate(job) if line.startswith("grep -F "))
-    touch_marker = job.index(f"touch {_BUILD}/{BUILD_OK_MARKER}")
+    touch_marker = job.index(f"touch {_BUILD}/{STAGE_CONVENTIONS.build_ok_marker}")
     assert rm_marker < first_pin < job.index(_UV_ON_PATH) < job.index(_CONFIGURE)
     assert job.index(_COMPILE) < first_gate < last_gate < touch_marker
     assert touch_marker == len(job) - 1
@@ -427,7 +429,7 @@ def test_test_stage_is_one_job_for_both_runners(
     assert f"[ -f {_BUILD}/protos/CTestTestfile.cmake ]" in lines[_BODY]
     assert lines[-1] == (
         f"uv run --no-sync ufs-chem-assay submit-tests --root-dir {_ROOT} "
-        f"--application {_NAME}"
+        f"--application {_NAME} --run-id RUN1"
     )
     job = script.attachments[".sbatch"].splitlines()
     assert f"#SBATCH --job-name=ufs-chem-assay-tests-{_NAME}" in job
@@ -438,9 +440,15 @@ def test_test_stage_is_one_job_for_both_runners(
     # One simple command (it works behind a launcher too): the script, then
     # the junit report the stage asks for as its argument.
     command = _test_command(config, app)
-    words = shlex.split(command.replace('"$SLURM_JOB_ID"', "JOB"))
+    words = shlex.split(
+        command.replace('"$SLURM_JOB_ID"', "JOB").replace(_TEST_RUN, "TESTRUN")
+    )
     assert words[:2] == ["bash", "-c"]
-    assert words[3:] == ["assay-tests", f"{_ROOT}/tests/{_NAME}/tests-JOB.xml"]
+    # The report in the test run's directory, under the graph run.
+    assert words[3:] == [
+        "assay-tests",
+        f"{_ROOT}/runs/RUN1/tests/{_NAME}/TESTRUN/tests-JOB.xml",
+    ]
     assert words[2].split("; ") == [
         "rc=0",
         _UV_ON_PATH,
@@ -494,7 +502,8 @@ def test_the_test_command_runs_both_runners_whatever_the_first_says(
         tool.chmod(0o755)
     junit = tmp_path / "tests-77.xml"
     here = command.replace(
-        f'{_ROOT}/tests/{_NAME}/tests-"$SLURM_JOB_ID".xml', str(junit)
+        f'{_ROOT}/runs/RUN1/tests/{_NAME}/{_TEST_RUN}/tests-"$SLURM_JOB_ID".xml',
+        str(junit),
     )
     done = _bash(
         [f"{here} || status=$?", 'exit "${status:-0}"'],
@@ -582,7 +591,7 @@ def test_the_gaea_c7_template_builds_and_tests_the_prototypes(
         == 0
     )
     tick.assert_not_called()
-    scripts = root / "scripts"
+    scripts = current_layout(root).scripts_dir
     assert sorted(p.name for p in scripts.glob(f"*{_NAME}*")) == [
         f"01-source-{_NAME}-oneapi.sh",
         f"02-build-{_NAME}-oneapi.sbatch",
@@ -648,9 +657,9 @@ def test_the_gaea_c7_template_builds_and_tests_the_prototypes(
     # The prototypes at C48 and C96, by label; the Python suite before them.
     assert "-L '\"'\"'^(ci|c96)$'\"'\"' ||" in command
     assert "pytest tools/tests" in command
+    lane = current_layout(root).run_dir / "tests" / "oneapi" / _NAME
     assert command.endswith(
-        f'assay-tests {root}/oneapi/tests/{_NAME}/tests-"$SLURM_JOB_ID".xml '
-        "|| status=$?"
+        f'assay-tests {lane}/{_TEST_RUN}/tests-"$SLURM_JOB_ID".xml || status=$?'
     )
     # What the memory-per-PET checks measured is kept at the evaluation: the
     # effective config the run wrote carries the pattern to submit-tests.

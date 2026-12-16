@@ -1,5 +1,5 @@
-import dataclasses
 import hashlib
+import os
 import shutil
 import subprocess
 import time
@@ -13,7 +13,8 @@ from pydantic import BaseModel, ConfigDict, InstanceOf, ValidationError
 from ulid import ULID
 
 from analysis import RunContext, concatenate_stats_csvs
-from applications.base import Application, ApplicationSettings, DriverConfig
+from applications.base import Application, ApplicationSettings
+from applications.driver_config import DriverConfig
 from baselines import StagedBaseline, SuiteInput, ensure_baselines, publish_session
 from baselines.plan import read_run
 from benchmarks import (
@@ -47,10 +48,10 @@ from models.suite_config import (
     SuiteConfig,
 )
 from outputs import upload_output
-from platforms import ACCOUNTING, Accounting, Runtime
+from platforms import PLATFORM_CONVENTIONS, Accounting, Runtime
 from plotting import render_all_bias_plots, render_all_plots, use_cartopy_data_dir
 from report import TestReportRow, worst_result, write_test_report_csv
-from resolution import resolve_output_roots
+from resolution import RESOLUTION_CONVENTIONS, ComboRoots, resolve_output_roots
 from runner import (
     DriverExecution,
     DriverRunResult,
@@ -68,26 +69,6 @@ if TYPE_CHECKING:
     from dask.distributed import Client
 
 logger = get_logger("conftest")
-
-# Container-side mount point for the default (pytest tmp) output root, which
-# lives outside the application's checkout mount (docker runtime only).
-_CONTAINER_TMP_ROOT = PurePosixPath("/combo_runs")
-
-
-class ComboRoots(BaseModel):
-    """The output root as the harness sees it (host) and as the driver sees
-    it (driver): the container path under docker, the same host path
-    natively."""
-
-    model_config = ConfigDict(frozen=True)
-
-    host: Path
-    driver: PurePosixPath
-    needs_mount: bool  # docker only: the host root is outside the checkout mount
-
-    @property
-    def output_mount(self) -> tuple[Path, PurePosixPath] | None:
-        return (self.host, self.driver) if self.needs_mount else None
 
 
 class GeneratedCombo(BaseModel):
@@ -181,8 +162,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--upload-output",
         action="store_true",
         help=(
-            "At session end, after every other artifact, copy the whole output "
-            "root to ASSAY_OUTPUT_STORE under the run ULID (off by default; a "
+            "At session end, after every other artifact, upload the whole "
+            "output root to ASSAY_OUTPUT_STORE as one zip (off by default; a "
             "dry-run session uploads nothing)."
         ),
     )
@@ -424,15 +405,15 @@ def pytest_sessionstart(session: pytest.Session) -> None:
                 "--combo-output-root resolves against the application checkout; "
                 + _root_dir_source(app)
             )
-        try:
-            host_root, driver_root = resolve_output_roots(
-                option,
-                app_settings.root_dir,
-                settings.runtime,
-                container_workdir=app.container_workdir,
-            )
-        except ValueError as exc:
-            raise pytest.UsageError(str(exc)) from exc
+        # A host path; under docker one outside the checkout is mounted at
+        # RESOLUTION_CONVENTIONS.container_output_root.
+        resolved_roots = resolve_output_roots(
+            option,
+            app_settings.root_dir,
+            settings.runtime,
+            container_workdir=app.container_workdir,
+        )
+        host_root = resolved_roots.host
         if resume:
             resumed, ledger = _reopen_root(host_root, contexts)
         elif host_root.exists():
@@ -451,7 +432,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
                 )
             _refuse_a_live_root(host_root)
             shutil.rmtree(host_root)
-        roots = ComboRoots(host=host_root, driver=driver_root, needs_mount=False)
+        roots = resolved_roots
 
     # One ULID per test run, generated at runtime only — never configuration;
     # a resumed session is the submit session's run and keeps its id.
@@ -550,7 +531,7 @@ def _reopen_root(
             key = (context.suite.name, combo.name)
             if key in recorded_ids:
                 claimed.add(key)
-                rebound.append(dataclasses.replace(combo, combo_id=recorded_ids[key]))
+                rebound.append(combo.model_copy(update={"combo_id": recorded_ids[key]}))
             else:
                 missing.append(f"{context.suite.name}/{combo.name}")
                 rebound.append(combo)
@@ -1049,7 +1030,11 @@ def combo_roots(
         # directly by the driver natively.
         host = tmp_path_factory.mktemp("combo_runs")
         if request.config.stash[_SETTINGS].runtime is Runtime.DOCKER:
-            roots = ComboRoots(host=host, driver=_CONTAINER_TMP_ROOT, needs_mount=True)
+            roots = ComboRoots(
+                host=host,
+                driver=RESOLUTION_CONVENTIONS.container_output_root,
+                needs_mount=True,
+            )
         else:  # native / slurm: the driver sees the host filesystem
             roots = ComboRoots(host=host, driver=PurePosixPath(host), needs_mount=False)
     # Stash the realized roots for pytest_sessionfinish (hooks cannot request
@@ -1087,6 +1072,9 @@ def combo_roots(
             )
     manifest = RunManifest(
         run_id=request.config.stash[_RUN_ID],
+        # Set by `run`'s scheduler for the stage scripts it starts; an empty
+        # or absent value is a session pytest ran directly.
+        graph_run_id=os.environ.get(CONVENTIONS.env_var("GRAPH_RUN_ID")) or None,
         application=app.name,
         application_commit=request.config.stash[_APPLICATION_COMMIT],
         harness_version=request.config.stash[_HARNESS_VERSION],
@@ -1359,7 +1347,10 @@ def _slurm_driver_run(
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
         error = exc
     accounting = execution.accounting
-    if accounting is None and ACCOUNTING.get(settings.platform) is Accounting.SACCT:
+    if (
+        accounting is None
+        and PLATFORM_CONVENTIONS.accounting.get(settings.platform) is Accounting.SACCT
+    ):
         # A failed or cancelled job: the runner raised before returning its
         # accounting, and that is when the accounting matters most.
         accounting = slurm_accounting(job.job_id, clusters=job.cluster)

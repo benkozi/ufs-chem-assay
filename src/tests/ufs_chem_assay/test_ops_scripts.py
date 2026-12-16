@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from identity import HARNESS_ROOT
+from identity import IDENTITY_CONVENTIONS
 
-_OPS = HARNESS_ROOT / "ops"
+_OPS = IDENTITY_CONVENTIONS.harness_root / "ops"
 
 # Each stub records "<name> <args> (in <cwd>)"; uv also records its two
 # directories in STUB_ENV_LOG and exits STUB_UV_EXIT.

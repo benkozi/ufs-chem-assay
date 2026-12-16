@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from pytest_mock import MockerFixture
+from ulid import ULID
 
 import apptests
 from applications.base import Stage
@@ -32,12 +33,17 @@ from cli.run_report import (
     summarize_stage,
     summarize_tests,
 )
+from cli.sessions import current_layout
 from jobs import TestProvenance
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from platforms import Platform, Runtime
-from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR, run_config_file
+from tests.ufs_chem_assay.run_configs import (
+    TEMPLATES_DIR,
+    make_test_run,
+    run_config_file,
+)
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _T0 = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
 _PROVENANCE = TestProvenance(
     platform=Platform.GAEA_C7,
@@ -331,6 +337,7 @@ def test_summarize_tests_missing_ledger_names_blocked_and_upstream_causes(
     )
     summary = summarize_tests(
         tmp_path / "tests" / "cece",
+        run_dir=None,
         application="cece",
         toolchain="oneapi",
         lane={NodeRole.BUILD: build, NodeRole.TEST: test_blocked},
@@ -352,6 +359,7 @@ def test_summarize_tests_missing_ledger_names_blocked_and_upstream_causes(
     )
     summary_mod = summarize_tests(
         tmp_path / "tests" / "cece",
+        run_dir=None,
         application="cece",
         toolchain="oneapi",
         lane={NodeRole.MODULEFILES: mod_pending},
@@ -366,13 +374,13 @@ def test_summarize_tests_stale_checks_build_finish_and_respects_dry_run(
 ) -> None:
     tests_root = tmp_path / "tests" / "cece"
     apptests.record_local(
-        tests_root,
+        make_test_run(tests_root),
         application="cece",
         toolchain="oneapi",
         provenance=_PROVENANCE,
     )
     (tests_root / "tests.out").write_text("tic: x\ntoc: y\n")
-    apptests.evaluate(tests_root, exit_status=0)
+    apptests.evaluate(tests_root, tests_root, exit_status=0)
 
     later = datetime.now(UTC) + timedelta(hours=1)
     finish = _node(
@@ -384,6 +392,7 @@ def test_summarize_tests_stale_checks_build_finish_and_respects_dry_run(
     )
     stale = summarize_tests(
         tests_root,
+        run_dir=tests_root,
         application="cece",
         toolchain="oneapi",
         lane={NodeRole.BUILD_FINISH: finish},
@@ -403,6 +412,7 @@ def test_summarize_tests_stale_checks_build_finish_and_respects_dry_run(
     )
     stale_test = summarize_tests(
         tests_root,
+        run_dir=tests_root,
         application="cece",
         toolchain="oneapi",
         lane={NodeRole.TEST: failed_test},
@@ -413,6 +423,7 @@ def test_summarize_tests_stale_checks_build_finish_and_respects_dry_run(
     # dry_run=True suppresses TESTS_STALE.
     not_stale_dry = summarize_tests(
         tests_root,
+        run_dir=tests_root,
         application="cece",
         toolchain="oneapi",
         lane={NodeRole.BUILD_FINISH: finish},
@@ -432,11 +443,55 @@ def test_summarize_tests_stale_checks_build_finish_and_respects_dry_run(
     )
     not_stale_pending = summarize_tests(
         tests_root,
+        run_dir=tests_root,
         application="cece",
         toolchain="oneapi",
         lane={NodeRole.BUILD: pending_build},
     )
     assert not not_stale_pending.issues
+
+
+def test_a_test_run_the_latest_test_node_names_is_never_stale(
+    tmp_path: Path,
+) -> None:
+    """The Ursa run 01M9V6M4T54641G6KJK9JZEBBN: the test node started in the
+    same millisecond as the test run it minted, its clock finer than the
+    ULID's, and failed; the run was flagged stale against its own node."""
+    tests_root = tmp_path / "tests" / "cece"
+    run = make_test_run(tests_root)
+    apptests.record_local(
+        run, application="cece", toolchain="oneapi", provenance=_PROVENANCE
+    )
+    (tests_root / "tests.out").write_text("tic: x\ntoc: y\n")
+    apptests.evaluate(tests_root, tests_root, exit_status=1)
+    minted = ULID.from_str(run.test_run_id).datetime
+    own = _node(
+        "04-test-cece-oneapi",
+        NodeRole.TEST,
+        Stage.TEST,
+        state=NodeState.FAILED,
+        exit_status=1,
+        started_at=minted + timedelta(microseconds=899),
+        finished_at=minted + timedelta(minutes=18),
+    ).model_copy(update={"test_run_id": run.test_run_id})
+
+    def kinds(node: GraphNode) -> list[IssueKind]:
+        summary = summarize_tests(
+            tests_root,
+            run_dir=tests_root,
+            application="cece",
+            toolchain="oneapi",
+            lane={NodeRole.TEST: node},
+        )
+        return [i.kind for i in summary.issues]
+
+    assert IssueKind.TESTS_STALE not in kinds(own)
+    # Naming another test run, the node's result is not this one: stale,
+    # whatever the times say.
+    other = own.model_copy(
+        update={"test_run_id": str(ULID()), "started_at": minted - timedelta(hours=1)}
+    )
+    assert IssueKind.TESTS_STALE in kinds(other)
 
 
 def test_summarize_session_missing_run_yaml_includes_harness_node_cause(
@@ -543,7 +598,7 @@ def test_report_shows_modulefiles_and_blocked_downstream_from_graph(
     )
     graph = read_graph(root)
     assert isinstance(graph, TaskGraph)
-    log = root / "logs" / "00-modulefiles-oneapi.log"
+    log = current_layout(root).logs_dir / "00-modulefiles-oneapi.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("git fetch failed\n")
     mod = graph.nodes["00-modulefiles-oneapi"]
@@ -625,10 +680,11 @@ def test_report_includes_previous_nodes_for_started_and_handles_missing_graph(
     header = _messages(caplog)[0]
     assert "2 session(s), 1 test run(s)" in header
 
-    # Without graph.json at all, `report` still works (0 stages).
+    # Without graph.json there is no current run to report: `report` names
+    # the command that writes it.
     (root / "graph.json").unlink()
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(["report", f"--root-dir={root}"])
-    assert code == 0
-    assert _messages(caplog)[0].startswith("report: 0 session(s) under ")
+    assert code == 1
+    assert "graph.json does not exist" in _messages(caplog)[-1]

@@ -10,18 +10,19 @@ import yaml
 
 from baselines import default_selector
 from benchmarks import (
+    TestBenchmarkRow,
     append_benchmarks,
     append_test_benchmarks,
     read_benchmarks_csv,
     read_test_benchmarks_csv,
 )
-from cli import transfers
 from cli.commands import Subparsers
 from logs import get_logger
 from models.conventions import CONVENTIONS
 from models.suite_config import RunManifest
-from selection import BUILTIN_CONFIG_DIR, resolve_suites
+from selection import SELECTION_CONVENTIONS, resolve_suites
 from settings import Settings
+from transfer import read as transfers
 
 logger = get_logger("cli")
 
@@ -60,9 +61,9 @@ def register(subparsers: Subparsers, name: str) -> None:
         metavar="PAYLOAD",
         help=(
             "a transfer `ufs-chem-assay transfer` wrote — its <name>.zip, read "
-            "in place, or the <name>/ directory it unzips to: every tests root "
-            "it holds (<toolchain>/tests/<application>[/<build>] with its "
-            "ledger), recorded as --tests-root records one"
+            "in place, or the <name>/ directory it unzips to: the row of every "
+            "evaluated test run it holds (runs/<graph run id>/tests/…/<test run "
+            "id>/benchmark.csv), appended as --tests-root appends a root's"
         ),
     )
     record.add_argument(
@@ -107,10 +108,21 @@ def _record_tests(tests_root: Path, dry_run: bool) -> int:
     except ValueError as exc:
         logger.error("%s", exc)
         return 1
+    return _append_tests(rows, dry_run)
+
+
+def _append_tests(rows: list[TestBenchmarkRow], dry_run: bool) -> int:
+    """`rows` appended, per application, to its committed
+    <config dir>/<application>/tests-benchmarks.csv (a dry run logs each);
+    1 when any file could not take them."""
     failed = False
     for application in sorted({row.application for row in rows}):
         mine = [row for row in rows if row.application == application]
-        target = BUILTIN_CONFIG_DIR / application / CONVENTIONS.tests_benchmarks
+        target = (
+            SELECTION_CONVENTIONS.builtin_config_dir
+            / application
+            / CONVENTIONS.tests_benchmarks
+        )
         if dry_run:
             for row in mine:
                 logger.info(
@@ -133,30 +145,47 @@ def _record_tests(tests_root: Path, dry_run: bool) -> int:
 
 
 def _record_transfer(payload: Path, dry_run: bool) -> int:
-    """Every tests root of a transfer — its zip, unpacked to scratch and
-    only read, or the directory it unzips to — in sorted order, each as
-    --tests-root records one; a failing root does not stop the others."""
+    """Every test run of a transfer — its zip, unpacked to scratch and only
+    read, or the directory it unzips to — in sorted order, each its own
+    row (its benchmark.csv) and no tests root's history, so a payload never
+    offers another run's rows; a run never evaluated has none and is passed
+    over, and a failing run does not stop the others."""
     try:
         with transfers.opened(payload) as (transfer, label):
-            roots = transfers.roots_with_tests(transfer)
-            if not roots:
-                logger.info("%s holds no test run (no tests root with a ledger)", label)
+            found = transfers.test_runs(transfer)
+            if not found:
+                logger.info(
+                    "%s holds no test run (no %s/<id>/%s/…/%s)",
+                    label,
+                    CONVENTIONS.runs_dirname,
+                    CONVENTIONS.tests_dirname,
+                    CONVENTIONS.test_ledger,
+                )
                 return 0
             failed = 0
-            for root in roots:
-                logger.info(
-                    "recording %s/%s", label, root.relative_to(transfer).as_posix()
-                )
-                if _record_tests(root, dry_run) != 0:
+            for run_dir in found:
+                shown = f"{label}/{run_dir.relative_to(transfer).as_posix()}"
+                row = run_dir / CONVENTIONS.test_run_benchmark
+                if not row.is_file():
+                    logger.info("%s: never evaluated; nothing to record", shown)
+                    continue
+                logger.info("recording %s", shown)
+                try:
+                    rows = read_test_benchmarks_csv(row)
+                except ValueError as exc:
+                    logger.error("%s", exc)
+                    failed += 1
+                    continue
+                if _append_tests(rows, dry_run) != 0:
                     failed += 1
     except ValueError as exc:
         logger.error("%s", exc)
         return 1
     if failed:
         logger.error(
-            "record-benchmarks: %s of %s tests roots in %s failed",
+            "record-benchmarks: %s of %s test runs in %s failed",
             failed,
-            len(roots),
+            len(found),
             label,
         )
         return 1

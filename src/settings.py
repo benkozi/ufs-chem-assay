@@ -13,21 +13,42 @@ import shlex
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     NoDecode,
     SettingsConfigDict,
 )
 
+from models.base import StrictModel
 from models.conventions import CONVENTIONS, Conventions
 from platforms import Platform, Runtime, default_runtime, detect_platform
-from s3_sync import S3_URI_PATTERN
+from s3_sync import S3_SYNC_CONVENTIONS
 
-__all__ = ["CONVENTIONS", "SHELL_NAME", "Conventions", "Settings", "parse_env_pairs"]
 
-# A shell variable name: what may follow `export ` in a generated script.
-SHELL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+class SettingsConventions(StrictModel):
+    """What a setting exported to a script may be called."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    shell_name_pattern: re.Pattern[str] = Field(
+        re.compile(r"[A-Za-z_][A-Za-z0-9_]*"),
+        description=(
+            "A shell variable name: what may follow `export ` in a generated script."
+        ),
+    )
+
+
+SETTINGS_CONVENTIONS = SettingsConventions()
+
+
+__all__ = [
+    "CONVENTIONS",
+    "SETTINGS_CONVENTIONS",
+    "Conventions",
+    "Settings",
+    "parse_env_pairs",
+]
 
 
 def parse_env_pairs(text: str, *, variable: str) -> dict[str, str]:
@@ -39,7 +60,7 @@ def parse_env_pairs(text: str, *, variable: str) -> dict[str, str]:
     pairs: dict[str, str] = {}
     for token in shlex.split(text):
         name, sep, value = token.partition("=")
-        if not sep or not SHELL_NAME.fullmatch(name):
+        if not sep or not SETTINGS_CONVENTIONS.shell_name_pattern.fullmatch(name):
             raise ValueError(f"{variable} entries must be NAME=VALUE, got {token!r}")
         pairs[name] = value
     return pairs
@@ -116,7 +137,7 @@ class Settings(BaseSettings):
         ),
     )
     slurm_poll_s: int = Field(
-        default=30,
+        default=15,
         gt=0,
         description=(
             "slurm runtime: seconds between squeue polls while a driver job is "
@@ -157,8 +178,10 @@ class Settings(BaseSettings):
     output_store: str = Field(
         CONVENTIONS.default_output_store,
         description=(
-            "Where upload-output copies a run's whole output root as "
-            "<store>/<run_id>/ (resumable, never deleting): an S3 prefix "
+            "Where upload-output puts a session's whole output root as one zip, "
+            "runs/<graph run id>/sessions/…/<session id>.zip or "
+            "sessions/<session id>.zip, and where fetch-transfer finds a run's "
+            "zip, runs/<graph run id>/<name>.<digest>.zip: an S3 prefix "
             "(s3://bucket/prefix, never a bucket root) or a local directory"
         ),
     )
@@ -249,7 +272,7 @@ class Settings(BaseSettings):
         if value.startswith("s3://"):
             value = value.rstrip("/")
             if (
-                not re.fullmatch(S3_URI_PATTERN, value)
+                not re.fullmatch(S3_SYNC_CONVENTIONS.s3_uri_pattern, value)
                 or not value[len("s3://") :].partition("/")[2]
             ):
                 raise ValueError(

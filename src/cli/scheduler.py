@@ -19,6 +19,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from pydantic import ConfigDict, Field
+from ulid import ULID
+
 import apptests
 from applications.base import Application
 from applications.registry import get_application
@@ -31,10 +34,16 @@ from cli.graph import (
     TaskGraph,
     write_graph,
 )
+from cli.layout import LAYOUT_CONVENTIONS, RunLayout
 from cli.run_config import RunConfig
-from cli.sessions import job_script_for_tests, provenance_for_tests, session_root
-from cli.shell import log_header, log_path
-from cli.stages import BUILD_OK_MARKER
+from cli.sessions import (
+    job_script_for_tests,
+    new_test_run,
+    provenance_for_tests,
+    test_run_dir,
+)
+from cli.shell import create_log, log_header
+from cli.stages import STAGE_CONVENTIONS
 from jobs import (
     JobLedger,
     SlurmSubmissionError,
@@ -45,14 +54,29 @@ from jobs import (
     submit_job,
 )
 from logs import get_logger
+from models.base import StrictModel
+
+
+class SchedulerConventions(StrictModel):
+    """How the local scheduler runs a worker."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    local_worker_cmd: str = Field(
+        '"$1"; rc=$?; printf "%d\\n" "$rc" > "$2.tmp" && mv -f "$2.tmp" "$2"; exit "$rc"',
+        description=(
+            "The shell a local worker runs its script under: the script ($1), its exit"
+            " status written atomically to $2"
+        ),
+    )
+
+
+SCHEDULER_CONVENTIONS = SchedulerConventions()
+
 
 logger = get_logger("cli")
 
 Clock = Callable[[], datetime]
-
-_LOCAL_WORKER_CMD = (
-    '"$1"; rc=$?; printf "%d\\n" "$rc" > "$2.tmp" && mv -f "$2.tmp" "$2"; exit "$rc"'
-)
 
 
 def _clock(now: Clock | None) -> Clock:
@@ -74,12 +98,11 @@ def _variant_and_app(
     return tc_config.for_build(app.name, node.build), app
 
 
-def _node_session_root(config: RunConfig, node: GraphNode) -> Path:
-    assert node.application is not None
-    tc_config = _toolchain_config(config, node)
-    app = get_application(node.application)
-    session = next(s for s in tc_config.resolved_sessions() if s.name == node.session)
-    return session_root(tc_config, app, session)
+def _node_session_root(node: GraphNode) -> Path:
+    """A harness or resume node's session root, as the graph recorded it."""
+    if node.session_root is None:
+        raise ValueError(f"{node.id} records no session root")
+    return node.session_root
 
 
 def _try_read_ledger(sroot: Path) -> JobLedger | None:
@@ -105,7 +128,7 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def _finish_from_exit_file(config: RunConfig, node: GraphNode, clock: Clock) -> None:
+def _finish_from_exit_file(node: GraphNode, clock: Clock) -> None:
     assert node.exit_file is not None
     rc = int(node.exit_file.read_text().strip())
     node.exit_file.unlink(missing_ok=True)
@@ -122,7 +145,7 @@ def _finish_from_exit_file(config: RunConfig, node: GraphNode, clock: Clock) -> 
             node.exit_status = rc
             node.finished_at = clock()
             return
-        ledger = _try_read_ledger(_node_session_root(config, node))
+        ledger = _try_read_ledger(_node_session_root(node))
         if ledger is None or not ledger.jobs:
             node.state = NodeState.PASSED
             node.exit_status = 0
@@ -130,7 +153,7 @@ def _finish_from_exit_file(config: RunConfig, node: GraphNode, clock: Clock) -> 
         return
 
     if node.role is NodeRole.RESUME:
-        ledger = _try_read_ledger(_node_session_root(config, node))
+        ledger = _try_read_ledger(_node_session_root(node))
         if (
             rc == 0
             and ledger is not None
@@ -152,19 +175,17 @@ def _finish_from_exit_file(config: RunConfig, node: GraphNode, clock: Clock) -> 
     node.finished_at = clock()
 
 
-def _reap_local_worker(
-    config: RunConfig, node: GraphNode, clock: Clock, hostname: str
-) -> bool:
+def _reap_local_worker(node: GraphNode, clock: Clock, hostname: str) -> bool:
     assert node.pid is not None
     if node.exit_file is not None and node.exit_file.is_file():
-        _finish_from_exit_file(config, node, clock)
+        _finish_from_exit_file(node, clock)
         return True
     if node.host != hostname:
         return False
     if _pid_alive(node.pid):
         return False
     if node.exit_file is not None and node.exit_file.is_file():
-        _finish_from_exit_file(config, node, clock)
+        _finish_from_exit_file(node, clock)
         return True
     pid, host = node.pid, node.host
     node.pid = None
@@ -178,7 +199,7 @@ def _reap_local_worker(
 
 
 def _poll_slurm_nodes(
-    config: RunConfig, graph: TaskGraph
+    graph: TaskGraph,
 ) -> tuple[dict[str, str], dict[str, JobLedger | None]]:
     pairs: list[tuple[str, str | None]] = []
     harness_ledgers: dict[str, JobLedger | None] = {}
@@ -188,7 +209,7 @@ def _poll_slurm_nodes(
         if node.role in (NodeRole.BUILD, NodeRole.TEST) and node.job_id is not None:
             pairs.append((node.job_id, node.cluster))
         elif node.role is NodeRole.HARNESS and node.pid is None:
-            ledger = _try_read_ledger(_node_session_root(config, node))
+            ledger = _try_read_ledger(_node_session_root(node))
             harness_ledgers[node.id] = ledger
             if ledger is not None:
                 pairs.extend((j.job_id, j.cluster) for j in ledger.jobs)
@@ -236,31 +257,38 @@ def _judge_slurm_build(
     else:
         variant, app = _variant_and_app(config, node)
         section = variant.applications[app.name]
-        marker = variant.checkout_dir(app) / section.build_dirname / BUILD_OK_MARKER
+        marker = (
+            variant.checkout_dir(app)
+            / section.build_dirname
+            / STAGE_CONVENTIONS.build_ok_marker
+        )
         if marker.is_file():
             node.state = NodeState.PASSED
             node.exit_status = 0
         else:
             node.state = NodeState.FAILED
             node.exit_status = 1
-            node.detail = (
-                f"no sacct record for job {node.job_id} and {BUILD_OK_MARKER} missing"
-            )
+            node.detail = f"no sacct record for job {node.job_id} and {STAGE_CONVENTIONS.build_ok_marker} missing"
     node.finished_at = clock()
     return True
 
 
 def _judge_slurm_test(
-    config: RunConfig, node: GraphNode, states: dict[str, str], clock: Clock
+    root_dir: Path,
+    config: RunConfig,
+    node: GraphNode,
+    states: dict[str, str],
+    clock: Clock,
 ) -> bool:
     assert node.job_id is not None
     if node.job_id in states:
         _cancel_if_overdue(node, clock())
         return False
     variant, app = _variant_and_app(config, node)
-    tests_root = variant.tests_root(app)
+    run_dir = test_run_dir(root_dir, node)
+    assert run_dir is not None, "a submitted test node names its test run"
     try:
-        evaluated = apptests.evaluate(tests_root, left_queue=True)
+        evaluated = apptests.evaluate(run_dir, variant.tests_root(app), left_queue=True)
     except ValueError as exc:
         node.state = NodeState.FAILED
         node.exit_status = 1
@@ -336,11 +364,11 @@ def _reconcile_graph(
         if (
             node.state is NodeState.RUNNING
             and node.pid is not None
-            and _reap_local_worker(config, node, clock, hostname)
+            and _reap_local_worker(node, clock, hostname)
         ):
             changed = True
 
-    states, harness_ledgers = _poll_slurm_nodes(config, graph)
+    states, harness_ledgers = _poll_slurm_nodes(graph)
     for node in graph.nodes.values():
         if node.state is not NodeState.RUNNING or node.kind is not NodeKind.SLURM:
             continue
@@ -348,7 +376,7 @@ def _reconcile_graph(
             if _judge_slurm_build(config, node, states, clock):
                 changed = True
         elif node.role is NodeRole.TEST:
-            if _judge_slurm_test(config, node, states, clock):
+            if _judge_slurm_test(root_dir, config, node, states, clock):
                 changed = True
         elif (
             node.role is NodeRole.HARNESS
@@ -381,12 +409,18 @@ def reconcile_graph(
 def _spawn_local_worker(
     root_dir: Path, graph: TaskGraph, node: GraphNode, clock: Clock
 ) -> None:
-    scripts_dir = root_dir / "scripts"
-    logs_dir = root_dir / "logs"
-    script_path = scripts_dir / node.script
-    log_file = log_path(logs_dir, node.id)
-    exit_file = logs_dir / f".{node.id}-{graph.run_id}.exit"
+    layout = RunLayout(root_dir=root_dir, run_id=graph.run_id)
+    logs_dir = layout.logs_dir
+    script_path = layout.scripts_dir / node.script
+    log_file = create_log(logs_dir, node.id, clock())
+    exit_file = logs_dir / f".{node.id}.exit"
     exit_file.unlink(missing_ok=True)
+    env = {**os.environ, LAYOUT_CONVENTIONS.graph_run_id_env: graph.run_id}
+    if node.role is NodeRole.TEST:
+        # A test run in place: its id exists before the stage writes anything
+        # (the script's begin-tests takes it); each start is a new run.
+        node.test_run_id = str(ULID())
+        env[LAYOUT_CONVENTIONS.test_run_id_env] = node.test_run_id
     with open(log_file, "wb") as log_handle:
         log_handle.write(log_header(script_path, graph.run_id).encode())
         log_handle.flush()
@@ -394,12 +428,13 @@ def _spawn_local_worker(
             [
                 "bash",
                 "-c",
-                _LOCAL_WORKER_CMD,
+                SCHEDULER_CONVENTIONS.local_worker_cmd,
                 "_",
                 str(script_path),
                 str(exit_file),
             ],
             start_new_session=True,
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=log_handle,
             stderr=subprocess.STDOUT,
@@ -420,7 +455,6 @@ def _qos_allows(graph: TaskGraph, active_qos: dict[str, int], qos: str | None) -
 
 
 def _active_counts(
-    config: RunConfig,
     graph: TaskGraph,
     states: dict[str, str] | None,
     harness_ledgers: dict[str, JobLedger | None] | None,
@@ -435,7 +469,7 @@ def _active_counts(
         for n in graph.nodes.values()
     )
     if need_phase_b and (states is None or harness_ledgers is None):
-        states, harness_ledgers = _poll_slurm_nodes(config, graph)
+        states, harness_ledgers = _poll_slurm_nodes(graph)
     polled_states = states or {}
     polled_ledgers = harness_ledgers or {}
 
@@ -461,13 +495,16 @@ def _active_counts(
 def _start_slurm_build(
     root_dir: Path, config: RunConfig, node: GraphNode, clock: Clock
 ) -> bool:
-    scripts_dir = root_dir / "scripts"
-    logs_dir = root_dir / "logs"
+    layout = RunLayout(root_dir=root_dir, run_id=node.run_id)
+    scripts_dir = layout.scripts_dir
+    logs_dir = layout.logs_dir
     variant, app = _variant_and_app(config, node)
     section = variant.applications[app.name]
     checkout = variant.checkout_dir(app)
     checkout.mkdir(parents=True, exist_ok=True)
-    (checkout / section.build_dirname / BUILD_OK_MARKER).unlink(missing_ok=True)
+    (checkout / section.build_dirname / STAGE_CONVENTIONS.build_ok_marker).unlink(
+        missing_ok=True
+    )
     logs_dir.mkdir(parents=True, exist_ok=True)
     assert node.sbatch_script is not None
     try:
@@ -491,9 +528,9 @@ def _start_slurm_build(
 
 
 def _start_slurm_test(
-    root_dir: Path, config: RunConfig, node: GraphNode, clock: Clock
+    root_dir: Path, config: RunConfig, graph: TaskGraph, node: GraphNode, clock: Clock
 ) -> bool:
-    scripts_dir = root_dir / "scripts"
+    scripts_dir = RunLayout(root_dir=root_dir, run_id=node.run_id).scripts_dir
     variant, app = _variant_and_app(config, node)
     section = variant.applications[app.name]
     checkout = variant.checkout_dir(app)
@@ -508,9 +545,17 @@ def _start_slurm_test(
     script = job_script_for_tests(
         scripts_dir, app, variant.toolchain, section.build_name
     )
+    # The lane's previous run: this node's own earlier start, else the one
+    # an earlier graph run's node (carried over) made.
+    previous = test_run_dir(root_dir, node) or test_run_dir(
+        root_dir, graph.previous_nodes.get(node.id)
+    )
+    test_run = new_test_run(variant, app)
     try:
         ledger = apptests.submit(
+            test_run,
             variant.tests_root(app),
+            previous=previous,
             script=script,
             application=app.name,
             toolchain=variant.toolchain,
@@ -531,6 +576,7 @@ def _start_slurm_test(
         node.finished_at = clock()
         return False
     assert ledger.job is not None
+    node.test_run_id = test_run.test_run_id
     node.state = NodeState.RUNNING
     node.job_id = ledger.job.job_id
     node.cluster = ledger.job.cluster
@@ -550,7 +596,7 @@ def _start_ready_nodes(
     harness_ledgers: dict[str, JobLedger | None] | None = None,
 ) -> tuple[list[str], bool]:
     clock = _clock(now)
-    active_local, active_qos = _active_counts(config, graph, states, harness_ledgers)
+    active_local, active_qos = _active_counts(graph, states, harness_ledgers)
     started: list[str] = []
     changed = False
     sync_failed = False
@@ -584,7 +630,7 @@ def _start_ready_nodes(
             if not _qos_allows(graph, active_qos, node.qos):
                 continue
             changed = True
-            if _start_slurm_test(root_dir, config, node, clock):
+            if _start_slurm_test(root_dir, config, graph, node, clock):
                 if node.qos is not None:
                     active_qos[node.qos] = active_qos.get(node.qos, 0) + 1
                 started.append(node.id)
@@ -674,7 +720,6 @@ def has_local_worker_here(graph: TaskGraph) -> bool:
 
 def cancel_graph(
     root_dir: Path,
-    config: RunConfig,
     graph: TaskGraph,
     *,
     dry_run: bool = False,
@@ -683,7 +728,7 @@ def cancel_graph(
 
     Returns `(cancelled_slurm_ids, cancelled_local_node_ids)`.
     """
-    states, harness_ledgers = _poll_slurm_nodes(config, graph)
+    states, harness_ledgers = _poll_slurm_nodes(graph)
     live_slurm: list[tuple[str, str | None]] = []
     cancelled_nodes: set[str] = set()
 

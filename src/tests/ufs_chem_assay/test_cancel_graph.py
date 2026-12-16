@@ -24,10 +24,11 @@ from cli.graph import (
     write_graph,
 )
 from cli.main import main
-from logs import LOGGER_NAME
+from cli.sessions import current_layout
+from logs import LOG_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import run_config_file
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 
 
 def _messages(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -44,10 +45,14 @@ def _setup_root(tmp_path: Path) -> Path:
 
 
 def _running_graph(root: Path) -> TaskGraph:
+    """The rendered run, started: its graph run keeps its id."""
+    rendered = read_graph(root)
+    assert rendered is not None
+    run_id = rendered.run_id
     now = datetime.now(UTC)
     host = socket.gethostname()
     graph = TaskGraph(
-        run_id="01JCANCELTEST0000000000000",
+        run_id=run_id,
         created_at=now,
         dry_run=False,
         nodes={
@@ -62,7 +67,7 @@ def _running_graph(root: Path) -> TaskGraph:
                 host=host,
                 pid=99999,
                 started_at=now,
-                run_id="01JCANCELTEST0000000000000",
+                run_id=run_id,
             ),
             "02-build-cece": GraphNode(
                 id="02-build-cece",
@@ -76,7 +81,7 @@ def _running_graph(root: Path) -> TaskGraph:
                 state=NodeState.RUNNING,
                 job_id="4242",
                 started_at=now,
-                run_id="01JCANCELTEST0000000000000",
+                run_id=run_id,
             ),
             "04-test-cece": GraphNode(
                 id="04-test-cece",
@@ -89,7 +94,7 @@ def _running_graph(root: Path) -> TaskGraph:
                 qos="batch",
                 needs=["02-build-cece"],
                 state=NodeState.PENDING,
-                run_id="01JCANCELTEST0000000000000",
+                run_id=run_id,
             ),
         },
     )
@@ -106,8 +111,17 @@ def test_cancel_root_dir_without_effective_config_or_graph_is_noop(
         assert main(["cancel", f"--root-dir={empty}"]) == 0
     assert any("nothing to cancel" in m for m in _messages(caplog))
 
+    # A graph whose run has no effective config: the graph alone says what
+    # runs (the nodes record their session roots), and nothing does.
     root = _setup_root(tmp_path)
-    (root / "graph.json").unlink()
+    current_layout(root).effective_config.unlink()
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        assert main(["cancel", f"--root-dir={root}"]) == 0
+    assert any("nothing running; nothing to cancel" in m for m in _messages(caplog))
+
+    # An unreadable graph.json.
+    (root / "graph.json").write_text("{not json")
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert main(["cancel", f"--root-dir={root}"]) == 0

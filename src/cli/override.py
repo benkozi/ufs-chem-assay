@@ -8,9 +8,26 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from pydantic import ConfigDict, Field
+
+from models.base import StrictModel
 from models.strict_yaml import load_yaml
 
-KEY_SEPARATOR = ":"
+
+class OverrideConventions(StrictModel):
+    """How a command-line override names a key."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    key_separator: str = Field(
+        ":",
+        description=(
+            "What separates the parts of an override's key path (`a:b:c=value`)"
+        ),
+    )
+
+
+OVERRIDE_CONVENTIONS = OverrideConventions()
 
 
 def parse_value(text: str) -> object:
@@ -29,7 +46,7 @@ def apply_overrides(overrides: Iterable[str], base: dict[str, object]) -> None:
             raise ValueError(
                 f"override {override!r} must be KEY[:NESTED...]=VALUE (an '=' with a key before it)"
             )
-        keys = key_path.split(KEY_SEPARATOR)
+        keys = key_path.split(OVERRIDE_CONVENTIONS.key_separator)
         if any(not key for key in keys):
             raise ValueError(f"override {override!r} has an empty key segment")
         current = base
@@ -42,7 +59,7 @@ def apply_overrides(overrides: Iterable[str], base: dict[str, object]) -> None:
             elif isinstance(existing, dict):
                 current = existing
             else:
-                parent = KEY_SEPARATOR.join(keys[: depth + 1])
+                parent = OVERRIDE_CONVENTIONS.key_separator.join(keys[: depth + 1])
                 raise ValueError(
                     f"override {override!r}: {parent!r} is not a mapping "
                     f"({type(existing).__name__}), so nothing can nest under it"

@@ -21,7 +21,15 @@ from pydantic import ValidationError
 from pytest_mock import MockerFixture
 from ulid import ULID
 
-from s3_sync import S3SyncConfig, S3SyncResult, check_reachable, s3_uri_from_arn, sync
+from s3_sync import (
+    S3ListConfig,
+    S3SyncConfig,
+    S3SyncResult,
+    check_reachable,
+    ls,
+    s3_uri_from_arn,
+    sync,
+)
 from s3_sync import logger as s3_logger
 
 # The private test bucket: always this one (user direction, 2026-10-06), as a
@@ -529,3 +537,75 @@ def test_check_reachable_raises_a_clear_error_without_network(
 def test_check_reachable_refuses_a_non_s3_uri() -> None:
     with pytest.raises(ValueError, match="s3://"):
         check_reachable("/local/store")
+
+
+# --- ls ------------------------------------------------------------------------
+
+
+def test_ls_argv_lists_the_prefix_recursively() -> None:
+    assert S3ListConfig(uri="s3://ufs-chem/a/b").argv == [
+        "aws",
+        "s3",
+        "ls",
+        "s3://ufs-chem/a/b/",
+        "--recursive",
+    ]
+    assert S3ListConfig(uri="s3://ufs-chem/a/", profile="p").argv[3:] == [
+        "s3://ufs-chem/a/",
+        "--recursive",
+        "--profile",
+        "p",
+    ]
+    with pytest.raises(ValidationError):
+        S3ListConfig(uri="/a/directory")
+
+
+def test_ls_parses_each_object_in_local_time(
+    mocker: MockerFixture, aws_on_path: str
+) -> None:
+    listing = (
+        b"2026-12-14 12:00:05      1234 runs/01M9/assay-x.0123456789ab.zip\n"
+        b"                           PRE ignored/\n"
+        b"2026-12-14 12:01:00         0 runs/01M9/a name with spaces.txt\n"
+    )
+    run = mocker.patch(
+        "s3_sync.subprocess.run",
+        side_effect=lambda argv, **_kw: _completed(argv, 0, listing),
+    )
+    found = ls(S3ListConfig(uri="s3://ufs-chem/store/runs", profile="p"))
+    assert [(o.uri, o.size) for o in found] == [
+        ("s3://ufs-chem/runs/01M9/assay-x.0123456789ab.zip", 1234),
+        ("s3://ufs-chem/runs/01M9/a name with spaces.txt", 0),
+    ]
+    assert found[0].modified == datetime(2026, 12, 14, 12, 0, 5).astimezone()
+    assert found[0].modified.tzinfo is not None
+    (call,) = run.call_args_list
+    assert call.args[0][0] == aws_on_path
+
+
+def test_ls_of_an_empty_prefix_is_empty(
+    mocker: MockerFixture, aws_on_path: str
+) -> None:
+    _ = aws_on_path
+    mocker.patch(
+        "s3_sync.subprocess.run", side_effect=lambda argv, **_kw: _completed(argv, 1)
+    )
+    assert ls(S3ListConfig(uri="s3://ufs-chem/store")) == []
+
+
+def test_ls_failures_raise_with_the_output(
+    mocker: MockerFixture, aws_on_path: str
+) -> None:
+    _ = aws_on_path
+    mocker.patch(
+        "s3_sync.subprocess.run",
+        side_effect=lambda argv, **_kw: _completed(
+            argv, 255, b"Unable to locate credentials\n"
+        ),
+    )
+    with pytest.raises(subprocess.CalledProcessError) as caught:
+        ls(S3ListConfig(uri="s3://ufs-chem/store"))
+    assert caught.value.output == "Unable to locate credentials\n"
+    mocker.patch("s3_sync.shutil.which", return_value=None)
+    with pytest.raises(FileNotFoundError, match="'aws' not found on PATH"):
+        ls(S3ListConfig(uri="s3://ufs-chem/store"))

@@ -9,12 +9,11 @@ from pathlib import Path
 
 import yaml
 
-from cli import transfers
 from cli.commands import Subparsers
 from cli.graph import read_graph
-from cli.run_config import HARNESS_ROOT
+from cli.run_config import IDENTITY_CONVENTIONS
 from cli.run_report import (
-    DEFAULT_TAIL,
+    RUN_REPORT_CONVENTIONS,
     RunReport,
     SessionSummary,
     StageSummary,
@@ -36,13 +35,17 @@ from cli.sessions import (
     configured_tests,
     harness_node,
     lane_outcomes,
+    lane_test_run_dir,
     load_effective,
+    run_graph,
+    session_log,
     session_started,
     stage_summaries,
     tests_started,
 )
 from logs import as_command, get_logger, log_to_file
 from models.conventions import CONVENTIONS
+from transfer import read as transfers
 
 logger = get_logger("cli")
 
@@ -64,7 +67,17 @@ def register(subparsers: Subparsers, name: str) -> None:
         default=None,
         help=(
             "the run root `run` used: its effective config names the sessions, its "
-            "logs/ supplies the details (default: the harness checkout's parent)"
+            "runs/<run id>/logs/ supply the details (default: the harness checkout's parent)"
+        ),
+    )
+    report_parser.add_argument(
+        "--run",
+        default=None,
+        metavar="GRAPH_RUN_ID",
+        help=(
+            "with --root-dir: report this graph run, from its own copy of its "
+            "task graph and its effective config under runs/<id>/, instead of "
+            "the current one (the run <root_dir>/graph.json names)"
         ),
     )
     roots.add_argument(
@@ -158,11 +171,11 @@ def register(subparsers: Subparsers, name: str) -> None:
     report_parser.add_argument(
         "--tail",
         type=int,
-        default=DEFAULT_TAIL,
+        default=RUN_REPORT_CONVENTIONS.default_tail,
         metavar="N",
         help=(
             f"lines of a failed combination's .out to show, and failed tests of a "
-            f"test run to name (default {DEFAULT_TAIL}; 0: none)"
+            f"test run to name (default {RUN_REPORT_CONVENTIONS.default_tail}; 0: none)"
         ),
     )
     report_parser.add_argument(
@@ -181,15 +194,23 @@ def register(subparsers: Subparsers, name: str) -> None:
 
 def handler(args: argparse.Namespace) -> int:
     """The run report: the sessions of the effective config under --root-dir
-    (every configured one, submit-only or not; logs from <root_dir>/logs),
+    (every configured one, submit-only or not; logs from the session's run
+    under <root_dir>/runs/),
     or the one root --output-root names (application from its run.yaml, the
     directory name as the session, no logs). Exit 0 when every session is
     evaluated, exited 0 and has no issue; 1 otherwise."""
+    if args.transfer is not None or args.against is not None:
+        return _report_transfer(args)
+    report = build_report(args)
+    return 1 if report is None else _emit(report, args)
+
+
+def build_report(args: argparse.Namespace) -> RunReport | None:
+    """The run report `handler` renders for --root-dir or --output-root;
+    None, logged, when the arguments or the root do not allow one."""
     tests: list[TestsSummary] = []
     summaries: list[SessionSummary] = []
     stages: list[StageSummary] = []
-    if args.transfer is not None or args.against is not None:
-        return _report_transfer(args)
     if args.output_root is not None:
         if (
             args.application
@@ -197,12 +218,14 @@ def handler(args: argparse.Namespace) -> int:
             or args.only
             or args.toolchain
             or args.build
+            or args.run
         ):
             logger.error(
                 "--output-root takes one root; --application/--session/--only/"
-                "--toolchain/--build select from the effective config (use --root-dir)"
+                "--toolchain/--build/--run select from the effective config "
+                "(use --root-dir)"
             )
-            return 1
+            return None
         root = args.output_root.resolve()
         manifest = root / CONVENTIONS.run_manifest
         application = "unknown"
@@ -217,14 +240,20 @@ def handler(args: argparse.Namespace) -> int:
         ]
         root_dir = None
     else:
-        root_dir = args.root_dir or HARNESS_ROOT.parent
+        root_dir = args.root_dir or IDENTITY_CONVENTIONS.harness_root.parent
         try:
-            config = load_effective(root_dir)
+            # The current run, or the one --run names (its graph first: it
+            # says whether the root holds the run at all).
+            graph = (
+                read_graph(root_dir)
+                if args.run is None
+                else run_graph(root_dir, args.run)
+            )
+            config = load_effective(root_dir, args.run)
             applications = selected_applications(config, args.application)
             sessions = selected_sessions(config, args.session)
             builds = toolchain_configs(config, args.toolchain)
             check_builds(config, applications, args.build)
-            graph = read_graph(root_dir)
             nodes = all_nodes(graph)
             dry_run = graph.dry_run if graph is not None else False
             stages = stage_summaries(
@@ -250,7 +279,7 @@ def handler(args: argparse.Namespace) -> int:
             )
         except ValueError as exc:
             logger.error("%s", exc)
-            return 1
+            return None
         if args.only != "tests":
             summaries = [
                 summarize_session(
@@ -258,14 +287,14 @@ def handler(args: argparse.Namespace) -> int:
                     application=w.application,
                     session=w.session,
                     toolchain=w.toolchain,
-                    logs_dir=root_dir / "logs",
+                    log=session_log(graph, w.toolchain, w.application, w.session),
                     tail=args.tail,
                     node=harness_node(graph, w.toolchain, w.application, w.session),
                     all_nodes=nodes,
                 )
                 for build in builds
                 for w in configured_sessions(
-                    build, applications, sessions, root_dir / "scripts"
+                    build, applications, sessions, config.layout.scripts_dir, graph
                 )
                 if session_started(config, graph, w)
             ]
@@ -273,6 +302,9 @@ def handler(args: argparse.Namespace) -> int:
             tests = [
                 summarize_tests(
                     t.root,
+                    run_dir=lane_test_run_dir(
+                        root_dir, graph, t.toolchain, t.application, t.build
+                    ),
                     application=t.application,
                     toolchain=t.toolchain,
                     build=t.build,
@@ -286,15 +318,14 @@ def handler(args: argparse.Namespace) -> int:
             ]
         except ValueError as exc:  # a --capture that is not a pattern
             logger.error("%s", exc)
-            return 1
-    report = RunReport(
+            return None
+    return RunReport(
         root_dir=root_dir,
         generated_at=datetime.now(UTC),
         sessions=summaries,
         tests=tests,
         stages=stages,
     )
-    return _emit(report, args)
 
 
 def _emit(report: RunReport, args: argparse.Namespace) -> int:
@@ -316,10 +347,18 @@ def _report_transfer(args: argparse.Namespace) -> int:
     if args.transfer is None:
         logger.error("--against compares with --transfer: name the payload to report")
         return 1
-    if args.application or args.session or args.only or args.toolchain or args.build:
+    if (
+        args.application
+        or args.session
+        or args.only
+        or args.toolchain
+        or args.build
+        or args.run
+    ):
         logger.error(
             "--transfer reports the whole payload; --application/--session/--only/"
-            "--toolchain/--build select from a root's effective config (--root-dir)"
+            "--toolchain/--build/--run select from a root's effective config "
+            "(--root-dir)"
         )
         return 1
     try:
@@ -332,7 +371,7 @@ def _report_transfer(args: argparse.Namespace) -> int:
                     "a transfer carries no output roots: its sessions are in its "
                     "own report (%s/%s)",
                     args.transfer,
-                    transfers.REPORT,
+                    transfers.TRANSFER_READ_CONVENTIONS.report,
                 )
             status = _emit(report, args)
             if args.against is not None:
@@ -351,12 +390,14 @@ def _report_transfer(args: argparse.Namespace) -> int:
     return status
 
 
-def report_to(root_dir: Path, path: Path) -> int:
-    """`report` with its defaults over one root, under its own command tag,
-    its lines also written to `path`: what `transfer` writes as report.txt.
-    Returns report's exit status."""
+def report_to(root_dir: Path, path: Path, run_id: str) -> tuple[int, RunReport | None]:
+    """`report` with its defaults over graph run `run_id` of one root, under
+    its own command tag, its lines also written to `path`: what `transfer`
+    writes as report.txt. Returns report's exit status and the report it
+    rendered (None when it could not build one), for the run's manifest."""
     parser = argparse.ArgumentParser(prog="report")
     register(parser.add_subparsers(), "report")
-    args = parser.parse_args(["report", f"--root-dir={root_dir}"])
+    args = parser.parse_args(["report", f"--root-dir={root_dir}", f"--run={run_id}"])
     with as_command("report"), log_to_file(path):
-        return handler(args)
+        report = build_report(args)
+        return (1 if report is None else _emit(report, args)), report

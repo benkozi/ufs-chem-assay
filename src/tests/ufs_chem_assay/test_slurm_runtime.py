@@ -14,11 +14,11 @@ from applications.cece.settings import CeceSettings
 from applications.registry import get_application
 from benchmarks import SlurmAccounting
 from jobs import JobRef, SlurmJobError, SlurmJobTimeout, SubmittedJob
-from lmod import LMOD_INIT, module_lines
+from lmod import LMOD_CONVENTIONS, module_lines
 from platforms import ModuleInit, Platform, Runtime, default_runtime
 from resolution import resolve_output_roots
 from runner import (
-    TEMPLATE_PATH,
+    RUNNER_CONVENTIONS,
     build_command,
     driver_command,
     finish_driver_job,
@@ -76,8 +76,8 @@ def test_job_env_pairs() -> None:
 
 
 def test_template_is_shipped_and_strict() -> None:
-    assert TEMPLATE_PATH.name == "driver-job.sbatch.j2"
-    assert TEMPLATE_PATH.is_file()
+    assert RUNNER_CONVENTIONS.template_path.name == "driver-job.sbatch.j2"
+    assert RUNNER_CONVENTIONS.template_path.is_file()
     with pytest.raises(UndefinedError):
         render_job_script(
             job_name="x",
@@ -190,7 +190,7 @@ def test_write_job_script_renders_from_settings(tmp_path: Path) -> None:
     assert "#SBATCH --job-name=ufs-chem-assay-x" in text
     # The default module environment: purge, the checkout's own modulefiles.
     lines = text.splitlines()
-    start = lines.index(LMOD_INIT)
+    start = lines.index(LMOD_CONVENTIONS.lmod_init)
     assert lines[start + 1 : start + 5] == [
         "module purge",
         "module use /host/cece/modulefiles",
@@ -224,7 +224,7 @@ def test_write_job_script_loads_the_configured_module_environment(
     )
     lines = script.read_text().splitlines()
     start = lines.index("module reset")
-    assert lines[start - 1] == LMOD_INIT
+    assert lines[start - 1] == LMOD_CONVENTIONS.lmod_init
     assert lines[start : start + 7] == [
         "module reset",
         "export kokkos_ver=4.5.01",
@@ -456,14 +456,14 @@ def test_run_driver_refuses_the_slurm_runtime(tmp_path: Path) -> None:
 
 
 def test_slurm_roots_are_host_roots() -> None:
-    host, driver = resolve_output_roots(
+    roots = resolve_output_roots(
         "runs",
         Path("/host/cece"),
         Runtime.SLURM,
         container_workdir=CeceSettings.container_workdir,
     )
-    assert host == Path("/host/cece/runs")
-    assert driver == PurePosixPath("/host/cece/runs")
+    assert roots.host == Path("/host/cece/runs")
+    assert roots.driver == PurePosixPath("/host/cece/runs")
 
 
 def test_docker_and_native_paths_unchanged_by_the_new_runtime() -> None:

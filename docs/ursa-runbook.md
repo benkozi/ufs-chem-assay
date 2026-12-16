@@ -7,7 +7,7 @@ harness from a login node, one Slurm job per driver call. The
 gcafs-anthro configuration has its own runbook on top of this one:
 [gcafs-anthro-runbook.md](gcafs-anthro-runbook.md).
 `ufs-chem-assay run --config-file=config/ursa.yaml` automates the same
-sequence (each stage renders to a script under `<root_dir>/scripts/`, so
+sequence (each stage renders to a script under `<root_dir>/runs/<run id>/scripts/`, so
 the two are the same commands).
 
 Set these once in your shell; every step below uses them:
@@ -142,7 +142,8 @@ TESTS=(
 )
 uv run ufs-chem-assay run --config-file=config/ursa.yaml --application cece \
     --stage build --stage test --dry-run --override "${TESTS[@]}"
-less $ROOT/scripts/04-test-cece.sh $ROOT/scripts/04-test-cece.sbatch
+RUN=$(ls -d $ROOT/runs/* | tail -1)   # the newest run (ULIDs sort by time)
+less $RUN/scripts/04-test-cece.sh $RUN/scripts/04-test-cece.sbatch
 uv run ufs-chem-assay run --config-file=config/ursa.yaml --application cece \
     --stage build --stage test --override "${TESTS[@]}"
 uv run ufs-chem-assay watch --only tests     # evaluates the job when it leaves the queue
@@ -151,15 +152,16 @@ uv run ufs-chem-assay report --only tests
 
 The test stage submits one job — `04-test-cece.sbatch`: `ctest` directly
 on a compute node, each MPI test launching its own ranks — and returns;
-`$ROOT/tests/cece/` then holds `tests.yaml` (the test ledger), the job's
-`tests-<job id>.out` and junit report, and `benchmarks.csv` (one row per
-evaluated run). By hand, `ctest --test-dir $ROOT/CECE/build
+the test run's own directory, `$ROOT/runs/<run id>/tests/cece/<test run
+id>/`, then holds `tests.yaml` (the test ledger), the job's
+`tests-<job id>.out` and junit report, and its row `benchmark.csv`;
+`$ROOT/tests/cece/benchmarks.csv` has one row per evaluated run. By hand, `ctest --test-dir $ROOT/CECE/build
 --output-on-failure` inside an allocation, with the modules loaded, is
 the same suite. Two things to know: this replaces the Release build in
 `$ROOT/CECE/build` with a Debug one, so rebuild (section 4) before the
 driver sessions if their timings matter — the benchmark rows record the
-build type either way — and `ufs-chem-assay cancel --tests-root
-$ROOT/tests/cece` scancels a queued test job.
+build type either way — and `ufs-chem-assay cancel --test-run
+<test run directory>` scancels a queued test job.
 
 ## 5. Data
 
@@ -190,20 +192,21 @@ and override any other key from the command line instead of editing —
 `--override applications:cece:ref=<branch or full commit id>` for another
 CECE ref (a commit is checked out detached and never pulled). The
 effective configuration (file plus overrides) is written to
-`$ROOT/scripts/run-config.yaml` and the DAG task graph to
-`$ROOT/graph.json` on every invocation.
+`$ROOT/runs/<run id>/scripts/run-config.yaml` and the DAG task graph to
+`$ROOT/graph.json` (and the run's own copy, `$ROOT/runs/<run id>/graph.json`)
+on every invocation; each invocation is a new run with its own directory.
 
 ```bash
 cd $ROOT/ufs-chem-assay
 uv run ufs-chem-assay run --config-file=config/ursa.yaml --dry-run
 ```
 
-The dry run renders every stage to `$ROOT/scripts/<NN>-<stage>-<application>.sh`
+The dry run renders every stage to `$ROOT/runs/<run id>/scripts/<NN>-<stage>-<application>.sh`
 — per session for the harness stage and its second half:
 `05-harness-cece-simple-maccity.sh` and `06-resume-cece-simple-maccity.sh`,
 and the same pair for `gcafs-anthro` (`config/ursa.yaml` ships two
-sessions, each its own pytest session under
-`$ROOT/CECE/ufs-chem-assay-output/<session>`; `--session simple-maccity`
+sessions, each its own pytest session under its graph run,
+`$ROOT/runs/<run id>/sessions/<session>`; `--session simple-maccity`
 narrows to one) — and executes nothing; read
 `05-harness-cece-simple-maccity.sh` before running it. It runs pytest
 **on the login node**, and pytest submits **one Slurm job per driver
@@ -233,25 +236,35 @@ pins `dask_nworkers` to 2.
 cd $ROOT/ufs-chem-assay
 uv run ufs-chem-assay run --config-file=config/ursa.yaml --stage harness --session simple-maccity
 uv run ufs-chem-assay watch --session simple-maccity
-uv run ufs-chem-assay report --session simple-maccity --write $ROOT/logs/report-$(date +%Y%m%d-%H%M%S).yaml
+RUN=$(ls -d $ROOT/runs/* | tail -1)   # the newest run (ULIDs sort by time)
+uv run ufs-chem-assay report --session simple-maccity --write $RUN/report-$(date +%Y%m%d-%H%M%S).yaml
 ```
 
 The harness stage returns within minutes: it logs to
-`$ROOT/logs/05-harness-cece-simple-maccity-<timestamp>.log`, and
+`$RUN/logs/05-harness-cece-simple-maccity-<timestamp>.log`, and
 `squeue -u $USER` shows the per-combo jobs (`ufs-chem-assay-<combo_id>`)
-queued together. `watch` polls `squeue` every `slurm.poll_s` seconds (30
+queued together. `watch` polls `squeue` every `slurm.poll_s` seconds (15
 as shipped; `--interval`), reports each session's jobs as `queued`,
 `running` and `done`, and once a session's jobs have all left the queue
 runs its `06-resume-*` script — the pytest session that evaluates every
 combination (its verdict from `sacct`) and runs the session-end pipeline
 (benchmarks, publish, plots, upload) — one session at a time, logging to
-`$ROOT/logs/06-resume-cece-simple-maccity-<timestamp>.log`; it exits with
+`$RUN/logs/06-resume-cece-simple-maccity-<timestamp>.log`; it exits with
 the sessions' pytest statuses. Kill it and run it again whenever you
 like: a dropped SSH connection loses nothing, so `tmux` is optional;
 `watch --once` is a status report, and `uv run ufs-chem-assay run
 --config-file=config/ursa.yaml --stage resume` evaluates by hand. Without
-`--session` both shipped sessions submit and are watched. Results land in
-`$ROOT/CECE/ufs-chem-assay-output/simple-maccity/`: `run.yaml` (with
+`--session` both shipped sessions submit and are watched. Each `run`
+starts new sessions under its own run directory; below, `RUN` is that
+run's id (`run_id` in `$ROOT/graph.json`, also the `run <id>:` line that
+opens the `run` transcript):
+
+```bash
+RUN=<run id>
+```
+
+Results land in
+`$ROOT/runs/$RUN/sessions/simple-maccity/`: `run.yaml` (with `graph_run_id: $RUN`,
 `application: cece`, `application_commit`, the harness's own
 `harness_version` and `harness_commit`, `platform: ursa`, `runtime:
 slurm`, `modulefile`, `launch`: the directives, srun options and job
@@ -279,13 +292,13 @@ the combination directory, the resume log). A failed combo is
 reproducible by hand:
 
 ```bash
-cd $ROOT/CECE && sbatch --wait $ROOT/CECE/ufs-chem-assay-output/simple-maccity/<combo_id>/<combo_id>.sbatch
+cd $ROOT/CECE && sbatch --wait $ROOT/runs/$RUN/sessions/simple-maccity/<combo_id>/<combo_id>.sbatch
 ```
 
 then read the `.out` it rewrites. Edit the script in place to
 experiment (a different modulefile, an extra export); the harness
 regenerates it on the next run. To give up on a submission,
-`uv run ufs-chem-assay cancel --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity`
+`uv run ufs-chem-assay cancel --output-root=$ROOT/runs/$RUN/sessions/simple-maccity`
 scancels the session's jobs still queued (and `cancel --root-dir=$ROOT`
 cancels every active Slurm job and same-host local worker tracked in
 `$ROOT/graph.json`); a new `run --stage harness`
@@ -299,9 +312,9 @@ dry-run first, then for real:
 ```bash
 cd $ROOT/ufs-chem-assay
 AWS_PROFILE=<profile> uv run ufs-chem-assay publish-baselines \
-    --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity --dry-run
+    --output-root=$ROOT/runs/$RUN/sessions/simple-maccity --dry-run
 AWS_PROFILE=<profile> uv run ufs-chem-assay publish-baselines \
-    --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity
+    --output-root=$ROOT/runs/$RUN/sessions/simple-maccity
 ```
 
 Each combination the suite compares against goes to
@@ -327,26 +340,27 @@ once written; for a run that was not recorded:
 
 ```bash
 cd $ROOT/ufs-chem-assay
-uv run --no-sync ufs-chem-assay record-benchmarks --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity
+uv run --no-sync ufs-chem-assay record-benchmarks --output-root=$ROOT/runs/$RUN/sessions/simple-maccity
 ```
 
 **Uploading a run.** To keep or share the whole output root (every
-combination's NetCDF, `.out`, `cece.log`, plots, job script), copy it to
-`s3://ufs-chem/assay-output/<run ULID>/` from the login node — resumable,
-re-runnable after a publish, never deleting:
+combination's NetCDF, `.out`, `cece.log`, plots, job script), zip it to
+`s3://ufs-chem/assay-output/runs/$RUN/sessions/simple-maccity/<session ULID>.zip`
+from the login node — one object, replaced when re-run after a publish:
 
 ```bash
 cd $ROOT/ufs-chem-assay
-AWS_PROFILE=<profile> uv run --no-sync ufs-chem-assay upload-output --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity --dry-run
-AWS_PROFILE=<profile> uv run --no-sync ufs-chem-assay upload-output --output-root=$ROOT/CECE/ufs-chem-assay-output/simple-maccity
+AWS_PROFILE=<profile> uv run --no-sync ufs-chem-assay upload-output --output-root=$ROOT/runs/$RUN/sessions/simple-maccity --dry-run
+AWS_PROFILE=<profile> uv run --no-sync ufs-chem-assay upload-output --output-root=$ROOT/runs/$RUN/sessions/simple-maccity
 ```
 
 `harness.upload_output: true` in the run config does it at the end of the
 resume session instead (off in every template; `watch` runs it on the
 login node, which has network).
-On any machine with the bucket credentials, `download-output --ulid <run
-ULID> --dest <dir>` brings the root back to `<dir>/<run ULID>/`; the ULID
-is `run_id` in `run.yaml` and the output root's name in the harness log.
+On any machine with the bucket credentials, `download-output --ulid <session
+ULID> --dest <dir>` (add `--run $RUN` to look under that run alone) finds
+the zip and unpacks the root into `<dir>/<session ULID>/`; the session ULID
+is `run_id` in `run.yaml`.
 
 The `native` runtime (the driver as a direct host process) is not a
 supported path on Ursa: the harness venv and the driver need conflicting

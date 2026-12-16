@@ -15,14 +15,15 @@ from datetime import UTC, datetime
 from enum import StrEnum, unique
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from applications.base import Application, BuildNode, Stage
+from cli.layout import RunLayout
 from cli.run_config import ConcurrencySection, ResolvedSession, RunConfig
 from cli.selectors import build_configs
 from cli.shell import write_script
 from cli.stages import (
-    SCRIPT_INDEX,
+    STAGE_CONVENTIONS,
     render_build_finish,
     render_modulefiles,
     render_stage,
@@ -56,6 +57,20 @@ class NodeState(StrEnum):
     BLOCKED = "blocked"
 
 
+class GraphConventions(StrictModel):
+    """The task graph's node states that end a node."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    terminal_states: frozenset[NodeState] = Field(
+        frozenset({NodeState.PASSED, NodeState.FAILED, NodeState.BLOCKED}),
+        description="The node states a node never leaves",
+    )
+
+
+GRAPH_CONVENTIONS = GraphConventions()
+
+
 @unique
 class NodeRole(StrEnum):
     """Logical role of a task-graph node."""
@@ -68,9 +83,6 @@ class NodeRole(StrEnum):
     TEST = "test"
     HARNESS = "harness"
     RESUME = "resume"
-
-
-_TERMINAL_STATES = frozenset({NodeState.PASSED, NodeState.FAILED, NodeState.BLOCKED})
 
 
 class GraphNode(StrictModel):
@@ -141,7 +153,11 @@ class GraphNode(StrictModel):
         default=None, description="UTC timestamp when execution finished"
     )
     log: Path | None = Field(
-        default=None, description="Path to the node's log file under <root_dir>/logs"
+        default=None,
+        description=(
+            "Path to the node's log file under its graph run's "
+            "<root_dir>/runs/<run id>/logs"
+        ),
     )
     host: str | None = Field(
         default=None, description="Hostname where a local node process was launched"
@@ -162,6 +178,21 @@ class GraphNode(StrictModel):
     run_id: str = Field(
         description="ULID of the `run` invocation that created this node"
     )
+    test_run_id: str | None = Field(
+        default=None,
+        description=(
+            "A test node: the ULID of the test run its latest start made "
+            "(runs/<run_id>/tests/…/<test_run_id>/); null before it starts"
+        ),
+    )
+    session_root: Path | None = Field(
+        default=None,
+        description=(
+            "A harness or resume node: its session's output root, "
+            "<root_dir>/runs/<graph run id>/sessions/…, under the graph run "
+            "whose harness node started the session; null for other nodes"
+        ),
+    )
 
 
 class TaskGraph(StrictModel):
@@ -173,6 +204,10 @@ class TaskGraph(StrictModel):
     )
     created_at: datetime = Field(
         description="UTC timestamp when this graph was created"
+    )
+    root_id: str | None = Field(
+        default=None,
+        description="The id of the root it ran on (<root_dir>/root.yaml); None in a graph written before roots had one",
     )
     dry_run: bool = Field(
         default=False,
@@ -203,7 +238,18 @@ def read_graph(root_dir: Path) -> TaskGraph | None:
     Raises ValueError naming the path when the file contains invalid JSON or
     fails TaskGraph validation.
     """
-    path = graph_path(root_dir)
+    return _read_graph_file(graph_path(root_dir))
+
+
+def read_run_graph(root_dir: Path, run_id: str) -> TaskGraph | None:
+    """Read and validate graph run `run_id`'s own copy of its task graph,
+    `<root_dir>/runs/<run id>/graph.json`, as the run left it; None if
+    absent. ValueError for a run id that is not a plain directory name or a
+    file that is not a task graph."""
+    return _read_graph_file(RunLayout(root_dir=root_dir, run_id=run_id).graph_copy)
+
+
+def _read_graph_file(path: Path) -> TaskGraph | None:
     if not path.is_file():
         return None
     try:
@@ -216,13 +262,24 @@ def read_graph(root_dir: Path) -> TaskGraph | None:
 
 
 def write_graph(root_dir: Path, graph: TaskGraph) -> Path:
-    """Atomically write `graph` as pretty-printed JSON to `<root_dir>/graph.json`."""
+    """Atomically write `graph` as pretty-printed JSON to the run's own copy,
+    `<root_dir>/runs/<run id>/graph.json`, then to the pointer
+    `<root_dir>/graph.json`; returns the pointer. The copy is always the
+    run's latest state, so it holds the graph as the run ended."""
+    text = json.dumps(graph.model_dump(mode="json"), indent=2) + "\n"
+    _write_atomically(
+        RunLayout(root_dir=root_dir, run_id=graph.run_id).graph_copy, text
+    )
     path = graph_path(root_dir)
+    _write_atomically(path, text)
+    return path
+
+
+def _write_atomically(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(graph.model_dump(mode="json"), indent=2) + "\n")
+    tmp.write_text(text)
     os.replace(tmp, path)
-    return path
 
 
 def target_closure(graph: TaskGraph, selected_ids: set[str]) -> set[str]:
@@ -253,7 +310,7 @@ def _stage_node_id(
     build: str | None = None,
 ) -> str:
     name = stage_name(stage, application, toolchain, session=session, build=build)
-    return f"{SCRIPT_INDEX[stage]:02d}-{name}"
+    return f"{STAGE_CONVENTIONS.script_index[stage]:02d}-{name}"
 
 
 def _build_finish_node_id(
@@ -264,7 +321,7 @@ def _build_finish_node_id(
 ) -> str:
     parts = ["build-finish", application, toolchain, build]
     name = "-".join(part for part in parts if part is not None)
-    return f"{SCRIPT_INDEX[Stage.BUILD]:02d}-{name}"
+    return f"{STAGE_CONVENTIONS.script_index[Stage.BUILD]:02d}-{name}"
 
 
 def _canonical_parents_for_toolchain(
@@ -462,7 +519,7 @@ class _TaskGraphBuilder:
             path = write_script(
                 render_stage(Stage.SOURCE, tc_config, app),
                 self._scripts_dir,
-                SCRIPT_INDEX[Stage.SOURCE],
+                STAGE_CONVENTIONS.script_index[Stage.SOURCE],
             )
             logger.info("wrote %s", path)
             tc_nodes[path.stem] = GraphNode(
@@ -484,7 +541,7 @@ class _TaskGraphBuilder:
                 path = write_script(
                     render_stage(Stage.BUILD, variant, app),
                     self._scripts_dir,
-                    SCRIPT_INDEX[Stage.BUILD],
+                    STAGE_CONVENTIONS.script_index[Stage.BUILD],
                 )
                 logger.info("wrote %s", path)
                 node_id = path.stem
@@ -517,7 +574,9 @@ class _TaskGraphBuilder:
                 finish_script = render_build_finish(variant, app)
                 if finish_script is not None:
                     finish_path = write_script(
-                        finish_script, self._scripts_dir, SCRIPT_INDEX[Stage.BUILD]
+                        finish_script,
+                        self._scripts_dir,
+                        STAGE_CONVENTIONS.script_index[Stage.BUILD],
                     )
                     logger.info("wrote %s", finish_path)
                     tc_nodes[finish_path.stem] = GraphNode(
@@ -545,7 +604,7 @@ class _TaskGraphBuilder:
                     sessions=self._sessions,
                 ),
                 self._scripts_dir,
-                SCRIPT_INDEX[Stage.DATA],
+                STAGE_CONVENTIONS.script_index[Stage.DATA],
             )
             logger.info("wrote %s", path)
             tc_nodes[path.stem] = GraphNode(
@@ -570,7 +629,7 @@ class _TaskGraphBuilder:
                 path = write_script(
                     script,
                     self._scripts_dir,
-                    SCRIPT_INDEX[Stage.TEST],
+                    STAGE_CONVENTIONS.script_index[Stage.TEST],
                 )
                 logger.info("wrote %s", path)
                 node_id = path.stem
@@ -597,15 +656,47 @@ class _TaskGraphBuilder:
                     run_id=self._run_id,
                 )
 
+    def _harness_run_id(
+        self, tc_config: RunConfig, app: Application, session: ResolvedSession
+    ) -> str:
+        """The graph run whose harness node starts (this run) or started
+        (an earlier run's, carried over) the session a resume node resumes.
+        ValueError when a resume-only run has no such node to resume."""
+        if Stage.HARNESS in self._stages:
+            return self._run_id
+        harness_id = _stage_node_id(
+            Stage.HARNESS, app.name, tc_config.toolchain, session=session.name
+        )
+        previous = self._previous
+        earlier: dict[str, GraphNode] = {}
+        if previous is not None:
+            earlier = (
+                dict(previous.previous_nodes)
+                if previous.dry_run
+                else {**previous.previous_nodes, **previous.nodes}
+            )
+        if harness_id not in earlier:
+            raise ValueError(
+                f"nothing to resume: no earlier {harness_id} under "
+                f"{tc_config.root_dir} (run the harness stage first)"
+            )
+        return earlier[harness_id].run_id
+
     def _add_harness(
         self, tc_config: RunConfig, tc_nodes: dict[str, GraphNode]
     ) -> None:
         for app in _apps_for(self._applications, Stage.HARNESS):
             for session in self._sessions:
                 path = write_script(
-                    render_stage(Stage.HARNESS, tc_config, app, session),
+                    render_stage(
+                        Stage.HARNESS,
+                        tc_config,
+                        app,
+                        session,
+                        graph_run_id=self._run_id,
+                    ),
                     self._scripts_dir,
-                    SCRIPT_INDEX[Stage.HARNESS],
+                    STAGE_CONVENTIONS.script_index[Stage.HARNESS],
                 )
                 logger.info("wrote %s", path)
                 if session.harness.submit_only:
@@ -626,6 +717,9 @@ class _TaskGraphBuilder:
                     kind=kind,
                     qos=qos,
                     run_id=self._run_id,
+                    session_root=tc_config.session_output_root(
+                        app, session, graph_run_id=self._run_id
+                    ),
                 )
 
     def _add_resume(self, tc_config: RunConfig, tc_nodes: dict[str, GraphNode]) -> None:
@@ -633,10 +727,17 @@ class _TaskGraphBuilder:
             for session in self._sessions:
                 if not session.harness.submit_only:
                     continue
+                harness_run_id = self._harness_run_id(tc_config, app, session)
                 path = write_script(
-                    render_stage(Stage.RESUME, tc_config, app, session),
+                    render_stage(
+                        Stage.RESUME,
+                        tc_config,
+                        app,
+                        session,
+                        graph_run_id=harness_run_id,
+                    ),
                     self._scripts_dir,
-                    SCRIPT_INDEX[Stage.RESUME],
+                    STAGE_CONVENTIONS.script_index[Stage.RESUME],
                 )
                 logger.info("wrote %s", path)
                 tc_nodes[path.stem] = GraphNode(
@@ -649,6 +750,9 @@ class _TaskGraphBuilder:
                     session=session.name,
                     kind=NodeKind.LOCAL,
                     run_id=self._run_id,
+                    session_root=tc_config.session_output_root(
+                        app, session, graph_run_id=harness_run_id
+                    ),
                 )
 
     def _carry_over_previous(self, nodes: dict[str, GraphNode]) -> dict[str, GraphNode]:
@@ -663,7 +767,7 @@ class _TaskGraphBuilder:
             node_id: node
             for node_id, node in combined.items()
             if (self._dry_run or node_id not in nodes)
-            and node.state in _TERMINAL_STATES
+            and node.state in GRAPH_CONVENTIONS.terminal_states
         }
 
 

@@ -25,9 +25,10 @@ from benchmarks import (
     read_benchmarks_csv,
     write_benchmarks_csv,
 )
-from cli.graph import NodeState, TaskGraph, read_graph
+from cli.graph import NodeState, TaskGraph, read_graph, write_graph
 from cli.main import Command, main
-from logs import LOGGER_NAME
+from cli.sessions import current_layout
+from logs import LOG_CONVENTIONS
 from models.conventions import CONVENTIONS
 from platforms import Platform
 from s3_sync import S3SyncConfig
@@ -37,7 +38,7 @@ from tests.ufs_chem_assay.run_configs import run_config_file
 from tests.ufs_chem_assay.stubs import stub_application
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 # The Ursa template: two sessions, each a harness script and (submit_only)
 # a resume script; `run` renders the resume scripts but executes them only
 # when --stage resume asks. Sorted, as _scripts lists them.
@@ -49,14 +50,6 @@ _CECE_SCRIPTS = [
     "05-harness-cece-simple-maccity.sh",
     "06-resume-cece-gcafs-anthro.sh",
     "06-resume-cece-simple-maccity.sh",
-]
-# What a plain `run` executes, in order (sessions in config order).
-_CECE_RUN_ORDER = [
-    "01-source-cece.sh",
-    "02-build-cece.sh",
-    "03-data-cece.sh",
-    "05-harness-cece-simple-maccity.sh",
-    "05-harness-cece-gcafs-anthro.sh",
 ]
 # The local template: one nameless session, no resume.
 _LOCAL_SCRIPTS = [
@@ -79,7 +72,9 @@ def _config(
 
 def _scripts(tmp_path: Path) -> list[str]:
     return sorted(
-        p.name for p in (tmp_path / "root" / "scripts").iterdir() if p.suffix == ".sh"
+        p.name
+        for p in current_layout(tmp_path / "root").scripts_dir.iterdir()
+        if p.suffix == ".sh"
     )
 
 
@@ -108,16 +103,17 @@ def test_dry_run_renders_every_script_and_executes_nothing(
     tick.assert_not_called()
     messages = [record.getMessage() for record in caplog.records]
     assert any("dry run" in m for m in messages)
-    # Nothing but graph.json, scripts/ (with effective config), and logs/
-    # holding only run's transcript (no stage log: nothing ran).
+    # Nothing but graph.json, the root's record and runs/<id>/: scripts/
+    # (with the effective config) and logs/ holding only run's transcript
+    # (nothing ran).
     assert sorted(p.name for p in (tmp_path / "root").iterdir()) == [
         "graph.json",
-        "logs",
-        "scripts",
+        "root.yaml",
+        "runs",
     ]
-    (transcript,) = (tmp_path / "root" / "logs").iterdir()
-    assert transcript.name.startswith("assay-run-")
-    assert (tmp_path / "root" / "scripts" / "run-config.yaml").is_file()
+    (transcript,) = current_layout(tmp_path / "root").logs_dir.iterdir()
+    assert transcript.name == "assay-run.log"
+    assert (current_layout(tmp_path / "root").scripts_dir / "run-config.yaml").is_file()
     graph = read_graph(tmp_path / "root")
     assert graph is not None
     assert graph.dry_run is True
@@ -143,14 +139,15 @@ def test_effective_config_records_overrides(
         )
     assert code == 0
     effective = yaml.safe_load(
-        (tmp_path / "root" / "scripts" / "run-config.yaml").read_text()
+        (current_layout(tmp_path / "root").scripts_dir / "run-config.yaml").read_text()
     )
     assert effective["applications"]["cece"]["ref"] == "develop"
     assert effective["slurm"]["qos"] == "batch"
     assert effective["harness"]["suite_config"] == "ex3-suite.yaml"
     assert effective["root_dir"] == str(tmp_path / "root")
     harness = (
-        tmp_path / "root" / "scripts" / "05-harness-cece-simple-maccity.sh"
+        current_layout(tmp_path / "root").scripts_dir
+        / "05-harness-cece-simple-maccity.sh"
     ).read_text()
     assert "--suite-config=ex3-suite.yaml" in harness
     assert "-q batch" in harness
@@ -296,7 +293,7 @@ def test_test_stage_renders_the_script_and_its_job_and_depends_on_build(
         main(["run", f"--config-file={path}", "--application=cece", "--dry-run"]) == 0
     )
     tick.assert_not_called()
-    scripts = tmp_path / "root" / "scripts"
+    scripts = current_layout(tmp_path / "root").scripts_dir
     assert _scripts(tmp_path) == sorted([*_CECE_SCRIPTS, "04-test-cece.sh"])
     # The whole job is reviewable before anything is submitted.
     job = (scripts / "04-test-cece.sbatch").read_text()
@@ -304,8 +301,8 @@ def test_test_stage_renders_the_script_and_its_job_and_depends_on_build(
     assert "ctest --test-dir build" in job
     assert sorted(p.name for p in (tmp_path / "root").iterdir()) == [
         "graph.json",
-        "logs",
-        "scripts",
+        "root.yaml",
+        "runs",
     ]
     graph = read_graph(tmp_path / "root")
     assert graph is not None
@@ -354,7 +351,10 @@ def test_platform_flag_overrides_file(tmp_path: Path, mocker: MockerFixture) -> 
         == 0
     )
     # The exports follow the overridden platform (local -> docker runtime).
-    harness = tmp_path / "root" / "scripts" / "05-harness-cece-simple-maccity.sh"
+    harness = (
+        current_layout(tmp_path / "root").scripts_dir
+        / "05-harness-cece-simple-maccity.sh"
+    )
     assert "export ASSAY_RUNTIME=docker" in harness.read_text()
 
 
@@ -377,7 +377,9 @@ def test_python_m_cli_entrypoint(tmp_path: Path) -> None:
         timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (tmp_path / "root" / "scripts" / "01-source-cece.sh").is_file()
+    assert (
+        current_layout(tmp_path / "root").scripts_dir / "01-source-cece.sh"
+    ).is_file()
 
 
 def test_bad_stage_name_is_a_usage_error(tmp_path: Path) -> None:
@@ -428,7 +430,7 @@ def test_root_dir_flag_overrides_the_derived_root(
         ]
     )
     assert code == 0
-    harness = root / "scripts" / "05-harness-cece-simple-maccity.sh"
+    harness = current_layout(root).scripts_dir / "05-harness-cece-simple-maccity.sh"
     assert harness.is_file()
     assert f"export CECE_ROOT_DIR={root}/CECE" in harness.read_text()
 
@@ -464,11 +466,12 @@ def test_comprehensive_run_renders_stage_major_per_application(
         "06-resume-stub-simple-maccity",
         "06-resume-stub-gcafs-anthro",
     ]
-    scripts = tmp_path / "root" / "scripts"
+    scripts = current_layout(tmp_path / "root").scripts_dir
     assert "natural_earth" in (scripts / "03-data-cece.sh").read_text()
     assert "natural_earth" not in (scripts / "03-data-stub.sh").read_text()
+    sessions = current_layout(tmp_path / "root").run_dir / "sessions"
     assert (
-        "--combo-output-root=ufs-chem-assay-output/cece/simple-maccity"
+        f"--combo-output-root={sessions}/cece/simple-maccity"
         in (scripts / "05-harness-cece-simple-maccity.sh").read_text()
     )
 
@@ -522,7 +525,9 @@ def test_session_flag_narrows_the_run(
         "05-harness-cece-gcafs-anthro.sh",
         "06-resume-cece-gcafs-anthro.sh",
     ]
-    data = (tmp_path / "root" / "scripts" / "03-data-cece.sh").read_text()
+    data = (
+        current_layout(tmp_path / "root").scripts_dir / "03-data-cece.sh"
+    ).read_text()
     assert "--suite-config=gcafs-anthro-suite.yaml" in data
     assert "simple-maccity" not in data  # only the selected session's inputs
     messages = [record.getMessage() for record in caplog.records]
@@ -569,23 +574,50 @@ def test_stage_resume_runs_the_resume_scripts_only(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     tick = mocker.patch("cli.commands.run.tick_graph")
-    assert (
-        main(
-            [
-                "run",
-                f"--config-file={_config(tmp_path)}",
-                "--application=cece",
-                "--stage",
-                "resume",
-            ]
+    root = tmp_path / "root"
+    # Nothing to resume yet: no harness node ran on this root.
+    with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
+        assert (
+            main(
+                [
+                    "run",
+                    f"--config-file={_config(tmp_path)}",
+                    "--application=cece",
+                    "--stage",
+                    "resume",
+                ]
+            )
+            == 1
         )
-        == 0
-    )
-    tick.assert_called_once()
+    assert "05-harness-cece-simple-maccity" in caplog.records[-1].getMessage()
+    tick.assert_not_called()
+    caplog.clear()
+
+    # The harness stage runs (its submit half), then a resume-only rerun.
+    def run_stage(stage: str) -> TaskGraph:
+        argv = ["run", f"--config-file={_config(tmp_path)}", "--application=cece"]
+        assert main([*argv, "--stage", stage]) == 0
+        graph = read_graph(root)
+        assert graph is not None
+        return graph
+
+    first = run_stage("harness")
+    for node in first.nodes.values():
+        node.state = NodeState.PASSED
+    write_graph(root, first)
+    second = run_stage("resume")
+    assert tick.call_count == 2
     assert _scripts(tmp_path) == [
         "06-resume-cece-gcafs-anthro.sh",
         "06-resume-cece-simple-maccity.sh",
     ]
+    # The rerun resumes the sessions the first run submitted, under its run.
+    assert second.run_id != first.run_id
+    earlier = root / "runs" / first.run_id / "sessions" / "simple-maccity"
+    resume = second.nodes["06-resume-cece-simple-maccity"]
+    assert resume.session_root == earlier
+    script = current_layout(root).scripts_dir / "06-resume-cece-simple-maccity.sh"
+    assert f"--combo-output-root={earlier}" in script.read_text()
     # Without submit_only there is nothing to resume: a clean error.
     tick.reset_mock()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
@@ -634,7 +666,7 @@ def test_without_application_every_configured_one_runs(
     path = _config(tmp_path)
     assert main(["run", f"--config-file={path}", "--dry-run"]) == 0
     effective = yaml.safe_load(
-        (tmp_path / "root" / "scripts" / "run-config.yaml").read_text()
+        (current_layout(tmp_path / "root").scripts_dir / "run-config.yaml").read_text()
     )
     configured = yaml.safe_load(path.read_text())["applications"]
     assert effective["selected_applications"] == list(configured)
@@ -670,7 +702,10 @@ def test_application_all_and_multi_selectors(
             ]
         )
         assert code == 0
-        assert sorted(p.name for p in (root / "scripts").glob("*.sh")) == expected
+        assert (
+            sorted(p.name for p in current_layout(root).scripts_dir.glob("*.sh"))
+            == expected
+        )
 
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert (
@@ -1057,7 +1092,7 @@ def test_publish_baselines_exit_code_follows_the_records(
 ) -> None:
     occupied = frozenset({f"s3://ufs-chem/baselines/{publish_env.combos[1].combo_id}/"})
     mocker.patch("baselines.publish.sync", side_effect=fake_sync(occupied))
-    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+    with caplog.at_level(logging.INFO, logger=LOG_CONVENTIONS.logger_name):
         code = main(["publish-baselines", f"--output-root={publish_env.root}"])
     assert code == 1
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
@@ -1406,17 +1441,28 @@ def test_upload_and_download_output_round_trip_through_a_directory_store(
         assert main(["upload-output", f"--output-root={output_env}", "--dry-run"]) == 0
     assert not (tmp_path / "store").exists()
     assert main(["upload-output", f"--output-root={output_env}"]) == 0
-    copy = tmp_path / "store" / "01JRUNRUNRUNRUNRUNRUNRUNRU"
-    assert (copy / "01JCOMBOCOMBOCOMBOCOMBOCOM" / "x.nc").read_bytes() == b"nc"
-    assert (copy / "upload.yaml").is_file()
+    copy = tmp_path / "store" / "sessions" / "01JRUNRUNRUNRUNRUNRUNRUNRU.zip"
+    assert copy.is_file()
     dest = tmp_path / "back"
-    assert (
-        main(["download-output", "--ulid=01JRUNRUNRUNRUNRUNRUNRUNRU", f"--dest={dest}"])
-        == 0
-    )
-    assert (dest / "01JRUNRUNRUNRUNRUNRUNRUNRU" / "run.yaml").is_file()
+    with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
+        for run in ([], ["--run=01JGRAPH"]):
+            code = main(
+                [
+                    "download-output",
+                    "--ulid=01JRUNRUNRUNRUNRUNRUNRUNRU",
+                    f"--dest={dest}",
+                    *run,
+                ]
+            )
+            assert code == (0 if not run else 1)
+    back = dest / "01JRUNRUNRUNRUNRUNRUNRUNRU"
+    assert (back / "01JCOMBOCOMBOCOMBOCOMBOCOM" / "x.nc").read_bytes() == b"nc"
+    assert (back / "upload.yaml").is_file()
     messages = [r.getMessage() for r in caplog.records]
-    assert any("dry run: run 01JRUN" in m for m in messages)
+    assert any("dry run: session 01JRUN" in m for m in messages)
+    assert any("downloaded session 01JRUN" in m for m in messages)
+    # --run looks under that graph run only: a direct session is not there.
+    assert any("no output for 01JRUN" in m for m in messages)
 
 
 def test_output_subcommands_clean_errors(
@@ -1699,7 +1745,7 @@ def test_a_comprehensive_run_renders_each_application_its_own_stages(
         "06-resume-cece-simple-maccity",
         "06-resume-cece-gcafs-anthro",
     ]
-    scripts = tmp_path / "root" / "scripts"
+    scripts = current_layout(tmp_path / "root").scripts_dir
     assert (scripts / "04-test-kokkos-smoke.sbatch").is_file()
     # The harness-wide data lines still render once, under the first
     # application that has a data stage.
@@ -1734,7 +1780,9 @@ def test_the_shared_data_lines_follow_the_first_application_with_a_data_stage(
         == 0
     )
     assert _scripts(tmp_path) == ["03-data-cece.sh"]
-    data = (tmp_path / "root" / "scripts" / "03-data-cece.sh").read_text()
+    data = (
+        current_layout(tmp_path / "root").scripts_dir / "03-data-cece.sh"
+    ).read_text()
     assert "natural_earth" in data
 
 
@@ -1752,7 +1800,7 @@ def test_watch_and_report_see_sessions_only_for_driver_applications(
         config,
         selected_applications(config, None),
         selected_sessions(config, None),
-        tmp_path / "root" / "scripts",
+        current_layout(tmp_path / "root").scripts_dir,
     )
     assert {w.application for w in watched} == {"cece"}
     assert len(watched) == 2
@@ -1764,3 +1812,26 @@ def test_fetch_refuses_an_application_without_a_driver_suite(
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         assert main(["fetch", "--application=catchem"]) == 1
     assert "catchem has no driver suite" in caplog.text
+
+
+@pytest.mark.parametrize("runtime", ["docker", "native"])
+def test_two_runs_keep_their_sessions_apart(
+    tmp_path: Path, mocker: MockerFixture, runtime: str
+) -> None:
+    # Each run's session root is under its own run directory, an absolute host
+    # path on every runtime; nothing is cleaned, nothing is shared.
+    mocker.patch("cli.commands.run.tick_graph")
+    path = _config(tmp_path, "local.yaml", overrides={"harness.runtime": runtime})
+    roots = []
+    for _ in range(2):
+        assert main(["run", f"--config-file={path}", "--stage", "harness"]) == 0
+        layout = current_layout(tmp_path / "root")
+        graph = read_graph(tmp_path / "root")
+        assert graph is not None
+        (node,) = [n for n in graph.nodes.values() if n.application == "cece"]
+        assert node.session_root == layout.run_dir / "sessions" / "cece"
+        text = (layout.scripts_dir / node.script).read_text()
+        assert f"--combo-output-root={node.session_root}" in text
+        assert "--combo-clean-root" not in text
+        roots.append(node.session_root)
+    assert roots[0] != roots[1]

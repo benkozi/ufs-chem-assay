@@ -3,11 +3,11 @@
 # Slurm job at once, then polling (the slurm runtime). Two sessions ship
 # enabled — simple-maccity (the base sections as written) and gcafs-anthro
 # (its own suite, timeout cap and job geometry) — each its own pytest session
-# under <output_root>/<session>; a commented exhaustive-maccity entry shows
+# under <root_dir>/runs/<run id>/sessions/<session>; a commented exhaustive-maccity entry shows
 # how to add one. From a runbook-layout checkout:
 #   ufs-chem-assay run --config-file=config/ursa.yaml [--dry-run] [--session NAME]...
 #   ufs-chem-assay watch  # evaluates each session when its jobs are done
-# Every stage renders to <root_dir>/scripts/<NN>-<stage>-<application>[-<session>].sh
+# Every stage renders to <root_dir>/runs/<run id>/scripts/<NN>-<stage>-<application>[-<session>].sh
 # and <root_dir>/graph.json; `run` starts the first ready wave and `watch` drives
 # the graph to completion. With harness.submit_only, the harness stage submits the
 # driver jobs and 06-resume-* finishes the session once they leave the queue.
@@ -60,14 +60,12 @@ outputs:
   store: s3://ufs-chem/assay-output  # ASSAY_OUTPUT_STORE: an s3://bucket/prefix or a local directory
 harness:
   suite_config: simple-maccity-suite.yaml  # regex over *-suite.yaml names; every match runs
-  output_root: ufs-chem-assay-output  # relative: under the checkout; absolute: anywhere writable
-  clean_root: true  # removes only a previous harness root (one with run.yaml)
   pytest_dry_run: false  # pytest --dry-run: generate everything, execute no driver
   pytest_args: []  # e.g. [-x, -k, map-consd]
   publish_baselines: false  # pytest --publish-baselines: publish passing compared combos at session end
   no_suite_update: false  # pytest --no-suite-update: publish without repointing the suite files
   record_benchmarks: true  # pytest --record-benchmarks: append the run's rows to the suites' benchmarks.csv; commit
-  upload_output: false  # pytest --upload-output: copy the whole output root to outputs.store/<run ULID> at session end
+  upload_output: false  # pytest --upload-output: zip the output root into outputs.store at session end
   submit_only: true  # pytest --submit-only: submit every job, write jobs.yaml, stop; `watch` evaluates (slurm only)
   runtime:  # ASSAY_RUNTIME; null = the platform's default (slurm here)
   launcher: ''  # ASSAY_LAUNCHER; ignored under slurm
@@ -83,7 +81,7 @@ slurm:  # the per-driver job (ASSAY_SBATCH_ARGS); time limit = the suite timeout
   account: epic  # sbatch -A; the default when omitted
   qos: debug  # 30 min cap per job; `batch` (8 h) for long drivers
   queue_wait_s: 3600  # queue allowance per job before the harness cancels it; hours on `batch`
-  poll_s: 30  # ASSAY_SLURM_POLL_S: seconds between squeue polls while a job is queued or running
+  poll_s: 15  # ASSAY_SLURM_POLL_S: seconds between squeue polls while a job is queued or running
   partition: u1-compute
   ntasks: 1  # sbatch -n and srun --ntasks: MPI tasks per driver job (the driver splits latitude bands across them)
   cpus: 8  # sbatch -c: cores per task; the driver uses them all as threads unless env says otherwise
@@ -93,8 +91,9 @@ slurm:  # the per-driver job (ASSAY_SBATCH_ARGS); time limit = the suite timeout
 # overlaid on every application section and built under <root_dir>/<name>; `run --toolchain NAME ...` or `all`
 # selects them. None here: one unnamed build, the module keys on the application section above.
 toolchains: {}
-# sessions: one pytest session per entry, each under <output_root>/<session>; an entry overlays the harness:,
-# slurm: and baselines: sections above, one level deep (an overlaid key replaces the base value whole).
+# sessions: one pytest session per entry, each under <root_dir>/runs/<run id>/sessions/<session>; an entry
+# overlays the harness:, slurm: and baselines: sections above, one level deep (an overlaid key replaces the
+# base value whole).
 # --session NAME selects an entry; --override sessions:<name>:<section>:<key>=<value> reaches one.
 sessions:
   simple-maccity: {}  # the base sections as written: simple-maccity-suite.yaml, 8 cores, debug

@@ -45,7 +45,9 @@ cat > /gpfs/f7/epic/proj-shared/<you>/git/ufs-chem-assay/config/c7.local.yaml <<
 # My daily C7 run: everything else is config/gaea-c7.yaml's.
 extends: config/gaea-c7.yaml
 root_dir: /gpfs/f7/epic/proj-shared/<you>/sandbox/work-ufs-chem-assay
-transfer_dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
+transfer:
+  git:
+    dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
 selected_stages: [source, build, test]  # selected_applications omitted: every application (cece, catchem, ufs-chem-coupling-protos)
 EOF
 ```
@@ -61,7 +63,7 @@ ops/assay run --config-file config/c7.local.yaml --dry-run
 ```
 
 It should say `applications: cece, catchem, ufs-chem-coupling-protos; ... stages: source, build, test;
-toolchains: oneapi` and write the scripts under `<root>/scripts/`. Then
+toolchains: oneapi` and write the scripts under `<root>/runs/<run id>/scripts/`. Then
 `ls .uv` shows `cache` and `python`.
 
 ## Daily
@@ -81,11 +83,11 @@ ops/assay-run.sh config/c7.local.yaml
 ```
 
 The last line is `run: stages exit N, watch exit M`. The transcript is
-`<root>/logs/assay-run-<YYYYmmdd-HHMMSS>.log`; each stage's own output is in
+`<root>/runs/<run id>/logs/assay-run.log` (the newest run is the last directory under `<root>/runs/`); each stage's own output is in
 its stage log beside it.
 
-Send it to the transfer repo (zips the logs, scripts, records, tests roots,
-CMake caches and `report.txt` into one payload, `transfer/assay-<YYYYmmdd-HHMM>.zip`,
+Send it to the transfer repo (zips the run's directory under `runs/`, what it
+carried over, the tests roots' histories, CMake caches and `report.txt` into one payload, `transfer/assay-<platform>-<graph run id>.zip`,
 then pull, add, commit, push; only the zip is committed):
 
 ```bash
@@ -97,16 +99,30 @@ first, or to name the payload, call the harness command itself:
 `ops/assay transfer --config-file config/c7.local.yaml --dry-run` (or
 `--name assay-<something>`). An existing name is refused.
 
+Old runs pile up under `<root>/runs/`. Once the output store holds them
+(`transfer.s3.enabled: true` in your file, so `transfer` sends each run's
+zip there), keep the newest few and remove the rest; without `--apply` it
+only says what it would remove:
+
+```bash
+ops/assay clean --config-file config/c7.local.yaml --keep 3 --apply
+```
+
+It keeps the current run, runs still being tested, and any run the store
+does not hold as it is now (a WARNING, exit 1); it never touches checkouts,
+builds, `benchmarks.csv` or the store. Without the store, `--unmirrored`
+removes them anyway.
+
 ## On the laptop: benchmarks
 
 Once the transfer has synced:
 
 ```bash
 cd <your laptop's harness checkout>
-ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<YYYYmmdd-HHMM>.zip --dry-run
+ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<platform>-<graph run id>.zip --dry-run
 ```
 
-It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` directory works too). To look at the run, `unzip assay-<YYYYmmdd-HHMM>.zip` gives `assay-<YYYYmmdd-HHMM>/`, with `report.txt` at its top. Drop `--dry-run` to append, then review `git diff -- 'src/tests/config/*/tests-benchmarks.csv'` and commit. (Plain `uv run ufs-chem-assay ...` works on the laptop too; `ops/assay` keeps its uv apart there as well.)
+It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` directory works too). To look at the run, `unzip assay-<platform>-<graph run id>.zip` gives `assay-<platform>-<graph run id>/`, with `report.txt` at its top. Drop `--dry-run` to append, then review `git diff -- 'src/tests/config/*/tests-benchmarks.csv'` and commit. (Plain `uv run ufs-chem-assay ...` works on the laptop too; `ops/assay` keeps its uv apart there as well.)
 
 ## Other runs
 
@@ -130,7 +146,7 @@ It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` dire
   config; to test another, override it in your file:
   `applications: {ufs-chem-coupling-protos: {ref: <branch>}}`.
 - **Rerun exactly what a root ran:**
-  `ops/assay-run.sh <root>/scripts/run-config.yaml`.
+  `ops/assay-run.sh <root>/runs/<run id>/scripts/run-config.yaml`.
 - **A one-off flag** (no module reset or git pull):
   `ops/assay run --config-file config/c7.local.yaml --watch --stage test`.
 
@@ -141,7 +157,12 @@ It reads the zip in place (no need to unzip it; the unzipped `assay-<...>/` dire
 | `usage: ops/assay-run.sh <run config yaml>` | The bootstrap takes exactly one argument, the file. |
 | `no such file ... ops/env.sh` | You ran the old bootstrap: `git pull` once by hand (above). |
 | `...: extends ..., which does not exist` | `extends:` is relative to the harness checkout: `config/gaea-c7.yaml`. |
-| `transfer: ... sets no transfer_dir` | Add `transfer_dir:` to your file. |
-| `transfer: ... already exists: pass another --name` | Two transfers in one minute, or a reused name. |
+| `transfer: no destination configured: set transfer.git.dir or transfer.s3.enabled` | Add `transfer: {git: {dir: ...}}` (or `s3: {enabled: true}` for the output store) to your file. |
+| `transfer: s3: cannot reach <bucket>.s3.amazonaws.com:443` | No route to S3 from this node; git still got the payload. Transfer from a node with one, or `--to git`. |
+| `transfer: s3: cannot list s3://.../runs/<id>: aws s3 ls exited 255: Unable to locate credentials` | Configure AWS credentials (or `transfer.s3.profile`); `--to git` meanwhile. |
+| `transfer: s3: s3://.../runs/<id>/<name>.<digest>.zip already holds this run's files (digest ...); nothing uploaded` | Not an error: nothing changed since the last transfer of that run. |
+| `... transfer.s3.uri ... Extra inputs are not permitted` | The key went away: the run zip goes to the output store (`outputs.store`); set `transfer: {s3: {enabled: true}}`. |
+| `... transfer_dir ... Extra inputs are not permitted` | The key moved: `transfer_dir: X` is now `transfer:` / `git:` / `dir: X`. |
+| `transfer: git: ... already exists: pass another --name` | Two transfers in one minute, or a reused name. |
 | uv downloads into `$HOME` | It was called as plain `uv run`, not `ops/assay`: on C7, always `ops/assay`. |
 | the prototypes' `log_cece_met_catchem` fails on `value <KB> exceeds 2000000` | A PET held more than C7's known extra: on some runs rank 0 holds 0.8 GB over the other ranks, which the template's `-DPROTOS_MEMORY_CEILING_HEADROOM_KB=800000` allows for. Keep the run's PET logs; the prototypes' runbook, section 20, has what to sample. |

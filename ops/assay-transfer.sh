@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ops/assay-transfer.sh: the daily loop's second step, read like the first:
 # `ufs-chem-assay transfer` on one run config, through ops/assay. It zips the
-# config's root into <transfer_dir>/<name>.zip and commits and pushes it.
+# config's root into <name>.zip and delivers it to each destination in its
+# transfer: section (git: transfer.git.dir, committed and pushed).
 #
 #   ops/assay-transfer.sh <run config yaml>   e.g. config/c7.local.yaml
 #

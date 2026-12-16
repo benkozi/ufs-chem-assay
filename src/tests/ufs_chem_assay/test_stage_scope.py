@@ -12,20 +12,24 @@ from pathlib import Path
 import pytest
 import yaml
 from pytest_mock import MockerFixture
+from ulid import ULID
 
 import apptests
-from cli.graph import NodeState, read_graph, write_graph
+from cli.graph import NodeRole, NodeState, read_graph, write_graph
+from cli.layout import RunLayout
 from cli.main import main
+from cli.sessions import current_layout
 from jobs import TestProvenance
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from platforms import Platform, Runtime
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
     load_run_config,
+    make_test_run,
     run_config_file,
 )
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _GAEA_C7 = TEMPLATES_DIR / "gaea-c7.yaml"
 _C7_RUN = ("--stage=source", "--stage=build", "--stage=test")
 _PROVENANCE = TestProvenance(
@@ -93,22 +97,42 @@ def _watch(
 
 
 def _effective(root: Path) -> dict[str, object]:
-    data = yaml.safe_load((root / "scripts" / "run-config.yaml").read_text())
+    data = yaml.safe_load(current_layout(root).effective_config.read_text())
     assert isinstance(data, dict)
     return data
 
 
-def _evaluated(tests_root: Path, application: str, build: str | None = None) -> None:
-    """A test run recorded and evaluated (exit 0) at tests_root."""
+def _evaluated(root: Path, application: str, build: str | None = None) -> None:
+    """A test run of the lane recorded and evaluated (exit 0) in its own
+    directory under the graph run, its test node naming it, its row in the
+    lane's tests root."""
+    graph = read_graph(root)
+    assert graph is not None
+    (node,) = (
+        node
+        for node in graph.nodes.values()
+        if node.role is NodeRole.TEST
+        and node.application == application
+        and node.build == build
+    )
+    test_run_id = str(ULID())
+    run_dir = RunLayout(root_dir=root, run_id=node.run_id).test_run_dir(
+        "oneapi", application, build, test_run_id
+    )
     apptests.record_local(
-        tests_root,
+        make_test_run(run_dir, test_run_id),
         application=application,
         toolchain="oneapi",
         build=build,
         provenance=_PROVENANCE,
     )
-    (tests_root / "tests.out").write_text("tic: x\ntoc: y\n")
-    apptests.evaluate(tests_root, exit_status=0)
+    (run_dir / "tests.out").write_text("tic: x\ntoc: y\n")
+    tests_root = root / "oneapi" / "tests" / application
+    apptests.evaluate(
+        run_dir, tests_root / build if build else tests_root, exit_status=0
+    )
+    node.test_run_id = test_run_id
+    write_graph(root, graph)
 
 
 # ── the recorded selection ──────────────────────────────────────────────────
@@ -160,8 +184,7 @@ def test_report_leaves_out_a_session_no_run_started(
         ("catchem", "musica"),
         ("ufs-chem-coupling-protos", None),
     ):
-        tests_root = root / "oneapi" / "tests" / name
-        _evaluated(tests_root / build if build else tests_root, name, build)
+        _evaluated(root, name, build)
     code, lines = _report(root, caplog)
     assert code == 0
     assert lines[0].startswith("report: 0 session(s), 4 test run(s), 8 stage(s) ")
@@ -187,17 +210,24 @@ def test_run_carries_previous_terminal_nodes_into_graph(
     assert "04-test-cece-oneapi" in graph.previous_nodes
 
 
-def test_report_covers_a_root_that_has_a_ledger(
+def test_report_covers_the_test_run_a_later_build_only_run_carried_over(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # A build-only run (no test stage selected or recorded), and a test run
-    # made by hand (submit-tests / evaluate-tests): its ledger puts it in.
+    # A test run, then a build-only run (no test stage selected): the earlier
+    # run's test node is carried over, and the test run it names, under the
+    # earlier graph run, is still reported.
     root = tmp_path / "root"
+    assert _run_c7(root, mocker, *_C7_RUN, application="cece") == 0
+    _pass_all_nodes(root)
+    _evaluated(root, "cece")
+    earlier = current_layout(root).run_id
     assert _run_c7(root, mocker, "--stage=source", "--stage=build") == 0
-    _evaluated(root / "oneapi" / "tests" / "cece", "cece")
+    assert current_layout(root).run_id != earlier
     _code, lines = _report(root, caplog, "--only", "tests")
-    assert lines[0].startswith("report: 0 session(s), 1 test run(s), 8 stage(s) ")
     assert any(line.startswith("tests cece/oneapi ") for line in lines)
+    assert not any("not submitted" in line for line in lines if "cece" in line)
+    # A lane whose test stage no run started is left out.
+    assert not any(line.startswith("tests catchem") for line in lines)
 
 
 def test_report_covers_a_dry_run_selection(
@@ -227,8 +257,7 @@ def test_watch_follows_the_test_runs_of_a_run_without_sessions(
         ("catchem", "musica"),
         ("ufs-chem-coupling-protos", None),
     ):
-        tests_root = root / "oneapi" / "tests" / name
-        _evaluated(tests_root / build if build else tests_root, name, build)
+        _evaluated(root, name, build)
     code, lines = _watch(root, mocker, caplog)
     assert code == 0
     assert any("0 session(s) and 4 test run(s)" in line for line in lines)

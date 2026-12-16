@@ -1,7 +1,9 @@
 """`ufs-chem-assay evaluate-tests`: turn a finished run of an application's
 own tests into a verdict and a benchmark row — what the rendered test stage
-calls under docker and native, and the by-hand path under slurm when
-`watch` is not used."""
+calls under docker and native (after begin-tests started the run), and the
+by-hand path under slurm when `watch` is not used. The run: --test-run-id's
+directory under the graph run, else the one the lane's test node in
+<root_dir>/graph.json names."""
 
 from __future__ import annotations
 
@@ -12,10 +14,10 @@ import apptests
 from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
 from applications.ufs_weather_model.evaluate import evaluate_wm_run
 from benchmarks import SlurmAccounting
-from cli.commands import Subparsers
-from cli.run_config import HARNESS_ROOT
+from cli.commands import Subparsers, add_run_id_argument
+from cli.run_config import IDENTITY_CONVENTIONS
 from cli.selectors import one_build_config, one_toolchain_config, selected_applications
-from cli.sessions import load_effective, provenance_for_tests, tests_line
+from cli.sessions import current_test_run_dir, load_effective, tests_line
 from cli.stages import tests_enabled
 from logs import get_logger
 from platforms import Runtime
@@ -27,8 +29,10 @@ def register(subparsers: Subparsers, name: str) -> None:
     evaluate = subparsers.add_parser(
         name,
         help=(
-            "record the verdict of an application's own test run under "
-            "<root_dir>/tests/<application>/: the junit counts, one benchmark row. "
+            "record the verdict of an application's own test run in its "
+            "directory (--test-run-id, else the lane's latest): the junit counts, "
+            "one benchmark row (in the run's benchmark.csv and the tests root's "
+            "benchmarks.csv). "
             "slurm: the submitted job, once it has left the queue (`watch` does "
             "this by itself); docker and native: the run the test stage just "
             "made, with --exit-status"
@@ -40,6 +44,7 @@ def register(subparsers: Subparsers, name: str) -> None:
         default=None,
         help="the run root `run` used (default: the harness checkout's parent directory)",
     )
+    add_run_id_argument(evaluate)
     evaluate.add_argument(
         "--application",
         required=True,
@@ -65,6 +70,16 @@ def register(subparsers: Subparsers, name: str) -> None:
         ),
     )
     evaluate.add_argument(
+        "--test-run-id",
+        default=None,
+        metavar="ULID",
+        help=(
+            "the test run to evaluate, under the graph run (the rendered stage "
+            "passes the one begin-tests started); default: the one the lane's "
+            "test node in <root_dir>/graph.json names"
+        ),
+    )
+    evaluate.add_argument(
         "--exit-status",
         type=int,
         default=None,
@@ -81,9 +96,11 @@ def handler(args: argparse.Namespace) -> int:
     verdict, which the log line and the ledger carry (the stage script
     exits with the tests' own status). Every failure to evaluate is one
     ERROR line and exit 1."""
-    root_dir = args.root_dir or HARNESS_ROOT.parent
+    root_dir = args.root_dir or IDENTITY_CONVENTIONS.harness_root.parent
     try:
-        config = one_toolchain_config(load_effective(root_dir), args.toolchain)
+        config = one_toolchain_config(
+            load_effective(root_dir, args.run_id), args.toolchain
+        )
         (app,) = selected_applications(config, [args.application])
         config = one_build_config(config, app, args.build)
         if not tests_enabled(config, app):
@@ -91,11 +108,12 @@ def handler(args: argparse.Namespace) -> int:
                 f"applications.{app.name}.tests.enabled is false: no tests to evaluate"
             )
         tests_root = config.tests_root(app)
+        run_dir = current_test_run_dir(config, app, args.test_run_id)
         section = config.applications[app.name]
         plan = app.test_plan(section, "junit")
         self_scheduled = bool(plan and plan.self_scheduled)
         if config.runtime is Runtime.SLURM and not self_scheduled:
-            ledger = apptests.evaluate(tests_root)
+            ledger = apptests.evaluate(run_dir, tests_root)
         else:
             if args.exit_status is None:
                 raise ValueError(
@@ -108,25 +126,18 @@ def handler(args: argparse.Namespace) -> int:
             if isinstance(section, UfsWeatherModelRunSection):
                 wm_result = evaluate_wm_run(
                     checkout=config.checkout_dir(app),
-                    tests_root=tests_root,
+                    run_dir=run_dir,
                     platform=config.platform,
                     section=section,
                     exit_status=args.exit_status,
                 )
                 effective_exit = wm_result.exit_status
                 wm_accounting = wm_result.accounting
-            apptests.record_local(
-                tests_root,
-                application=app.name,
-                toolchain=config.toolchain,
-                build=section.build_name,
-                provenance=provenance_for_tests(config, app),
-                passed_marker=plan.passed_marker if plan else None,
-                junit_parts=plan.junit_parts if plan else None,
-                capture=section.tests.capture,
-            )
             ledger = apptests.evaluate(
-                tests_root, exit_status=effective_exit, accounting=wm_accounting
+                run_dir,
+                tests_root,
+                exit_status=effective_exit,
+                accounting=wm_accounting,
             )
     except ValueError as exc:
         logger.error("%s", exc)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from applications.base import (
     ApplicationRunSection,
@@ -18,15 +18,37 @@ from applications.base import (
     TestPlan,
 )
 from cli.stages import cmake_stage, gate_lines
+from models.base import StrictModel
 from platforms import Runtime
 
-# The project: CMakeLists.txt and smoke.cpp, shipped with the harness.
-PROJECT_DIR = Path(__file__).resolve().parent / "cmake"
-# What its CMakeLists.txt prints for each package it found (the trailing
-# space keeps the first from matching the second).
-_GATES = ["Found Kokkos ", "Found KokkosKernels "]
-# What the executable prints when its parallel_for and axpby checked out.
-_PASSED = "SMOKE TEST PASSED"
+
+class KokkosSmokeCliConventions(StrictModel):
+    """The Kokkos smoke project and the lines it prints."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_dir: Path = Field(
+        Path(__file__).resolve().parent / "cmake",
+        description=(
+            "The project: CMakeLists.txt and smoke.cpp, shipped with the harness."
+        ),
+    )
+    gates: list[str] = Field(
+        ["Found Kokkos ", "Found KokkosKernels "],
+        description=(
+            "What its CMakeLists.txt prints for each package it found (the trailing "
+            "space keeps the first from matching the second)."
+        ),
+    )
+    passed: str = Field(
+        "SMOKE TEST PASSED",
+        description=(
+            "What the executable prints when its parallel_for and axpby checked out."
+        ),
+    )
+
+
+KOKKOS_SMOKE_CLI_CONVENTIONS = KokkosSmokeCliConventions()
 
 
 class KokkosSmokeRunSection(CMakeRunSection):
@@ -70,7 +92,11 @@ def test_plan(section: ApplicationRunSection, junit: str) -> TestPlan:
     writes no junit report — its last line is the verdict."""
     _ = junit
     smoke = f"{section.build_dirname}/smoke"
-    return TestPlan(requires=smoke, command=f"./{smoke}", passed_marker=_PASSED)
+    return TestPlan(
+        requires=smoke,
+        command=f"./{smoke}",
+        passed_marker=KOKKOS_SMOKE_CLI_CONVENTIONS.passed,
+    )
 
 
 def stage_lines(
@@ -86,12 +112,15 @@ def stage_lines(
             config,
             smoke,
             module_dir=checkout,
-            source=PROJECT_DIR,
+            source=KOKKOS_SMOKE_CLI_CONVENTIONS.project_dir,
             build=build,
             cmake_args=smoke.cmake_args,
             targets=[],
             build_jobs=smoke.build_jobs,
-            gates=[*gate_lines(log, _GATES), *gate_lines(log, smoke.configure_gates)],
+            gates=[
+                *gate_lines(log, KOKKOS_SMOKE_CLI_CONVENTIONS.gates),
+                *gate_lines(log, smoke.configure_gates),
+            ],
             default_probe="which cmake ${CXX:-}",
         )
     raise ValueError(f"the {stage.value} stage is shared, not the adapter's")

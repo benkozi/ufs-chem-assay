@@ -11,6 +11,10 @@ import re
 import socket
 from enum import StrEnum, unique
 
+from pydantic import ConfigDict, Field
+
+from models.base import StrictModel
+
 
 @unique
 class Platform(StrEnum):
@@ -40,17 +44,6 @@ class Accounting(StrEnum):
     SACCT = "sacct"  # Slurm accounting, queried from the node the harness runs on
 
 
-# Platforms whose accounting the harness knows how to ask for; a platform
-# absent here (local) records the harness's own clock and null accounting
-# columns. Gaea C7's sacct answered every column for the first test job there
-# (asked with the job's cluster, `-M c7`); Gaea C6 joins once its sacct is
-# confirmed the same way (one entry here).
-ACCOUNTING: dict[Platform, Accounting] = {
-    Platform.URSA: Accounting.SACCT,
-    Platform.GAEA_C7: Accounting.SACCT,
-}
-
-
 @unique
 class ModuleInit(StrEnum):
     """How a platform clears the module environment before an application's
@@ -60,39 +53,67 @@ class ModuleInit(StrEnum):
     RESET = "reset"  # back to the system default set
 
 
-# `module purge` strips Cray's craype/PrgEnv machinery on Gaea, which the
-# compiler wrappers (cc, CC, ftn) need: reset there. A platform absent here
-# purges (module_init below).
-MODULE_INIT: dict[Platform, ModuleInit] = {
-    Platform.URSA: ModuleInit.PURGE,
-    Platform.GAEA_C6: ModuleInit.RESET,
-    Platform.GAEA_C7: ModuleInit.RESET,
-}
+class PlatformConventions(StrictModel):
+    """What the harness knows about each platform."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    accounting: dict[Platform, Accounting] = Field(
+        {
+            Platform.URSA: Accounting.SACCT,
+            Platform.GAEA_C7: Accounting.SACCT,
+        },
+        description=(
+            "Platforms whose accounting the harness knows how to ask for; a platform "
+            "absent here (local) records the harness's own clock and null accounting "
+            "columns. Gaea C7's sacct answered every column for the first test job "
+            "there (asked with the job's cluster, `-M c7`); Gaea C6 joins once its "
+            "sacct is confirmed the same way (one entry here)."
+        ),
+    )
+    module_init: dict[Platform, ModuleInit] = Field(
+        {
+            Platform.URSA: ModuleInit.PURGE,
+            Platform.GAEA_C6: ModuleInit.RESET,
+            Platform.GAEA_C7: ModuleInit.RESET,
+        },
+        description=(
+            "`module purge` strips Cray's craype/PrgEnv machinery on Gaea, which the "
+            "compiler wrappers (cc, CC, ftn) need: reset there. A platform absent here"
+            " purges (module_init below)."
+        ),
+    )
+    hostname_patterns: dict[Platform, re.Pattern[str]] = Field(
+        {
+            Platform.URSA: re.compile(r"ufe\d+(\..*)?"),
+            Platform.GAEA_C6: re.compile(r"gaea6\d+(\..*)?"),
+            Platform.GAEA_C7: re.compile(r"gaea7\d+(\..*)?"),
+        },
+        description=(
+            "Hostname patterns (fullmatch) per platform. Ursa login nodes are "
+            "ufe01-04; the compute-node form is a first-run item recorded in the "
+            "design doc. Gaea login nodes are gaea<cluster digit><node digits>: C6 is "
+            "gaea61-68; C7 is gaea7N by the same scheme (gaea75.ncrc.gov on the first "
+            "login there). A hostname that matches nothing is LOCAL, and every Gaea "
+            "run config names its platform explicitly, so a wrong pattern costs "
+            "nothing but the convenience."
+        ),
+    )
+
+
+PLATFORM_CONVENTIONS = PlatformConventions()
 
 
 def module_init(platform: Platform) -> ModuleInit:
     """How `platform` clears its module environment; purge unless
-    MODULE_INIT says otherwise."""
-    return MODULE_INIT.get(platform, ModuleInit.PURGE)
-
-
-# Hostname patterns (fullmatch) per platform. Ursa login nodes are ufe01-04;
-# the compute-node form is a first-run item recorded in the design doc. Gaea
-# login nodes are gaea<cluster digit><node digits>: C6 is gaea61-68; C7 is
-# gaea7N by the same scheme (gaea75.ncrc.gov on the first login there). A
-# hostname that matches nothing is LOCAL, and every Gaea run config names its
-# platform explicitly, so a wrong pattern costs nothing but the convenience.
-_HOSTNAME_PATTERNS: dict[Platform, re.Pattern[str]] = {
-    Platform.URSA: re.compile(r"ufe\d+(\..*)?"),
-    Platform.GAEA_C6: re.compile(r"gaea6\d+(\..*)?"),
-    Platform.GAEA_C7: re.compile(r"gaea7\d+(\..*)?"),
-}
+    PLATFORM_CONVENTIONS.module_init says otherwise."""
+    return PLATFORM_CONVENTIONS.module_init.get(platform, ModuleInit.PURGE)
 
 
 def detect_platform(hostname: str | None = None) -> Platform:
     """The platform whose pattern matches the hostname; LOCAL otherwise."""
     name = socket.gethostname() if hostname is None else hostname
-    for platform, pattern in _HOSTNAME_PATTERNS.items():
+    for platform, pattern in PLATFORM_CONVENTIONS.hostname_patterns.items():
         if pattern.fullmatch(name):
             return platform
     return Platform.LOCAL

@@ -33,7 +33,7 @@ from baselines import (
 )
 from comparison import resolve_baseline_comparisons
 from fslock import locked as real_locked
-from identity import HARNESS_NAME
+from identity import IDENTITY_CONVENTIONS
 from platforms import Platform, Runtime
 from s3_sync import S3SyncConfig, S3SyncResult
 from tests.ufs_chem_assay.baseline_runs import (
@@ -803,7 +803,9 @@ def test_states_are_logged_once_grouped_by_state_and_reason(
     store = _store_dir_with(tmp_path, ulids[1:])
     root = tmp_path / "root"
     (root / ulids[0]).mkdir(parents=True)
-    with caplog.at_level("INFO", logger=f"{HARNESS_NAME}.baselines"):
+    with caplog.at_level(
+        "INFO", logger=f"{IDENTITY_CONVENTIONS.harness_name}.baselines"
+    ):
         results = ensure_baselines([run.suite], str(store), root)
     assert [r.state for r in results] == ["local", "synced", "synced"]
     messages = [r.getMessage() for r in caplog.records]
@@ -813,7 +815,9 @@ def test_states_are_logged_once_grouped_by_state_and_reason(
     ]
     assert all(r.levelno == logging.INFO for r in caplog.records)
     caplog.clear()
-    with caplog.at_level("INFO", logger=f"{HARNESS_NAME}.baselines"):
+    with caplog.at_level(
+        "INFO", logger=f"{IDENTITY_CONVENTIONS.harness_name}.baselines"
+    ):
         results = ensure_baselines([run.suite], _STORE, None)
     errors = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert len(errors) == 1

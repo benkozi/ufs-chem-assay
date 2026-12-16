@@ -8,8 +8,7 @@ import yaml
 from applications.registry import load_suite
 from models.suite_config import RunManifest
 from platforms import (
-    ACCOUNTING,
-    MODULE_INIT,
+    PLATFORM_CONVENTIONS,
     Accounting,
     ModuleInit,
     Platform,
@@ -148,10 +147,10 @@ def test_accounting_is_known_per_platform() -> None:
     # Memory and queue numbers are recorded only where the harness knows how
     # to ask: Ursa and Gaea C7 through sacct; a laptop records nothing of the
     # kind.
-    assert ACCOUNTING[Platform.URSA] is Accounting.SACCT
-    assert ACCOUNTING[Platform.GAEA_C7] is Accounting.SACCT
-    assert Platform.LOCAL not in ACCOUNTING
-    assert set(ACCOUNTING) <= set(Platform)
+    assert PLATFORM_CONVENTIONS.accounting[Platform.URSA] is Accounting.SACCT
+    assert PLATFORM_CONVENTIONS.accounting[Platform.GAEA_C7] is Accounting.SACCT
+    assert Platform.LOCAL not in PLATFORM_CONVENTIONS.accounting
+    assert set(PLATFORM_CONVENTIONS.accounting) <= set(Platform)
 
 
 def test_gaea_platforms_are_known_and_run_under_slurm() -> None:
@@ -163,14 +162,14 @@ def test_gaea_platforms_are_known_and_run_under_slurm() -> None:
     # Accounting joins once sacct is confirmed on the machine: C7's answered
     # every column for the first test job there; until C6's has, a run there
     # records the harness's own clock.
-    assert Platform.GAEA_C7 in ACCOUNTING
-    assert Platform.GAEA_C6 not in ACCOUNTING
+    assert Platform.GAEA_C7 in PLATFORM_CONVENTIONS.accounting
+    assert Platform.GAEA_C6 not in PLATFORM_CONVENTIONS.accounting
 
 
 def test_module_init_is_a_platform_fact() -> None:
     # `module purge` strips Cray's craype/PrgEnv machinery on Gaea: reset
     # there, purge everywhere else (a platform without an entry purges).
-    assert MODULE_INIT == {
+    assert PLATFORM_CONVENTIONS.module_init == {
         Platform.URSA: ModuleInit.PURGE,
         Platform.GAEA_C6: ModuleInit.RESET,
         Platform.GAEA_C7: ModuleInit.RESET,

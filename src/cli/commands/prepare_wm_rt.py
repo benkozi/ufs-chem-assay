@@ -1,6 +1,7 @@
-"""`ufs-chem-assay prepare-wm-rt`: generate per-run `<tests_root>/rt.conf`,
-temporary untracked `tests/tests/__assay_*` wrappers for `test_vars`, and
-`<tests_root>/wm-run-env.yaml` before `tests/rt.sh` runs."""
+"""`ufs-chem-assay prepare-wm-rt`: generate the test run's `rt.conf` and
+`wm-run-env.yaml` in its directory (runs/<graph run id>/tests/.../<test run
+id>/), and temporary untracked `tests/tests/__assay_*` wrappers for
+`test_vars`, before `tests/rt.sh` runs."""
 
 from __future__ import annotations
 
@@ -15,10 +16,10 @@ from applications.ufs_weather_model.rt_conf import (
     generate_rt_conf,
     write_rt_conf_and_wrappers,
 )
-from cli.commands import Subparsers
-from cli.run_config import HARNESS_ROOT
+from cli.commands import Subparsers, add_run_id_argument
+from cli.run_config import IDENTITY_CONVENTIONS
 from cli.selectors import one_build_config, one_toolchain_config, selected_applications
-from cli.sessions import load_effective
+from cli.sessions import current_test_run_dir, load_effective
 from logs import get_logger
 
 logger = get_logger("cli")
@@ -38,6 +39,7 @@ def register(subparsers: Subparsers, name: str) -> None:
         default=None,
         help="the run root `run` used (default: the harness checkout's parent directory)",
     )
+    add_run_id_argument(prepare)
     prepare.add_argument(
         "--application",
         required=True,
@@ -56,12 +58,26 @@ def register(subparsers: Subparsers, name: str) -> None:
         metavar="NAME",
         help="the build variant whose test run is being prepared",
     )
+    prepare.add_argument(
+        "--test-run-id",
+        default=None,
+        metavar="ULID",
+        help=(
+            "the test run to prepare, under the graph run (the rendered stage "
+            "passes the one begin-tests started); default: the one the lane's "
+            "test node in <root_dir>/graph.json names"
+        ),
+    )
 
 
 def handler(args: argparse.Namespace) -> int:
-    root_dir = HARNESS_ROOT.parent if args.root_dir is None else args.root_dir.resolve()
+    root_dir = (
+        IDENTITY_CONVENTIONS.harness_root.parent
+        if args.root_dir is None
+        else args.root_dir.resolve()
+    )
     try:
-        config = load_effective(root_dir)
+        config = load_effective(root_dir, args.run_id)
         (app,) = selected_applications(config, [args.application])
         tc_config = one_toolchain_config(config, args.toolchain)
         variant = one_build_config(tc_config, app, args.build)
@@ -104,13 +120,13 @@ def handler(args: argparse.Namespace) -> int:
             test_vars=section.test_vars,
             variant=section.build_name,
         )
+        run_dir = current_test_run_dir(variant, app, args.test_run_id)
     except ValueError as exc:
         logger.error("prepare-wm-rt: %s", exc)
         return 1
 
-    tests_root = variant.tests_root(app)
     rt_conf_path, wrapper_paths = write_rt_conf_and_wrappers(
-        checkout, tests_root, generated
+        checkout, run_dir, generated
     )
     manifest = WmRunManifest(
         compiler=compiler,
@@ -128,7 +144,7 @@ def handler(args: argparse.Namespace) -> int:
         compile_only=section.compile_only,
         rt_args=list(section.rt_args),
     )
-    manifest_path = tests_root / "wm-run-env.yaml"
+    manifest_path = run_dir / "wm-run-env.yaml"
     manifest_path.write_text(
         yaml.safe_dump(manifest.model_dump(mode="json"), sort_keys=False)
     )

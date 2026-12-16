@@ -15,9 +15,10 @@ import pandas as pd
 import pytest
 import yaml
 
-from benchmarks import BENCHMARK_COLUMNS
+from benchmarks import BENCHMARK_CONVENTIONS
 from cli.graph import read_graph
 from cli.main import main
+from cli.sessions import current_layout
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR
 
 _RUNNER_ROOT = Path(__file__).resolve().parents[3]  # <repo root>/
@@ -84,6 +85,7 @@ def test_dry_run_generates_everything_but_never_executes(tmp_path: Path) -> None
     ).stdout.strip()
     assert manifest["harness_commit"] in (head, f"{head}-dirty")
     assert manifest["launch"] is None  # docker: no job geometry
+    assert manifest["graph_run_id"] is None  # run directly: no graph run
     # The suite's declared inputs as found: absent in this fabricated checkout.
     assert manifest["inputs"] == [
         {
@@ -117,7 +119,7 @@ def test_dry_run_generates_everything_but_never_executes(tmp_path: Path) -> None
     assert not list(root.rglob("*.out"))
     assert not list(root.rglob("*.nc"))
     benchmarks = (root / "benchmarks.csv").read_text().splitlines()
-    assert benchmarks == [",".join(BENCHMARK_COLUMNS)]
+    assert benchmarks == [",".join(BENCHMARK_CONVENTIONS.benchmark_columns)]
     assert not list(root.glob("*/benchmarks.csv"))
 
     report = pd.read_csv(root / "test-report.csv")
@@ -639,4 +641,67 @@ def test_shipped_templates_dry_run_graph_matches_rendered_scripts(
     graph = read_graph(root)
     assert graph is not None
     assert graph.dry_run is True
-    assert {p.stem for p in (root / "scripts").glob("*.sh")} == set(graph.nodes)
+    assert {p.stem for p in current_layout(root).scripts_dir.glob("*.sh")} == set(
+        graph.nodes
+    )
+
+
+def test_a_docker_output_root_outside_the_checkout_is_seen_at_combo_runs(
+    tmp_path: Path,
+) -> None:
+    # An absolute host root outside the CECE checkout: a docker session takes
+    # it (no refusal), writes there, and the driver YAMLs name the container
+    # path it is mounted at.
+    checkout = tmp_path / "CECE"
+    checkout.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CECE_", "ASSAY_"))}
+    env["CECE_ROOT_DIR"] = str(checkout)
+    env["ASSAY_PLATFORM"] = "local"
+    env["ASSAY_GRAPH_RUN_ID"] = "01JRUN"  # as `run`'s scheduler exports it
+    subprocess.run(["git", "init", "-q"], cwd=checkout, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "fabricated",
+        ],
+        cwd=checkout,
+        check=True,
+    )
+    root = tmp_path / "elsewhere" / "runs" / "01JRUN" / "sessions" / "simple-maccity"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(_RUNNER_ROOT / "src" / "tests" / "test_driver_combos.py"),
+            "--application=cece",
+            "--dry-run",
+            f"--combo-output-root={root}",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+        ],
+        check=False,
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert yaml.safe_load((root / "run.yaml").read_text())["graph_run_id"] == "01JRUN"
+    yamls = [p for p in root.glob("*/*.yaml") if p.stem == p.parent.name]
+    assert len(yamls) == 2
+    for path in yamls:
+        text = path.read_text()
+        assert f"/combo_runs/{path.parent.name}/" in text
+        assert str(tmp_path) not in text
+        assert "/work/" not in text

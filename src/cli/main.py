@@ -18,7 +18,7 @@ until every targeted node settles — reap detached local workers, poll Slurm
 once per cluster, start ready downstream nodes within concurrency caps,
 evaluate finished test jobs in-process, run resume scripts, and log the run
 report. `ufs-chem-assay cancel (--root-dir DIR | --output-root PATH |
---tests-root PATH)`: cancel every live Slurm job and same-host local worker in
+--test-run DIR)`: cancel every live Slurm job and same-host local worker in
 `graph.json`, or scancel a single session's or test run's jobs. `ufs-chem-assay
 report [--root-dir DIR | --output-root PATH | --transfer PATH] [--session NAME ...]
 [--tail N] [--write PATH] [--quiet]`: the rollup of what the graph, sessions,
@@ -26,10 +26,17 @@ and test runs left behind — from the files alone, exit 1 when anything is
 wrong (cli/run_report.py).
 
 `ufs-chem-assay submit-tests --application NAME [--root-dir DIR]
-[--resubmit]` and `evaluate-tests --application NAME [--root-dir DIR]
-[--exit-status N]`: the two halves of an application's own test run that
-the rendered test stage calls — submit the test job and record it (slurm);
-turn a finished run into a verdict and a benchmark row (apptests.py).
+[--resubmit]`, `begin-tests --application NAME [--root-dir DIR]` and
+`evaluate-tests --application NAME [--root-dir DIR] [--test-run-id ULID]
+[--exit-status N]`: the halves of an application's own test run
+that the rendered test stage calls — submit the test job as a new test run
+and record it in the run's directory (slurm), or start a run made in place
+(its directory and ledger); turn a finished run into a verdict and a
+benchmark row (apptests.py). Each test run has its own directory under its
+graph run: runs/<run id>/tests/[<toolchain>/]<application>[/<build>]/<test
+run id>/. For ufs-weather-model, evaluate-tests also compares each kept
+run directory against rt.sh's baseline directory (wm-artifacts/<test>/);
+the comparison reaches the output store with the run's `transfer`.
 
 `ufs-chem-assay fetch [--application NAME] [--suite-config SELECTOR]
 [--dry-run]`: stage the inputs the selected suites declare into the
@@ -42,9 +49,21 @@ pytest session would use; the run config's data stage calls it.
 new baselines in the store and repoint the suites at them (baselines.py;
 the pytest session's --publish-baselines does the same at session end).
 
-`ufs-chem-assay transfer --config-file=X [--name NAME] [--dry-run]`: zip
-the root's evidence and report into <transfer_dir>/<name>.zip, then git
-pull, add, commit and push there (cli/commands/transfer.py)."""
+`ufs-chem-assay transfer --config-file=X [--to KIND ...] [--name NAME]
+[--dry-run]`: zip one graph run's evidence and report into <name>.zip and
+deliver it to each destination of the run config's transfer: section (git:
+pull, add, commit and push in transfer.git.dir; the output store:
+runs/<graph run id>/<name>.<digest>.zip; cli/commands/transfer.py, the
+transfer package). `ufs-chem-assay fetch-transfer [RUN ... | --latest |
+--list] [--platform P] [--store STORE | --config-file X] [--dest DIR]
+[--unzip]` brings run zips back from the output store
+(cli/commands/fetch_transfer.py, transfer/fetch.py).
+
+`ufs-chem-assay clean --config-file=X [--keep N] [--older-than AGE]
+[--apply] [--unmirrored] [--working-state checkout|build ...]`:
+remove old graph runs' directories once the output store holds them,
+keeping the current, carried-over and live runs; a plan unless --apply
+(cli/commands/clean.py, cli/clean.py)."""
 
 from __future__ import annotations
 
@@ -55,10 +74,13 @@ from typing import Protocol
 
 from cli.commands import (
     Subparsers,
+    begin_tests,
     cancel,
+    clean,
     download_output,
     evaluate_tests,
     fetch,
+    fetch_transfer,
     prepare_wm_rt,
     publish_baselines,
     record_benchmarks,
@@ -87,9 +109,12 @@ class Command(StrEnum):
     CANCEL = "cancel"
     REPORT = "report"
     SUBMIT_TESTS = "submit-tests"
+    BEGIN_TESTS = "begin-tests"
     EVALUATE_TESTS = "evaluate-tests"
     PREPARE_WM_RT = "prepare-wm-rt"
     TRANSFER = "transfer"
+    FETCH_TRANSFER = "fetch-transfer"
+    CLEAN = "clean"
 
 
 class CommandModule(Protocol):
@@ -115,9 +140,12 @@ COMMANDS: dict[Command, CommandModule] = {
     Command.CANCEL: cancel,
     Command.REPORT: report,
     Command.SUBMIT_TESTS: submit_tests,
+    Command.BEGIN_TESTS: begin_tests,
     Command.EVALUATE_TESTS: evaluate_tests,
     Command.PREPARE_WM_RT: prepare_wm_rt,
     Command.TRANSFER: transfer,
+    Command.FETCH_TRANSFER: fetch_transfer,
+    Command.CLEAN: clean,
 }
 
 

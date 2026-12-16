@@ -7,9 +7,9 @@ import argparse
 import os
 import socket
 from contextlib import ExitStack
-from datetime import datetime
 from pathlib import Path
 
+from pydantic import ConfigDict, Field
 from ulid import ULID
 
 from applications.base import Application, Stage
@@ -17,6 +17,7 @@ from applications.registry import get_application
 from cli.commands import Subparsers
 from cli.commands.watch import watch_root
 from cli.graph import NodeState, build_task_graph, read_graph, write_graph
+from cli.layout import root_record
 from cli.run_config import RunConfig
 from cli.run_config.config import load_extended
 from cli.scheduler import live_running_nodes, tick_graph
@@ -32,12 +33,25 @@ from cli.sessions import load_effective
 from cli.stages import tests_enabled
 from identity import harness_commit, harness_version
 from logs import get_logger, log_to_file
-from models.conventions import CONVENTIONS
+from models.base import StrictModel
 from platforms import Platform
 
-logger = get_logger("cli")
 
-_RESUME_NEEDS_SUBMIT_ONLY = "resume is rendered only with harness.submit_only: true"
+class RunCommandConventions(StrictModel):
+    """What the `run` command says."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    resume_needs_submit_only: str = Field(
+        "resume is rendered only with harness.submit_only: true",
+        description="The error when resume is asked of a run that does not submit only",
+    )
+
+
+RUN_COMMAND_CONVENTIONS = RunCommandConventions()
+
+
+logger = get_logger("cli")
 
 
 def register(subparsers: Subparsers, name: str) -> None:
@@ -211,6 +225,9 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
             overrides=args.override,
             resolve_application=get_application,
         )
+        # The run's id, first: everything it writes goes under its own
+        # <root>/runs/<id>/, and the stage scripts are rendered with it.
+        config = config.model_copy(update={"run_id": str(ULID())})
         applications = selected_applications(config, args.application)
         sessions = selected_sessions(config, args.session)
         stages = selected_stages(args.stage, config.selected_stages)
@@ -220,7 +237,7 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
         if Stage.RESUME in stages and not all(
             session.harness.submit_only for session in sessions
         ):
-            raise ValueError(_RESUME_NEEDS_SUBMIT_ONLY)
+            raise ValueError(RUN_COMMAND_CONVENTIONS.resume_needs_submit_only)
         _refuse_driver_stages_with_builds(config, applications, stages)
         # The test stage is an error for an application with no test suite
         # to enable: ask every variant that will be rendered, before any is.
@@ -267,13 +284,13 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
             return 1
 
     toolchains = [build.toolchain for build in builds if build.toolchain is not None]
-    scripts_dir = config.root_dir / "scripts"
-    logs_dir = config.root_dir / "logs"
+    layout = config.layout
+    scripts_dir = layout.scripts_dir
 
     # A bad root_dir: say so instead of tracing back from mkdir.
     try:
         scripts_dir.mkdir(parents=True, exist_ok=True)
-        logs_dir.mkdir(parents=True, exist_ok=True)
+        layout.logs_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         logger.error(
             "cannot create root_dir %s: %s (edit root_dir in the run config or pass --root-dir)",
@@ -281,12 +298,12 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
             exc.strerror,
         )
         return 1
-    stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")  # local, as `date`
-    transcript.enter_context(log_to_file(logs_dir / f"assay-run-{stamp}.log"))
+    transcript.enter_context(log_to_file(layout.transcript))
     for fact in _start_facts(args.config_file):
         logger.info("%s", fact)
     logger.info(
-        "platform %s / runtime %s; root %s; applications: %s; sessions: %s; stages: %s%s",
+        "run %s: platform %s / runtime %s; root %s; applications: %s; sessions: %s; stages: %s%s",
+        layout.run_id,
         config.platform.value,
         config.runtime.value,
         config.root_dir,
@@ -302,7 +319,7 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
     # validated, and the toolchains this run selected — beside the scripts
     # it produced: re-runs the same run with no override list, and `watch`
     # and `report` read it for the sessions' and the tests' roots.
-    effective = scripts_dir / CONVENTIONS.effective_config
+    effective = layout.effective_config
     config.model_copy(
         update={
             "selected_toolchains": toolchains,
@@ -329,19 +346,28 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
             app_name,
         )
 
-    run_id = str(ULID())
-    graph = build_task_graph(
-        config,
-        builds,
-        applications,
-        sessions,
-        stages,
-        args.build,
-        scripts_dir,
-        run_id=run_id,
-        dry_run=args.dry_run,
-        previous=existing,
-    )
+    run_id = layout.run_id
+    try:
+        graph = build_task_graph(
+            config,
+            builds,
+            applications,
+            sessions,
+            stages,
+            args.build,
+            scripts_dir,
+            run_id=run_id,
+            dry_run=args.dry_run,
+            previous=existing,
+        )
+    except ValueError as exc:  # a resume-only run with nothing to resume
+        logger.error("%s", exc)
+        return 1
+    try:
+        graph.root_id = root_record(config.root_dir, config.platform).root_id
+    except ValueError as exc:
+        logger.error("%s", exc)
+        return 1
     graph_file = write_graph(config.root_dir, graph)
 
     if args.dry_run:

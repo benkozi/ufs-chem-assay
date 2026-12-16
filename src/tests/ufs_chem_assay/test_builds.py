@@ -22,9 +22,14 @@ from cli.selectors import (
     one_build_config,
     toolchain_configs,
 )
-from cli.sessions import configured_tests, job_script_for_tests, provenance_for_tests
+from cli.sessions import (
+    configured_tests,
+    current_layout,
+    job_script_for_tests,
+    provenance_for_tests,
+)
 from cli.stages import render_stage
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
     load_run_config,
@@ -33,7 +38,7 @@ from tests.ufs_chem_assay.run_configs import (
 
 _CATCHEM = get_application("catchem")
 _CECE = get_application("cece")
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _ROOT = Path("/scratch/ursa-run")
 _DEBUG = "-DCMAKE_BUILD_TYPE=Debug"
 _KOKKOS = "-DCATCHEM_ENABLE_KOKKOS=ON"
@@ -249,10 +254,13 @@ def test_an_empty_builds_map_renders_exactly_as_none(
             )
             == 0
         )
+        layout = current_layout(root)
         rendered.append(
             {
-                p.name: p.read_text().replace(str(root), "<root>")
-                for p in sorted((root / "scripts").iterdir())
+                p.name: p.read_text()
+                .replace(layout.run_id, "<run id>")
+                .replace(str(root), "<root>")
+                for p in sorted(layout.scripts_dir.iterdir())
                 if p.name != "run-config.yaml"
             }
         )
@@ -282,7 +290,7 @@ def test_run_renders_one_source_and_a_build_and_test_per_variant(
         )
         == 0
     )
-    scripts = root / "scripts"
+    scripts = current_layout(root).scripts_dir
     assert sorted(p.name for p in scripts.iterdir()) == [
         "01-source-catchem-oneapi.sh",  # one checkout serves every variant
         "02-build-catchem-oneapi-compute.sbatch",
@@ -309,10 +317,15 @@ def test_run_renders_one_source_and_a_build_and_test_per_variant(
     assert "grep -Eq 'MUSICA found'" in musica
     test = (scripts / "04-test-catchem-oneapi-musica.sh").read_text()
     assert f"[ -f {clone}/build-musica/CTestTestfile.cmake ]" in test
-    assert "--application catchem --toolchain oneapi --build musica" in test
+    run_id = current_layout(root).run_id
+    assert (
+        f"--application catchem --run-id {run_id} --toolchain oneapi --build musica"
+        in test
+    )
     job = (scripts / "04-test-catchem-oneapi-musica.sbatch").read_text()
     assert "ctest --test-dir build-musica " in job
-    assert f"--output={root}/oneapi/tests/catchem/musica/tests-%j.out" in job
+    lane = current_layout(root).run_dir / "tests/oneapi/catchem/musica"
+    assert f"--output={lane}/tests-%j.out" in job
     assert "#SBATCH -c 4" in job
     assert "#SBATCH --time=9" in job
     # The effective config records the selection for watch and report:
@@ -346,14 +359,14 @@ def test_build_narrows_the_variants_run_renders(
         )
         == 0
     )
-    names = sorted(p.name for p in (root / "scripts").glob("02-*.sh"))
+    names = sorted(p.name for p in current_layout(root).scripts_dir.glob("02-*.sh"))
     assert names == [
         "02-build-catchem-oneapi-musica.sh",
         "02-build-cece-oneapi.sh",  # no variants: its one build
         "02-build-finish-cece-oneapi.sh",
         "02-build-kokkos-smoke-oneapi.sh",
     ]
-    effective = yaml.safe_load((root / "scripts" / "run-config.yaml").read_text())
+    effective = yaml.safe_load(current_layout(root).effective_config.read_text())
     assert effective["selected_builds"] == ["musica"]
 
 
@@ -469,8 +482,16 @@ def test_submit_tests_finds_the_variants_job(
     ]
     assert main([*args, "--build=musica"]) == 0
     kwargs = submit.call_args.kwargs
-    assert submit.call_args.args[0] == root / "oneapi" / "tests" / "catchem" / "musica"
-    assert kwargs["script"] == root / "scripts" / "04-test-catchem-oneapi-musica.sbatch"
+    test_run, tests_root = submit.call_args.args
+    # The variant's test run under the graph run; its rows' history in the
+    # variant's tests root.
+    assert test_run.run_dir.parent == (
+        current_layout(root).run_dir / "tests" / "oneapi" / "catchem" / "musica"
+    )
+    assert tests_root == root / "oneapi" / "tests" / "catchem" / "musica"
+    assert kwargs["script"] == (
+        current_layout(root).scripts_dir / "04-test-catchem-oneapi-musica.sbatch"
+    )
     assert kwargs["timeout_s"] == 9 * 60
     assert kwargs["build"] == "musica"  # recorded in the ledger and the row
     # Several variants and none named: the command works on one.
@@ -549,18 +570,34 @@ def test_evaluate_tests_records_the_variant_of_a_run_in_place(
         == 0
     )
     record = mocker.patch("apptests.record_local")
+    args = [
+        "--root-dir=" + str(root),
+        "--application=catchem",
+        "--toolchain=oneapi",
+        "--build=compute",
+    ]
+    assert main(["begin-tests", *args]) == 0
+    (test_run,) = record.call_args.args
+    lane = current_layout(root).run_dir / "tests" / "oneapi" / "catchem" / "compute"
+    assert test_run.run_dir.parent == lane
+    assert record.call_args.kwargs["build"] == "compute"
     evaluate = mocker.patch("apptests.evaluate")
     evaluate.return_value.tests = None
     evaluate.return_value.exit_status = 0
-    args = [
-        "evaluate-tests",
-        f"--root-dir={root}",
-        "--application=catchem",
-        "--toolchain=oneapi",
-    ]
-    assert main([*args, "--build=compute", "--exit-status=0"]) == 0
-    assert record.call_args.args[0] == root / "oneapi" / "tests" / "catchem" / "compute"
-    assert record.call_args.kwargs["build"] == "compute"
+    assert (
+        main(
+            [
+                "evaluate-tests",
+                *args,
+                f"--test-run-id={test_run.test_run_id}",
+                "--exit-status=0",
+            ]
+        )
+        == 0
+    )
+    run_dir, tests_root = evaluate.call_args.args
+    assert run_dir == test_run.run_dir
+    assert tests_root == root / "oneapi" / "tests" / "catchem" / "compute"
 
 
 # ── a failure stops only what depends on it ──────────────────────────────

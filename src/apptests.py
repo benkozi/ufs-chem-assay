@@ -2,16 +2,19 @@
 project), as opposed to the driver sweeps the pytest sessions run — as the
 harness launches and judges them.
 
-One run is one tests root (`<root_dir>/tests/<application>/`) and one test
-ledger there (`tests.yaml`, jobs.py). Under the slurm runtime the run is a
-job: `submit` guards against a job already queued, submits, and records it;
-the job's output and junit report carry its id, so nothing is overwritten.
-Under native and docker the stage script runs the tests in place and
-`record_local` records that. Either way `evaluate` turns the finished run
-into a verdict — Slurm's accounting where there is a job, the command's exit
-status otherwise, the junit report's counts in both — and one benchmark row
-appended to the root's `benchmarks.csv`. The ledger is the latest run; the
-rows are every evaluated one. `ufs-chem-assay submit-tests`, `evaluate-tests`,
+One run is one test run directory, under the graph run that started it
+(`runs/<graph run id>/tests/[<toolchain>/]<application>[/<build>]/<test run
+id>/`), with its test ledger there (`tests.yaml`, jobs.py); its id exists
+before any of its files. Under the slurm runtime the run is a job: `submit`
+settles the lane's previous run, submits with the run's directory as the
+job's output directory, and records it. Under native and docker the stage
+script starts the run (`record_local`, through `begin-tests`) and then runs
+the tests in place. Either way `evaluate` turns the finished run into a
+verdict — Slurm's accounting where there is a job, the command's exit status
+otherwise, the junit report's counts in both — and one benchmark row,
+appended to the tests root's `benchmarks.csv` (`<root_dir>/[<toolchain>/]
+tests/<application>/`, the history of every evaluated run) and written to
+the run's own `benchmark.csv`. `ufs-chem-assay submit-tests`, `evaluate-tests`,
 `watch`, `report` and `cancel` are the callers.
 """
 
@@ -26,8 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
-from ulid import ULID
+from pydantic import ConfigDict, Field
 
 from benchmarks import (
     SlurmAccounting,
@@ -53,6 +55,45 @@ from jobs import (
 from logs import get_logger
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
+
+
+class AppTestsConventions(StrictModel):
+    """How an application's own test run is read and recorded."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    problems: frozenset[str] = Field(
+        frozenset({"failure", "error"}),
+        description="The elements of a junit test case that say it failed.",
+    )
+    failed_names_limit: int = Field(
+        50,
+        description=(
+            "The most failed tests a benchmark row names: a run where everything "
+            "failed is not a list anyone counts from."
+        ),
+    )
+    capture_limit: int = Field(
+        200,
+        description=(
+            "The most lines one run's capture patterns keep in its ledger: the ledger "
+            "is a record to read, the junit reports stay the full text."
+        ),
+    )
+    test_run_id_env: str = Field(
+        CONVENTIONS.env_var("TEST_RUN_ID"),
+        description="The environment variable a test job carries: which test run it is",
+    )
+    graph_run_id_env: str = Field(
+        CONVENTIONS.env_var("GRAPH_RUN_ID"),
+        description=(
+            "The environment variable a test job carries: which graph run started it"
+        ),
+    )
+
+
+APPTESTS_CONVENTIONS = AppTestsConventions()
+
 
 logger = get_logger("apptests")
 
@@ -124,10 +165,6 @@ class JunitDetails(StrictModel):
     failed: list[JunitFailure] = Field(description="The failed tests, report by report")
     skipped: list[str] = Field(description="The skipped tests' names, likewise")
     cases: list[JunitCase] = Field(description="Every test, likewise")
-
-
-# The elements of a junit test case that say it failed.
-_PROBLEMS = frozenset({"failure", "error"})
 
 
 def _lines(text: str | None) -> list[str]:
@@ -237,37 +274,30 @@ def junit_details(ledger: TestLedger) -> JunitDetails:
     return JunitDetails(failed=failed, skipped=skipped, cases=cases)
 
 
-# The most failed tests a benchmark row names: a run where everything failed
-# is not a list anyone counts from.
-FAILED_NAMES_LIMIT = 50
-
-
 def _failed_names(ledger: TestLedger, counts: TestCounts | None) -> str | None:
     """The run's failed tests for its benchmark row: the names in report
     order joined by ';' (one inside a name written ','), the ones beyond
-    FAILED_NAMES_LIMIT as '(+N more)'. None when no test failed or no
+    APPTESTS_CONVENTIONS.failed_names_limit as '(+N more)'. None when no test failed or no
     report says which."""
     if counts is None or not counts.failed:
         return None
     names = [failure.name.replace(";", ",") for failure in junit_details(ledger).failed]
     if not names:
         return None
-    more = len(names) - FAILED_NAMES_LIMIT
+    more = len(names) - APPTESTS_CONVENTIONS.failed_names_limit
     return ";".join(
-        [*names[:FAILED_NAMES_LIMIT], *([f"(+{more} more)"] if more > 0 else [])]
+        [
+            *names[: APPTESTS_CONVENTIONS.failed_names_limit],
+            *([f"(+{more} more)"] if more > 0 else []),
+        ]
     )
-
-
-# The most lines one run's capture patterns keep in its ledger: the ledger is
-# a record to read, the junit reports stay the full text.
-CAPTURE_LIMIT = 200
 
 
 def captured_lines(ledger: TestLedger) -> list[CapturedLine]:
     """The lines of any test's junit record (its failure's text, its
     captured output) that one of the ledger's capture patterns is found in,
     over every report of the run that can be read, in report order and at
-    most CAPTURE_LIMIT of them (a warning says how many matched). A passing
+    most APPTESTS_CONVENTIONS.capture_limit of them (a warning says how many matched). A passing
     test's output is in its junit record and nowhere else — ctest keeps
     about a kilobyte of it — so this is where a value a test printed about
     what it measured is kept."""
@@ -285,7 +315,11 @@ def captured_lines(ledger: TestLedger) -> list[CapturedLine]:
         for case in root.iter("testcase"):
             name = case.get("name", "(unnamed)")
             texts = [
-                *(element.text for element in case if element.tag in _PROBLEMS),
+                *(
+                    element.text
+                    for element in case
+                    if element.tag in APPTESTS_CONVENTIONS.problems
+                ),
                 case.findtext("system-out"),
                 case.findtext("system-err"),
             ]
@@ -295,14 +329,14 @@ def captured_lines(ledger: TestLedger) -> list[CapturedLine]:
                 for line in _lines(text)
                 if any(pattern.search(line) for pattern in patterns)
             ]
-    if len(found) > CAPTURE_LIMIT:
+    if len(found) > APPTESTS_CONVENTIONS.capture_limit:
         logger.warning(
             "tests.capture matched %s lines; the first %s are kept in the ledger "
             "(the junit reports have them all): narrow the patterns",
             len(found),
-            CAPTURE_LIMIT,
+            APPTESTS_CONVENTIONS.capture_limit,
         )
-    return found[:CAPTURE_LIMIT]
+    return found[: APPTESTS_CONVENTIONS.capture_limit]
 
 
 def _counts(ledger: TestLedger, out_text: str) -> TestCounts | None:
@@ -347,35 +381,51 @@ def _counts(ledger: TestLedger, out_text: str) -> TestCounts | None:
 # ── launching ────────────────────────────────────────────────────────────────
 
 
-def _settle_previous(tests_root: Path, *, resubmit: bool) -> None:
-    """Before a new submission: a previous job still queued is refused
-    (TestsStillQueued) or, with `resubmit`, cancelled; one that finished
-    without being evaluated is evaluated first, so its row is not lost."""
-    if not path_of_test_ledger(tests_root).is_file():
+def _settle_previous(
+    previous: Path | None, tests_root: Path, *, resubmit: bool
+) -> None:
+    """Before a new submission, the lane's previous test run (its directory,
+    None for none): a job still queued is refused (TestsStillQueued) or, with
+    `resubmit`, cancelled; one that finished without being evaluated is
+    evaluated first, so its row is not lost."""
+    if previous is None or not path_of_test_ledger(previous).is_file():
         return
-    previous = read_test_ledger(tests_root)
-    if previous.job is None or previous.evaluated_at is not None:
+    ledger = read_test_ledger(previous)
+    if ledger.job is None or ledger.evaluated_at is not None:
         return
-    job_id, cluster = previous.job.job_id, previous.job.cluster
+    job_id, cluster = ledger.job.job_id, ledger.job.cluster
     if job_id not in queue_states([job_id], clusters=cluster):
         logger.info(
             "test job %s finished without being evaluated; evaluating it before "
             "the new submission",
             job_id,
         )
-        evaluate(tests_root)
+        evaluate(previous, tests_root)
         return
     if not resubmit:
         raise TestsStillQueued(
-            f"{tests_root}: test job {job_id} is still in the queue; "
-            f"`ufs-chem-assay cancel --tests-root {tests_root}` cancels it, and "
+            f"{previous}: test job {job_id} is still in the queue; "
+            f"`ufs-chem-assay cancel --test-run {previous}` cancels it, and "
             "--resubmit cancels it and submits again"
         )
     logger.info("cancelling queued test job %s (--resubmit)", job_id)
     scancel([job_id], clusters=cluster)
 
 
+class TestRun(StrictModel):
+    """Who a test run is and where it lives: its ids and its directory."""
+
+    __test__ = False  # a model, not a pytest class
+
+    test_run_id: str = Field(description="The test run's ULID (its directory's name)")
+    graph_run_id: str = Field(description="The graph run it belongs to")
+    run_dir: Path = Field(
+        description="Its directory: runs/<graph run id>/tests/…/<test run id>/"
+    )
+
+
 def submit(
+    test_run: TestRun,
     tests_root: Path,
     *,
     script: Path,
@@ -384,6 +434,7 @@ def submit(
     provenance: TestProvenance,
     timeout_s: int,
     queue_wait_s: int,
+    previous: Path | None = None,
     passed_marker: str | None = None,
     junit_parts: list[str] | None = None,
     capture: list[str] | None = None,
@@ -391,17 +442,29 @@ def submit(
     build: str | None = None,
     now: Clock | None = None,
 ) -> TestLedger:
-    """Submit an application's test job and record it: the tests root
-    created (Slurm needs the job's --output directory), the previous run
-    settled (_settle_previous), `sbatch --parsable <script>`, the ledger
-    written whole. A refused sbatch raises SlurmSubmissionError and leaves
-    the root as it was."""
-    tests_root.mkdir(parents=True, exist_ok=True)
-    _settle_previous(tests_root, resubmit=resubmit)
-    job_id, cluster = submit_job(script)
+    """Submit an application's test job as `test_run` and record it: the
+    lane's previous run settled (_settle_previous), the run's directory
+    created (it is the job's --output directory), `sbatch --parsable
+    --output=<dir>/tests-%j.out --export=ALL,<the two ids> <script>`, the
+    ledger written whole in the directory. A refused sbatch raises
+    SlurmSubmissionError and leaves an empty directory."""
+    _settle_previous(previous, tests_root, resubmit=resubmit)
+    run_dir = test_run.run_dir
+    run_dir.mkdir(parents=True, exist_ok=True)
     stem = CONVENTIONS.tests_stem
+    job_id, cluster = submit_job(
+        script,
+        [
+            f"--output={run_dir / f'{stem}-%j.out'}",
+            (
+                f"--export=ALL,{APPTESTS_CONVENTIONS.test_run_id_env}={test_run.test_run_id},"
+                f"{APPTESTS_CONVENTIONS.graph_run_id_env}={test_run.graph_run_id}"
+            ),
+        ],
+    )
     ledger = TestLedger(
-        run_id=str(ULID()),
+        run_id=test_run.test_run_id,
+        graph_run_id=test_run.graph_run_id,
         application=application,
         toolchain=toolchain,
         build=build,
@@ -415,25 +478,25 @@ def submit(
             queue_wait_s=queue_wait_s,
             submitted_at=_clock(now)(),
         ),
-        out_path=tests_root / f"{stem}-{job_id}.out",
-        junit_path=tests_root / f"{stem}-{job_id}.xml",
+        out_path=run_dir / f"{stem}-{job_id}.out",
+        junit_path=run_dir / f"{stem}-{job_id}.xml",
         junit_parts=list(junit_parts or []),
         passed_marker=passed_marker,
         capture=list(capture or []),
     )
-    write_test_ledger(ledger, tests_root)
+    write_test_ledger(ledger, run_dir)
     logger.info(
         "submitted test job %s for %s (sbatch --parsable %s); ledger: %s",
         job_id,
         application,
         script,
-        path_of_test_ledger(tests_root),
+        path_of_test_ledger(run_dir),
     )
     return ledger
 
 
 def record_local(
-    tests_root: Path,
+    test_run: TestRun,
     *,
     application: str,
     toolchain: str | None,
@@ -443,27 +506,30 @@ def record_local(
     capture: list[str] | None = None,
     build: str | None = None,
 ) -> TestLedger:
-    """Record a test run made in place (native, docker): the stage script
-    ran the tests into <tests root>/tests.out and tests.xml; this starts
-    the run's ledger, which `evaluate` then completes with the command's
-    exit status."""
-    tests_root.mkdir(parents=True, exist_ok=True)
+    """Start a test run made in place (native, docker, a self-scheduled
+    weather model) before it runs: its directory created and its ledger
+    written there, naming the tests.out and tests.xml the stage script then
+    writes beside it; `evaluate` completes it with the command's exit
+    status (`begin-tests` calls this at the start of the stage)."""
+    run_dir = test_run.run_dir
+    run_dir.mkdir(parents=True, exist_ok=True)
     stem = CONVENTIONS.tests_stem
     ledger = TestLedger(
-        run_id=str(ULID()),
+        run_id=test_run.test_run_id,
+        graph_run_id=test_run.graph_run_id,
         application=application,
         toolchain=toolchain,
         build=build,
         submitted_by=submitted_by(),
         provenance=provenance,
         job=None,
-        out_path=tests_root / f"{stem}.out",
-        junit_path=tests_root / f"{stem}.xml",
+        out_path=run_dir / f"{stem}.out",
+        junit_path=run_dir / f"{stem}.xml",
         junit_parts=list(junit_parts or []),
         passed_marker=passed_marker,
         capture=list(capture or []),
     )
-    write_test_ledger(ledger, tests_root)
+    write_test_ledger(ledger, run_dir)
     return ledger
 
 
@@ -486,6 +552,7 @@ def _job_verdict(accounting: SlurmAccounting | None, counts: TestCounts | None) 
 
 
 def evaluate(
+    run_dir: Path,
     tests_root: Path,
     *,
     exit_status: int | None = None,
@@ -493,8 +560,9 @@ def evaluate(
     accounting: SlurmAccounting | None = None,
     now: Clock | None = None,
 ) -> TestLedger:
-    """Evaluate the tests root's run: the verdict, the junit counts, one
-    benchmark row appended to the root's benchmarks.csv, the ledger
+    """Evaluate the test run in `run_dir`: the verdict, the junit counts,
+    one benchmark row appended to the tests root's benchmarks.csv (the
+    history) and written alone to the run's own benchmark.csv, the ledger
     rewritten with them. A job is judged by Slurm's accounting
     (_job_verdict) and must have left the queue (TestsStillQueued
     otherwise; `left_queue` says the caller's own poll just showed it gone,
@@ -502,7 +570,7 @@ def evaluate(
     command's own — or 1 when that is 0 and the counts show a failure (a
     pass marker that never appeared). An already evaluated run is returned
     as it is: one run, one row."""
-    ledger = read_test_ledger(tests_root)
+    ledger = read_test_ledger(run_dir)
     if ledger.evaluated_at is not None:
         return ledger
     out_text = (
@@ -514,7 +582,7 @@ def evaluate(
         cluster = ledger.job.cluster
         if not left_queue and job_id in queue_states([job_id], clusters=cluster):
             raise TestsStillQueued(
-                f"{tests_root}: test job {job_id} is still in the queue; nothing "
+                f"{run_dir}: test job {job_id} is still in the queue; nothing "
                 "to evaluate yet"
             )
         accounting = slurm_accounting(job_id, clusters=cluster)
@@ -526,7 +594,7 @@ def evaluate(
         status = _job_verdict(accounting, counts)
     elif exit_status is None:
         raise ValueError(
-            f"{tests_root}: a test run in place needs the test command's exit "
+            f"{run_dir}: a test run in place needs the test command's exit "
             "status (--exit-status)"
         )
     else:
@@ -541,6 +609,7 @@ def evaluate(
     row = TestBenchmarkRow(
         recorded_at=recorded_at,
         run_id=ledger.run_id,
+        graph_run_id=ledger.graph_run_id,
         application=ledger.application,
         toolchain=ledger.toolchain,
         build=ledger.build,
@@ -568,6 +637,7 @@ def evaluate(
         tests_root=tests_root,
     )
     append_test_benchmarks(tests_root / CONVENTIONS.benchmarks, [row])
+    append_test_benchmarks(run_dir / CONVENTIONS.test_run_benchmark, [row])
     evaluated = ledger.model_copy(
         update={
             "evaluated_at": recorded_at,
@@ -576,7 +646,7 @@ def evaluate(
             "captured": captured_lines(ledger),
         }
     )
-    write_test_ledger(evaluated, tests_root)
+    write_test_ledger(evaluated, run_dir)
     return evaluated
 
 
@@ -592,13 +662,13 @@ def _queued_job(ledger: TestLedger) -> str | None:
     return job_id if job_id in queued else None
 
 
-def cancel(tests_root: Path, *, dry_run: bool = False) -> list[str]:
-    """scancel the tests root's job when it is still in the queue; returns
-    the ids that were (or, dry run, would be) cancelled — none for a root
-    without a ledger, a run in place, or a job already gone."""
-    if not path_of_test_ledger(tests_root).is_file():
+def cancel(run_dir: Path, *, dry_run: bool = False) -> list[str]:
+    """scancel the test run's job when it is still in the queue; returns
+    the ids that were (or, dry run, would be) cancelled — none for a
+    directory without a ledger, a run in place, or a job already gone."""
+    if not path_of_test_ledger(run_dir).is_file():
         return []
-    ledger = read_test_ledger(tests_root)
+    ledger = read_test_ledger(run_dir)
     job_id = _queued_job(ledger)
     if job_id is None or ledger.job is None:
         return []

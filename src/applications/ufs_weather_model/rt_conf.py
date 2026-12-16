@@ -46,7 +46,7 @@ class GeneratedRtConf(StrictModel):
 
 
 class WmRunManifest(StrictModel):
-    """Provenance record written by `prepare-wm-rt` to `<tests_root>/wm-run-env.yaml`."""
+    """Provenance record written by `prepare-wm-rt` to the test run's `wm-run-env.yaml`."""
 
     compiler: str = Field(description="Compiler name matched in rt.conf")
     targets: list[str] = Field(description="Configured WM regression test targets")
@@ -159,8 +159,6 @@ def generate_rt_conf(
         if not stripped or stripped.startswith("#"):
             continue
         fields = _split_pipe_fields(stripped)
-        if not fields:
-            continue
         kind = fields[0]
         if kind == "COMPILE" and len(fields) >= 4:
             compile_name = fields[1]
@@ -209,12 +207,13 @@ def generate_rt_conf(
 
 
 def write_rt_conf_and_wrappers(
-    checkout: Path, tests_root: Path, generated: GeneratedRtConf
+    checkout: Path, run_dir: Path, generated: GeneratedRtConf
 ) -> tuple[Path, list[Path]]:
-    """Write `<tests_root>/rt.conf` and any temporary untracked wrappers under
-    `<checkout>/tests/tests/`, returning `(rt_conf_path, wrapper_paths)`."""
-    tests_root.mkdir(parents=True, exist_ok=True)
-    rt_conf_path = tests_root / "rt.conf"
+    """Write the test run's `<run_dir>/rt.conf` and any temporary untracked
+    wrappers under `<checkout>/tests/tests/`, returning `(rt_conf_path,
+    wrapper_paths)`."""
+    run_dir.mkdir(parents=True, exist_ok=True)
+    rt_conf_path = run_dir / "rt.conf"
     rt_conf_path.write_text(generated.rt_conf_text)
     wrappers_dir = checkout / "tests" / "tests"
     written_wrappers: list[Path] = []

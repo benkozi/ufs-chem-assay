@@ -12,7 +12,7 @@
 # checkouts and the fetched sources the standard run left:
 #   ufs-chem-assay run --config-file=config/ursa-wm.yaml --application wm-tree --toolchain all --stage build
 # Each toolchain is its own build under <root_dir>/<toolchain>/ (the fetched modulefiles, checkouts, build
-# directories, tests roots); its scripts are <root_dir>/scripts/<NN>-<stage>-<application>-<toolchain>.sh
+# directories, tests roots); its scripts are <root_dir>/runs/<run id>/scripts/<NN>-<stage>-<application>-<toolchain>.sh
 # (plus 00-modulefiles-<toolchain>.sh, 02-build-*.sbatch, and 02-build-finish-cece-<toolchain>.sh) and its DAG
 # lives in <root_dir>/graph.json.
 # Keys not listed keep their defaults (config/ursa.yaml lists every key); command-line overrides change any of
@@ -140,4 +140,4 @@ slurm:  # the account, QOS and partition of the compute build jobs and the test 
   qos: debug  # 30 min cap per job; compute builds take build_minutes, test jobs tests.minutes
   partition: u1-compute
   queue_wait_s: 3600  # queue allowance per test job before the harness cancels it
-  poll_s: 30
+  poll_s: 15

@@ -16,13 +16,30 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from dask.base import compute
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from logs import get_logger
+from models.base import StrictModel
+
+
+class AnalysisConventions(StrictModel):
+    """The shape of the per-variable statistics."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    stats_per_variable: int = Field(
+        8,
+        description=(
+            "How many statistics each variable gets: count, sum, mean, std, min, max, "
+            "median"
+        ),
+    )
+
+
+ANALYSIS_CONVENTIONS = AnalysisConventions()
+
 
 logger = get_logger("analysis")
-
-_STATS_PER_VARIABLE = 8  # count, sum, mean, std, min, max, median
 
 
 class RunContext(BaseModel):
@@ -162,7 +179,8 @@ def compute_file_stats(
     stats = []
     for index, name in enumerate(names):
         count, total, mean, std, minimum, min_positive, maximum, median = computed[
-            index * _STATS_PER_VARIABLE : (index + 1) * _STATS_PER_VARIABLE
+            index * ANALYSIS_CONVENTIONS.stats_per_variable : (index + 1)
+            * ANALYSIS_CONVENTIONS.stats_per_variable
         ]
         stats.append(
             VariableStats(

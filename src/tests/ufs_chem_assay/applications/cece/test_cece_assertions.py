@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from applications.cece.assertions import (
-    STANDARD_DIMENSIONS,
+    CECE_ASSERTION_CONVENTIONS,
     expected_output_count,
     expected_output_filenames,
     output_variable_names,
@@ -30,7 +30,9 @@ def test_adapter_exposes_the_derivations(maccity_config: CeceConfig) -> None:
     )
     assert app.output_variable_names(maccity_config) == ["co"]
     assert (
-        app.standard_dimensions == STANDARD_DIMENSIONS == ("time", "lev", "lat", "lon")
+        app.standard_dimensions
+        == CECE_ASSERTION_CONVENTIONS.standard_dimensions
+        == ("time", "lev", "lat", "lon")
     )
 
 

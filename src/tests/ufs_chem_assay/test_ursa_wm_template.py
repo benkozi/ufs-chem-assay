@@ -12,8 +12,9 @@ from pytest_mock import MockerFixture
 from applications.base import BuildNode, MpiLauncher
 from applications.registry import get_application
 from cli.main import main
-from cli.run_config import HARNESS_ROOT
+from cli.run_config import IDENTITY_CONVENTIONS
 from cli.selectors import build_configs, toolchain_configs
+from cli.sessions import current_layout
 from cli.stages import render_build_finish, render_modulefiles
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR, load_run_config
 
@@ -147,7 +148,7 @@ def test_the_wm_template_renders_the_standard_run(
         == 0
     )
     tick.assert_not_called()
-    scripts = root / "scripts"
+    scripts = current_layout(root).scripts_dir
     assert sorted(p.name for p in scripts.glob("*.sh")) == sorted(
         [
             *(f"00-modulefiles-{tc}.sh" for tc in ("oneapi", "gnu")),
@@ -190,7 +191,7 @@ def test_the_wm_template_renders_the_standard_run(
             # Only the fetched directory: the harness's own modulefiles/ has
             # files of the same names for another environment.
             assert module_lines == ["module purge", use, load, "module list"]
-            assert str(HARNESS_ROOT / "modulefiles") not in build
+            assert str(IDENTITY_CONVENTIONS.harness_root / "modulefiles") not in build
             job = (scripts / f"04-test-{name}-{toolchain}.sbatch").read_text()
             assert use in job
             assert load in job
@@ -279,7 +280,7 @@ def test_the_wm_template_renders_the_one_tree_build(
         == 0
     )
     tick.assert_not_called()
-    scripts = root / "scripts"
+    scripts = current_layout(root).scripts_dir
     assert sorted(p.name for p in scripts.glob("*.sh")) == [
         "02-build-wm-tree-gnu.sh",
         "02-build-wm-tree-oneapi.sh",
@@ -327,7 +328,9 @@ def test_the_wm_template_renders_the_one_tree_build(
         )
         == 0
     )
-    assert sorted(p.name for p in (everything / "scripts").glob("*wm-tree*")) == [
+    assert sorted(
+        p.name for p in current_layout(everything).scripts_dir.glob("*wm-tree*")
+    ) == [
         "02-build-wm-tree-oneapi.sbatch",
         "02-build-wm-tree-oneapi.sh",
     ]

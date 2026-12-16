@@ -15,5 +15,8 @@ __pycache__/
 coverage-html/
 pytest-output.txt
 
+# Transfer payloads fetched for reading (fetch-transfer --dest .transfers, the read-assay-transfer skill)
+.transfers/
+
 # Personal run configs (a root, a transfer directory, a selection over a shared template)
 config/*.local.yaml

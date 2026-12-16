@@ -1,4 +1,5 @@
-"""One `aws s3 sync` per call, configured by a pydantic model.
+"""One `aws s3 sync` per call, configured by a pydantic model, and one
+`aws s3 ls --recursive` per call for a listing with sizes and times.
 
 Stand-alone on purpose: the harness logger is the only harness import (one
 line to replace with `logging.getLogger(__name__)` when this module is
@@ -24,9 +25,11 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import socket
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlparse
@@ -41,27 +44,63 @@ from pydantic import (
 )
 
 from logs import get_logger
+from models.base import StrictModel
+
+
+class S3SyncConventions(StrictModel):
+    """How S3 locations are spelled and the aws CLI's output read."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    s3_uri_pattern: str = Field(
+        r"^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](/.*)?$",
+        description=(
+            "Bucket naming rules (lowercase, digits, dots, hyphens, 3-63 chars, no "
+            "edge dot/hyphen) plus an optional key prefix."
+        ),
+    )
+    listed_key: re.Pattern[str] = Field(
+        re.compile(r"^\(dryrun\) download: (s3://\S+) to ", re.MULTILINE),
+        description=(
+            "One `(dryrun) download:` line per object a dry-run download lists."
+        ),
+    )
+    s3_scheme: str = Field(
+        "s3://",
+        description="The scheme of an S3 URI",
+    )
+    s3_arn_prefix: str = Field(
+        "arn:aws:s3:::",
+        description="The prefix of an S3 bucket ARN",
+    )
+    install_hint: str = Field(
+        "install AWS CLI v2 and put it on PATH (README: Prerequisites / S3 data sync)",
+        description="What to do when the aws CLI is missing",
+    )
+    ls_line: re.Pattern[str] = Field(
+        re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(\d+)\s+(.+)$"),
+        description=(
+            "`2026-12-14 12:00:00      1234 runs/x/y.zip`: date, time, size, key."
+        ),
+    )
+
+
+S3_SYNC_CONVENTIONS = S3SyncConventions()
+
 
 logger = get_logger("s3_sync")
 
-# Bucket naming rules (lowercase, digits, dots, hyphens, 3-63 chars, no edge
-# dot/hyphen) plus an optional key prefix.
-S3_URI_PATTERN = r"^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](/.*)?$"
-S3Uri = Annotated[str, StringConstraints(pattern=S3_URI_PATTERN)]
-
-_S3_SCHEME = "s3://"
-_S3_ARN_PREFIX = "arn:aws:s3:::"
-_INSTALL_HINT = (
-    "install AWS CLI v2 and put it on PATH (README: Prerequisites / S3 data sync)"
-)
+S3Uri = Annotated[str, StringConstraints(pattern=S3_SYNC_CONVENTIONS.s3_uri_pattern)]
 
 
 def s3_uri_from_arn(arn: str) -> str:
     """`arn:aws:s3:::bucket[/key]` -> `s3://bucket[/key]`: only S3 bucket and
     object ARNs have this shape."""
-    if not arn.startswith(_S3_ARN_PREFIX) or len(arn) == len(_S3_ARN_PREFIX):
+    if not arn.startswith(S3_SYNC_CONVENTIONS.s3_arn_prefix) or len(arn) == len(
+        S3_SYNC_CONVENTIONS.s3_arn_prefix
+    ):
         raise ValueError(f"not an S3 bucket ARN: {arn!r}")
-    return _S3_SCHEME + arn[len(_S3_ARN_PREFIX) :]
+    return S3_SYNC_CONVENTIONS.s3_scheme + arn[len(S3_SYNC_CONVENTIONS.s3_arn_prefix) :]
 
 
 def check_reachable(uri: str, timeout_s: float = 3.0) -> None:
@@ -71,9 +110,9 @@ def check_reachable(uri: str, timeout_s: float = 3.0) -> None:
     with a plain message on failure — before the AWS CLI's own retries with
     backoff turn a dead network (an HPC compute node) into minutes of
     waiting. Says nothing about credentials: that stays the CLI's."""
-    if not uri.startswith(_S3_SCHEME):
+    if not uri.startswith(S3_SYNC_CONVENTIONS.s3_scheme):
         raise ValueError(f"not an s3:// URI: {uri!r}")
-    bucket = uri[len(_S3_SCHEME) :].partition("/")[0]
+    bucket = uri[len(S3_SYNC_CONVENTIONS.s3_scheme) :].partition("/")[0]
     endpoint = os.environ.get("AWS_ENDPOINT_URL")
     if endpoint:
         parsed = urlparse(endpoint)
@@ -96,7 +135,7 @@ def _is_s3(side: str | Path) -> bool:
 def _key_prefix(uri: str) -> str:
     """The part after the bucket, without a trailing slash: '' for a root
     (`s3://bucket` and `s3://bucket/` alike)."""
-    _, _, rest = uri[len(_S3_SCHEME) :].partition("/")
+    _, _, rest = uri[len(S3_SYNC_CONVENTIONS.s3_scheme) :].partition("/")
     return rest.rstrip("/")
 
 
@@ -258,7 +297,7 @@ def sync(config: S3SyncConfig) -> S3SyncResult:
     executable = shutil.which(config.aws_executable)
     if executable is None:
         raise FileNotFoundError(
-            f"{config.aws_executable!r} not found on PATH: {_INSTALL_HINT}"
+            f"{config.aws_executable!r} not found on PATH: {S3_SYNC_CONVENTIONS.install_hint}"
         )
     argv = [executable, *config.argv[1:]]
     logger.info(
@@ -288,3 +327,90 @@ def sync(config: S3SyncConfig) -> S3SyncResult:
         output=output,
         dry_run=config.dry_run,
     )
+
+
+class S3ListConfig(BaseModel):
+    """One `aws s3 ls <uri>/ --recursive`: every object under a key prefix."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    uri: S3Uri = Field(
+        description="The s3://bucket/prefix listed (a trailing / is added)"
+    )
+    profile: str | None = Field(
+        None, min_length=1, description="--profile NAME; None leaves it to the CLI"
+    )
+    timeout_s: int | None = Field(
+        None, gt=0, description="subprocess timeout; None waits indefinitely"
+    )
+    aws_executable: str = Field(
+        "aws", description="The AWS CLI to run; resolved on PATH by ls()"
+    )
+
+    @property
+    def argv(self) -> list[str]:
+        """[aws, s3, ls, <uri>/, --recursive, --profile NAME?]."""
+        argv = [
+            self.aws_executable,
+            "s3",
+            "ls",
+            f"{self.uri.rstrip('/')}/",
+            "--recursive",
+        ]
+        if self.profile is not None:
+            argv += ["--profile", self.profile]
+        return argv
+
+
+class S3Object(BaseModel):
+    """One object an `aws s3 ls --recursive` listed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    uri: str = Field(description="The object's s3://bucket/key")
+    size: int = Field(description="Its size in bytes")
+    modified: datetime = Field(
+        description="When it was last written (aware; the CLI prints local time)"
+    )
+
+
+def ls(config: S3ListConfig) -> list[S3Object]:
+    """Every object under the prefix, in the CLI's order. A prefix with no
+    object is an empty list (the CLI's exit 1 with no output); any other
+    nonzero exit fails as sync() does."""
+    executable = shutil.which(config.aws_executable)
+    if executable is None:
+        raise FileNotFoundError(
+            f"{config.aws_executable!r} not found on PATH: {S3_SYNC_CONVENTIONS.install_hint}"
+        )
+    argv = [executable, *config.argv[1:]]
+    logger.info("aws s3 ls: %s", " ".join(argv))
+    completed = subprocess.run(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=config.timeout_s,
+        check=False,
+    )
+    output = (completed.stdout or b"").decode("utf-8", errors="replace")
+    if completed.returncode == 1 and not output.strip():
+        return []
+    if completed.returncode != 0:
+        logger.error("aws s3 ls failed (exit %s):\n%s", completed.returncode, output)
+        raise subprocess.CalledProcessError(completed.returncode, argv, output=output)
+    bucket = urlparse(config.uri).netloc
+    found: list[S3Object] = []
+    for line in output.splitlines():
+        match = S3_SYNC_CONVENTIONS.ls_line.match(line.strip())
+        if match is not None:
+            found.append(
+                S3Object(
+                    uri=f"s3://{bucket}/{match[3]}",
+                    size=int(match[2]),
+                    # The CLI prints this machine's local time.
+                    modified=datetime.strptime(
+                        match[1], "%Y-%m-%d %H:%M:%S"
+                    ).astimezone(),
+                )
+            )
+    return found

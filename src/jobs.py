@@ -19,13 +19,13 @@ import re
 import socket
 import subprocess
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
 import yaml
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from benchmarks import SlurmAccounting, slurm_accounting
 from logs import get_logger
@@ -33,18 +33,40 @@ from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from platforms import Platform, Runtime
 
+
+class JobConventions(StrictModel):
+    """How Slurm's clients are asked about jobs and what their answers mean."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    slurm_client_timeout_s: int = Field(
+        60,
+        description=(
+            "Seconds a Slurm client (squeue, sacct) may take before it is given up on"
+        ),
+    )
+    queued_unknown: str = Field(
+        "UNKNOWN",
+        description=(
+            "The states squeue reports while a job still occupies the queue; anything "
+            "a poll cannot classify is treated as queued so the next poll decides."
+        ),
+    )
+    ids_gone: re.Pattern[str] = Field(
+        re.compile(r"Invalid job id"),
+        description=(
+            "What squeue says on stderr when every asked-for id has left the queue "
+            "(`slurm_load_jobs error: Invalid job id specified`). Any other nonzero "
+            "exit — the controller unreachable, an RPC timeout — says nothing about "
+            "the jobs."
+        ),
+    )
+
+
+JOB_CONVENTIONS = JobConventions()
+
+
 logger = get_logger("jobs")
-
-_SLURM_CLIENT_TIMEOUT_S = 60
-
-# The states squeue reports while a job still occupies the queue; anything a
-# poll cannot classify is treated as queued so the next poll decides.
-QUEUED_UNKNOWN = "UNKNOWN"
-
-# What squeue says on stderr when every asked-for id has left the queue
-# (`slurm_load_jobs error: Invalid job id specified`). Any other nonzero exit
-# — the controller unreachable, an RPC timeout — says nothing about the jobs.
-_IDS_GONE = re.compile(r"Invalid job id")
 
 
 class JobRef(NamedTuple):
@@ -194,14 +216,23 @@ class TestJob(SlurmJob):
 
 
 class TestLedger(StrictModel):
-    """`tests.yaml`: the latest run of an application's own tests at a
-    tests root — submitted (slurm) or run in place (native, docker), and
-    whether it has been evaluated. Earlier runs live on in the root's
-    benchmark rows and in their own output and junit files."""
+    """`tests.yaml`: one run of an application's own tests, in the test run's
+    directory (runs/<graph run id>/tests/…/<test run id>/) — submitted
+    (slurm) or run in place (native, docker), and whether it has been
+    evaluated. Every run keeps its own directory; the tests root's
+    benchmarks.csv is the history across them."""
 
     __test__ = False
 
-    run_id: str = Field(description="The test run's ULID, minted when it was launched")
+    run_id: str = Field(
+        description=(
+            "The test run's ULID (the name of its directory), minted before "
+            "anything of the run is written"
+        )
+    )
+    graph_run_id: str = Field(
+        description="The graph run the test run belongs to (`run`'s ULID)"
+    )
     application: str = Field(description="The application (registry name)")
     toolchain: str | None = Field(
         default=None,
@@ -346,17 +377,17 @@ def write_ledger(ledger: JobLedger, output_root: Path) -> Path:
     return _write_whole(ledger, ledger_path(output_root))
 
 
-def path_of_test_ledger(tests_root: Path) -> Path:
-    return tests_root / CONVENTIONS.test_ledger
+def path_of_test_ledger(run_dir: Path) -> Path:
+    return run_dir / CONVENTIONS.test_ledger
 
 
-def read_test_ledger(tests_root: Path) -> TestLedger:
-    """The test ledger at a tests root; ValueError naming the path when it
-    is missing or does not validate."""
-    path = path_of_test_ledger(tests_root)
+def read_test_ledger(run_dir: Path) -> TestLedger:
+    """The test ledger in a test run's directory; ValueError naming the path
+    when it is missing or does not validate."""
+    path = path_of_test_ledger(run_dir)
     if not path.is_file():
         raise ValueError(
-            f"{tests_root} has no {CONVENTIONS.test_ledger}: no test run recorded"
+            f"{run_dir} has no {CONVENTIONS.test_ledger}: no test run recorded"
         )
     try:
         with open(path) as f:
@@ -365,34 +396,35 @@ def read_test_ledger(tests_root: Path) -> TestLedger:
         raise ValueError(f"{path}: not a test ledger ({exc})") from exc
 
 
-def write_test_ledger(ledger: TestLedger, tests_root: Path) -> Path:
+def write_test_ledger(ledger: TestLedger, run_dir: Path) -> Path:
     """Write the test ledger whole, atomically, as write_ledger does."""
-    return _write_whole(ledger, path_of_test_ledger(tests_root))
+    return _write_whole(ledger, path_of_test_ledger(run_dir))
 
 
 # ── slurm ────────────────────────────────────────────────────────────────────
 
 
-def submission_command(script: Path) -> list[str]:
-    """`sbatch --parsable <script>`: the job id on stdout, no waiting."""
-    return ["sbatch", "--parsable", str(script)]
+def submission_command(script: Path, options: Sequence[str] = ()) -> list[str]:
+    """`sbatch --parsable [options] <script>`: the job id on stdout, no
+    waiting; `options` override the script's own directives."""
+    return ["sbatch", "--parsable", *options, str(script)]
 
 
-def submit_job(script: Path) -> JobRef:
+def submit_job(script: Path, options: Sequence[str] = ()) -> JobRef:
     """Submit a job script; returns the job's id and cluster — the two
     `;`-separated fields of --parsable's line, the second present only when
     the job went to a named cluster. A nonzero exit or an empty id raises
     SlurmSubmissionError carrying what sbatch said; so does an sbatch that
     cannot be run or does not answer in time (the controller unreachable),
     which may still have queued the job."""
-    command = submission_command(script)
+    command = submission_command(script, options)
     try:
         completed = subprocess.run(
             command,
             capture_output=True,
             text=True,
             check=False,
-            timeout=_SLURM_CLIENT_TIMEOUT_S,
+            timeout=JOB_CONVENTIONS.slurm_client_timeout_s,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SlurmSubmissionError(
@@ -438,13 +470,13 @@ def queue_states(job_ids: Iterable[str], clusters: str | None = None) -> dict[st
             capture_output=True,
             text=True,
             check=False,
-            timeout=_SLURM_CLIENT_TIMEOUT_S,
+            timeout=JOB_CONVENTIONS.slurm_client_timeout_s,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         logger.warning(
             "squeue unavailable (%s); treating %s job(s) as queued", exc, len(ids)
         )
-        return dict.fromkeys(ids, QUEUED_UNKNOWN)
+        return dict.fromkeys(ids, JOB_CONVENTIONS.queued_unknown)
     states: dict[str, str] = {}
     for line in completed.stdout.splitlines():
         parts = line.split()
@@ -452,14 +484,14 @@ def queue_states(job_ids: Iterable[str], clusters: str | None = None) -> dict[st
             states[parts[0]] = parts[1]
     if completed.returncode != 0 and not states:
         stderr = completed.stderr.strip()
-        if not _IDS_GONE.search(stderr):
+        if not JOB_CONVENTIONS.ids_gone.search(stderr):
             logger.warning(
                 "squeue failed (exit %s: %s); treating %s job(s) as queued",
                 completed.returncode,
                 stderr or "no message",
                 len(ids),
             )
-            return dict.fromkeys(ids, QUEUED_UNKNOWN)
+            return dict.fromkeys(ids, JOB_CONVENTIONS.queued_unknown)
         logger.debug(
             "squeue exited %s for %s (every id gone): %s",
             completed.returncode,
@@ -517,7 +549,7 @@ def scancel(job_ids: list[str], clusters: str | None = None) -> None:
             capture_output=True,
             text=True,
             check=False,
-            timeout=_SLURM_CLIENT_TIMEOUT_S,
+            timeout=JOB_CONVENTIONS.slurm_client_timeout_s,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         logger.warning("scancel %s did not run: %s", " ".join(job_ids), exc)

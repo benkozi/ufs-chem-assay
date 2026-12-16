@@ -2,7 +2,7 @@
 harness and resume stages — rendered from a RunConfig.
 
 The scripts are the deliverable as much as their execution: they are written
-under <root_dir>/scripts/ for review, `--dry-run` stops after rendering, and
+under <root_dir>/runs/<run id>/scripts/ for review, `--dry-run` stops after rendering, and
 the Ursa runbook (docs/ursa-runbook.md) is the same commands by hand — when
 one changes, the other does. Every stage runs where the CLI runs; under the
 slurm runtime the harness stage's pytest session submits every driver job
@@ -36,51 +36,146 @@ from applications.base import (
     TestPlan,
     TestsSection,
 )
+from cli.layout import LAYOUT_CONVENTIONS
 from cli.run_config import (
-    HARNESS_ROOT,
     ResolvedSession,
     RunConfig,
     search_path_value,
 )
-from identity import HARNESS_NAME
-from lmod import LMOD_INIT, module_lines
+from identity import IDENTITY_CONVENTIONS
+from lmod import LMOD_CONVENTIONS, module_lines
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from platforms import Runtime
 from runner import (
-    BUILD_TEMPLATE_PATH,
-    TESTS_TEMPLATE_PATH,
+    RUNNER_CONVENTIONS,
     docker_prefix,
     render_job_script,
     sbatch_directives,
 )
 from settings import Settings
 
-_DRIVER_COMBOS = "src/tests/test_driver_combos.py"
-_SHEBANG = "#!/bin/bash"
-BUILD_OK_MARKER: str = ".assay-build-ok"
 
-# Harness settings that the harness: section does not mirror one-to-one:
-# top-level keys, the baselines: section, and the slurm/env-derived ones.
-SETTINGS_NOT_MIRRORED = frozenset(
-    {
-        "application",  # the applications: map's keys
-        "platform",  # top level
-        "baseline_root_dir",  # baselines.root_dir
-        "enable_baseline_comparisons",  # baselines.enabled
-        "baseline_store",  # baselines.store
-        "baseline_atol",  # baselines.atol
-        "baseline_rtol",  # baselines.rtol
-        "sbatch_args",  # slurm: (account, qos, partition, ntasks, cpus, extra_args)
-        "srun_args",  # slurm: (ntasks, srun_args)
-        "slurm_queue_wait_s",  # slurm.queue_wait_s
-        "slurm_poll_s",  # slurm.poll_s
-        "job_env",  # harness.env under the slurm runtime
-        "input_search_path",  # data.input_search_path
-        "output_store",  # outputs.store
-        "cartopy_data_dir",  # data.cartopy_dir
-    }
-)
+class StageConventions(StrictModel):
+    """How stage scripts are named, numbered and written."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    driver_combos: str = Field(
+        "src/tests/test_driver_combos.py",
+        description="The driver tests' module, checkout-relative",
+    )
+    shebang: str = Field(
+        "#!/bin/bash",
+        description="Every stage script's first line",
+    )
+    build_ok_marker: str = Field(
+        ".assay-build-ok",
+        description=(
+            "The file a build stage leaves in its build directory once the build "
+            "succeeded"
+        ),
+    )
+    settings_not_mirrored: frozenset[str] = Field(
+        frozenset(
+            {
+                "application",  # the applications: map's keys
+                "platform",  # top level
+                "baseline_root_dir",  # baselines.root_dir
+                "enable_baseline_comparisons",  # baselines.enabled
+                "baseline_store",  # baselines.store
+                "baseline_atol",  # baselines.atol
+                "baseline_rtol",  # baselines.rtol
+                "sbatch_args",  # slurm: (account, qos, partition, ntasks, cpus, extra_args)
+                "srun_args",  # slurm: (ntasks, srun_args)
+                "slurm_queue_wait_s",  # slurm.queue_wait_s
+                "slurm_poll_s",  # slurm.poll_s
+                "job_env",  # harness.env under the slurm runtime
+                "input_search_path",  # data.input_search_path
+                "output_store",  # outputs.store
+                "cartopy_data_dir",  # data.cartopy_dir
+            }
+        ),
+        description=(
+            "Harness settings that the harness: section does not mirror one-to-one: "
+            "top-level keys, the baselines: section, and the slurm/env-derived ones."
+        ),
+    )
+    harness_venv_off: list[str] = Field(
+        [
+            (
+                'if [ -n "${VIRTUAL_ENV:-}" ]; then _venv_bin=":$VIRTUAL_ENV/bin:"; '
+                'PATH=":$PATH:"; PATH="${PATH//"$_venv_bin"/:}"; PATH="${PATH#:}"; '
+                'PATH="${PATH%:}"; unset _venv_bin; fi'
+            ),
+            "unset VIRTUAL_ENV CONDA_PREFIX",
+        ],
+        description=(
+            "The first lines of every build stage, test stage and test job: leave the "
+            "harness's venv before anything of the application's runs. `uv run` "
+            "exports VIRTUAL_ENV and puts <venv>/bin first on PATH, every stage script"
+            " (and, through sbatch, every test job) inherits both, and `module reset` "
+            "touches neither. CMake projects read them: HELM's AXIS prepends "
+            "$CONDA_PREFIX, else $VIRTUAL_ENV, to CMAKE_PREFIX_PATH, so every "
+            "find_package after it searched the harness venv first. The harness's own "
+            "`uv run --no-sync` lines later in a script need neither: uv finds the "
+            "project venv from the checkout. The entry is matched through a variable: "
+            "a `/` in the pattern itself would end it, even quoted."
+        ),
+    )
+    application_stages: frozenset[Stage] = Field(
+        frozenset({Stage.BUILD, Stage.TEST}),
+        description="The stages whose scripts build or run the application itself.",
+    )
+    deps_manifest: Path = Field(
+        Path("deps") / "manifest.txt",
+        description=(
+            "Where a model's fetch script lists what it fetched, under its checkout: "
+            "one row per source (name, repository, ref, commit)."
+        ),
+    )
+    disconnected: str = Field(
+        "-DFETCHCONTENT_FULLY_DISCONNECTED",
+        description="The CMake argument that keeps FetchContent from going online",
+    )
+    per_session: frozenset[Stage] = Field(
+        frozenset({Stage.HARNESS, Stage.RESUME}),
+        description=(
+            "The stages rendered once per session (the others once per application)."
+        ),
+    )
+    script_index: dict[Stage, int] = Field(
+        {
+            Stage.SOURCE: 1,
+            Stage.BUILD: 2,
+            Stage.DATA: 3,
+            Stage.TEST: 4,
+            Stage.HARNESS: 5,
+            Stage.RESUME: 6,
+        },
+        description=(
+            "Script file numbering (<NN>-<stage>-...): fixed slots, so the harness "
+            "stage is always 05 and its resume half 06. The application's own tests "
+            'hold slot 04 — the number says "after the build", though the stage runs '
+            "before the data stage (execution order is the Stage enum's, not the "
+            "slots')."
+        ),
+    )
+    tests_mount: PurePosixPath = Field(
+        PurePosixPath("/assay-tests"),
+        description=(
+            "Where a tests root is mounted in the application's image (docker runtime)."
+        ),
+    )
+    clock: str = Field(
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+        description=(
+            "The shell expression a script stamps its clock lines with (UTC, ISO 8601)"
+        ),
+    )
+
+
+STAGE_CONVENTIONS = StageConventions()
 
 
 class ShellScript(StrictModel):
@@ -114,7 +209,10 @@ def harness_paths(paths: list[Path]) -> list[Path]:
     """Run-config module directories as the scripts name them: an absolute
     entry as written, a relative one under the harness checkout
     (`modulefiles` is the harness's own UFS modulefiles)."""
-    return [path if path.is_absolute() else HARNESS_ROOT / path for path in paths]
+    return [
+        path if path.is_absolute() else IDENTITY_CONVENTIONS.harness_root / path
+        for path in paths
+    ]
 
 
 def module_block(
@@ -134,29 +232,6 @@ def module_block(
         paths=harness_paths(section.modulepath) or [checkout / "modulefiles"],
         modulefile=section.modulefile,
     )
-
-
-# The first lines of every build stage, test stage and test job: leave the
-# harness's venv before anything of the application's runs. `uv run` exports
-# VIRTUAL_ENV and puts <venv>/bin first on PATH, every stage script (and,
-# through sbatch, every test job) inherits both, and `module reset` touches
-# neither. CMake projects read them: HELM's AXIS prepends $CONDA_PREFIX, else
-# $VIRTUAL_ENV, to CMAKE_PREFIX_PATH, so every find_package after it searched
-# the harness venv first. The harness's own `uv run --no-sync` lines later in
-# a script need neither: uv finds the project venv from the checkout.
-# The entry is matched through a variable: a `/` in the pattern itself would
-# end it, even quoted.
-HARNESS_VENV_OFF = [
-    (
-        'if [ -n "${VIRTUAL_ENV:-}" ]; then _venv_bin=":$VIRTUAL_ENV/bin:"; '
-        'PATH=":$PATH:"; PATH="${PATH//"$_venv_bin"/:}"; PATH="${PATH#:}"; '
-        'PATH="${PATH%:}"; unset _venv_bin; fi'
-    ),
-    "unset VIRTUAL_ENV CONDA_PREFIX",
-]
-
-# The stages whose scripts build or run the application itself.
-_APPLICATION_STAGES = frozenset({Stage.BUILD, Stage.TEST})
 
 
 def toolchain_probe(section: ApplicationRunSection, default: str) -> str:
@@ -361,7 +436,9 @@ def source_lines(
     update is from git_url: the clone's remote is set to it first, because
     the checkout is the application's whatever the repository, and a clone
     made from another one (the upstream, before git_url moved to a fork)
-    would otherwise be updated from where it was cloned."""
+    would otherwise be updated from where it was cloned. For the same reason
+    an update syncs the submodules' remotes to the checkout's .gitmodules
+    before updating them."""
     clone = q(checkout)
     commit = section.commit
     fetch = [
@@ -373,6 +450,12 @@ def source_lines(
         if recurse_submodules
         else []
     )
+    # An existing clone keeps each submodule's remote from when it was first
+    # initialized: sync it to the checkout's .gitmodules, so a submodule moved
+    # to a fork is fetched from the fork.
+    sync = (
+        [f"  git -C {clone} submodule sync --recursive"] if recurse_submodules else []
+    )
     lines = [f"if [ ! -d {clone}/.git ]; then"]
     if commit is None:
         ref = q(section.ref)
@@ -382,6 +465,7 @@ def source_lines(
             *fetch,
             f"  git -C {clone} checkout {ref}",
             f"  git -C {clone} pull --ff-only origin {ref}",
+            *sync,
             *submodules,
         ]
         as_is: list[str] = []
@@ -390,7 +474,12 @@ def source_lines(
         # the branch a clone starts on.
         checkout_commit = [f"  git -C {clone} checkout --detach {commit}", *submodules]
         lines += [f"  git clone {q(section.git_url)} {clone}", *checkout_commit]
-        update = [*fetch, *checkout_commit]
+        update = [
+            *fetch,
+            f"  git -C {clone} checkout --detach {commit}",
+            *sync,
+            *submodules,
+        ]
         message = (
             "%s is at %s and the run config pins %s: set update_source: true "
             "to check the pin out, or move the checkout to it yourself\\n"
@@ -413,12 +502,6 @@ def source_lines(
     return lines
 
 
-# Where a model's fetch script lists what it fetched, under its checkout:
-# one row per source (name, repository, ref, commit).
-DEPS_MANIFEST = Path("deps") / "manifest.txt"
-_DISCONNECTED = "-DFETCHCONTENT_FULLY_DISCONNECTED"
-
-
 def fetch_deps_lines(checkout: Path, script: str) -> list[str]:
     """The source stage's lines under an application's `fetch_deps`: run the
     model's own fetch script (`script`, relative to the checkout), which
@@ -434,7 +517,7 @@ def fetch_deps_lines(checkout: Path, script: str) -> list[str]:
         f"  echo {q(missing)} >&2; exit 1",
         "fi",
         f"bash {q(path)}",
-        f"cat {q(checkout / DEPS_MANIFEST)}",
+        f"cat {q(checkout / STAGE_CONVENTIONS.deps_manifest)}",
     ]
 
 
@@ -444,7 +527,7 @@ def disconnected_arg(*, offline: bool) -> str:
     not bring stops the configure at once instead of waiting on a download;
     OFF where it has one, said out loud because the build directory's cache
     keeps the last value given."""
-    return f"{_DISCONNECTED}={'ON' if offline else 'OFF'}"
+    return f"{STAGE_CONVENTIONS.disconnected}={'ON' if offline else 'OFF'}"
 
 
 def modulefiles_lines(config: RunConfig) -> list[str]:
@@ -501,7 +584,7 @@ def render_modulefiles(config: RunConfig) -> ShellScript | None:
     if config.toolchain is None or config.modulefiles_repo is None:
         return None
     lines = [
-        _SHEBANG,
+        STAGE_CONVENTIONS.shebang,
         "set -euo pipefail",
         f'echo ">>> stage: modulefiles ({config.toolchain})"',
         *modulefiles_lines(config),
@@ -527,10 +610,10 @@ def render_build_finish(config: RunConfig, app: Application) -> ShellScript | No
     if section.build_name is not None:
         who = f"{who}, {section.build_name}"
     lines = [
-        _SHEBANG,
+        STAGE_CONVENTIONS.shebang,
         "set -euo pipefail",
         f'echo ">>> stage: build-finish ({who})"',
-        *HARNESS_VENV_OFF,
+        *STAGE_CONVENTIONS.harness_venv_off,
         *body,
     ]
     return ShellScript(name=name, text="\n".join(lines) + "\n")
@@ -545,29 +628,20 @@ def clean_python_env(
     way (purge, or reset where purge strips the machine's own environment)."""
     if section.modulefile is None:
         return []
-    return [LMOD_INIT, f"module {config.module_init.value}", "unset PYTHONPATH"]
+    return [
+        LMOD_CONVENTIONS.lmod_init,
+        f"module {config.module_init.value}",
+        "unset PYTHONPATH",
+    ]
 
 
 def settings_mirror_fields() -> list[str]:
     """The Settings fields the harness: section mirrors, in Settings order."""
-    return [name for name in Settings.model_fields if name not in SETTINGS_NOT_MIRRORED]
-
-
-# The stages rendered once per session (the others once per application).
-PER_SESSION = frozenset({Stage.HARNESS, Stage.RESUME})
-
-# Script file numbering (<NN>-<stage>-...): fixed slots, so the harness stage
-# is always 05 and its resume half 06. The application's own tests hold slot
-# 04 — the number says "after the build", though the stage runs before the
-# data stage (execution order is the Stage enum's, not the slots').
-SCRIPT_INDEX = {
-    Stage.SOURCE: 1,
-    Stage.BUILD: 2,
-    Stage.DATA: 3,
-    Stage.TEST: 4,
-    Stage.HARNESS: 5,
-    Stage.RESUME: 6,
-}
+    return [
+        name
+        for name in Settings.model_fields
+        if name not in STAGE_CONVENTIONS.settings_not_mirrored
+    ]
 
 
 def stage_name(
@@ -584,11 +658,6 @@ def stage_name(
     named session."""
     parts = [stage.value, application, toolchain, build, session]
     return "-".join(part for part in parts if part is not None)
-
-
-# Where a tests root is mounted in the application's image (docker runtime).
-_TESTS_MOUNT = PurePosixPath("/assay-tests")
-_CLOCK = "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 
 def _env_value(value: object) -> str | None:
@@ -703,11 +772,15 @@ def _pytest_stage(
     session: ResolvedSession,
     *,
     resume: bool,
+    graph_run_id: str | None,
 ) -> list[str]:
     """The harness stage's body, or the resume stage's: the same exports and
-    cd, then the pytest session. The harness line carries --combo-clean-root,
-    --dry-run and --submit-only as configured; the resume line carries
-    --resume on the same root and none of those three. The session flags
+    cd, then the pytest session. The session's output root is new, under the
+    graph run that starts it (`graph_run_id`, default the config's; a
+    resume-only rerun names the harness node's run), so nothing is ever
+    cleaned. The harness line carries --dry-run and --submit-only as
+    configured; the resume line carries --resume on the same root and
+    neither of those. The session flags
     (publish, record, upload, no_suite_update) and pytest_args appear on
     both: the submit session performs the start-of-session probes and defers
     the actions, and -k must select the same combinations in both halves."""
@@ -718,12 +791,9 @@ def _pytest_stage(
     ]
     if resume:
         pytest_args.append("--resume")
-    pytest_args.append(
-        f"--combo-output-root={config.session_output_root(app, session)}"
-    )
+    root = config.session_output_root(app, session, graph_run_id=graph_run_id)
+    pytest_args.append(f"--combo-output-root={root}")
     if not resume:
-        if harness.clean_root:
-            pytest_args.append("--combo-clean-root")
         if harness.pytest_dry_run:
             pytest_args.append("--dry-run")
         if harness.submit_only:
@@ -743,8 +813,8 @@ def _pytest_stage(
             f"export {key}={value}"
             for key, value in _exports(config, app, section, session)
         ),
-        f"cd {q(HARNESS_ROOT)}",
-        f"uv run --no-sync pytest {_DRIVER_COMBOS} "
+        f"cd {q(IDENTITY_CONVENTIONS.harness_root)}",
+        f"uv run --no-sync pytest {STAGE_CONVENTIONS.driver_combos} "
         + " ".join(q(arg) for arg in pytest_args),
     ]
 
@@ -771,7 +841,7 @@ def _data(
         seen.add(key)
         lines += [
             *(f"export {key}={value}" for key, value in exports),
-            f"cd {q(HARNESS_ROOT)}",
+            f"cd {q(IDENTITY_CONVENTIONS.harness_root)}",
             (
                 "uv run --no-sync ufs-chem-assay fetch "
                 f"--application={app.name} --suite-config={q(session.harness.suite_config)}"
@@ -811,8 +881,23 @@ def _harness_command(
         *clean_python_env(config, section),
         'export PATH="$HOME/.local/bin:$PATH"',
         f"export UV_CACHE_DIR={q(config.uv_cache_dir)}",
-        f"cd {q(HARNESS_ROOT)}",
+        f"cd {q(IDENTITY_CONVENTIONS.harness_root)}",
         f"uv run --no-sync ufs-chem-assay {command}",
+    ]
+
+
+def _begin_test_run(
+    config: RunConfig, section: ApplicationRunSection, selection: str
+) -> list[str]:
+    """Start a test run made in place: `begin-tests` creates its directory
+    (under the graph run, named by the id the scheduler exported, else a new
+    one) and writes its ledger, and prints the directory, which the script
+    keeps as $TEST_RUN_DIR (and its name as $TEST_RUN_ID)."""
+    *setup, run = _harness_command(config, section, f"begin-tests {selection}")
+    return [
+        *setup,
+        f'TEST_RUN_DIR="$({run})" || exit 1',
+        'TEST_RUN_ID="$(basename "$TEST_RUN_DIR")"',
     ]
 
 
@@ -824,10 +909,15 @@ def _test(
     the test stack exists, then the launch for the runtime. slurm: one job
     (rendered beside the script as its .sbatch, the test command directly on
     the node — the test runner launches the MPI ranks itself), submitted
-    through `submit-tests`, which records it; the stage returns at once and
-    `watch` evaluates. native and docker: the command in place, its output
-    teed to the tests root between tic/toc lines, then `evaluate-tests`
-    records the verdict and the stage exits with the tests' status."""
+    through `submit-tests` (by the scheduler itself under `run`), which
+    makes the test run's directory and records the job there; the stage
+    returns at once and `watch` evaluates. native, docker and a
+    self-scheduled application: `begin-tests` starts the test run (its
+    directory and ledger), the command runs in place with its output teed
+    to the run's directory between tic/toc lines, then `evaluate-tests`
+    records the verdict and the stage exits with the tests' status. Every
+    test run has its own directory under the graph run:
+    runs/<run id>/tests/[<toolchain>/]<application>[/<build>]/<test run id>/."""
     if not tests_enabled(config, app):
         raise ValueError(
             f"applications.{app.name}.tests.enabled is false: there is no test "
@@ -835,10 +925,15 @@ def _test(
         )
     tests = section.tests
     checkout = config.checkout_dir(app)
-    tests_root = config.tests_root(app)
+    lane = config.tests_lane_dir(app)
     stem = CONVENTIONS.tests_stem
+    out = f'"$TEST_RUN_DIR"/{stem}.out'
     runtime = config.runtime
     selection = f"--root-dir {q(config.root_dir)} --application {q(app.name)}"
+    if config.run_id is not None:
+        # The harness command reads this run's effective config, whatever
+        # run graph.json names by the time it runs.
+        selection += f" --run-id {q(config.run_id)}"
     if config.toolchain is not None:
         selection += f" --toolchain {q(config.toolchain)}"
     if section.build_name is not None:
@@ -864,9 +959,10 @@ def _test(
         custom = app.self_scheduled_test_lines(
             config,
             section,
-            tests_root=tests_root,
-            out=tests_root / f"{stem}.out",
+            run_dir='"$TEST_RUN_DIR"',
+            out=out,
             selection=selection,
+            test_run='--test-run-id "$TEST_RUN_ID"',
             account=config.slurm.account if config.slurm is not None else None,
             harness_command=lambda cmd: _harness_command(config, section, cmd),
         )
@@ -874,7 +970,7 @@ def _test(
             f"{app.name}: TestPlan(self_scheduled=True) requires "
             "self_scheduled_test_lines()"
         )
-        return [guard, *custom], {}
+        return [guard, *_begin_test_run(config, section, selection), *custom], {}
     exports = {name: q(value) for name, value in tests.env.items()}
 
     if runtime is Runtime.SLURM:
@@ -883,7 +979,7 @@ def _test(
             job_name="-".join(
                 part
                 for part in (
-                    HARNESS_NAME,
+                    IDENTITY_CONVENTIONS.harness_name,
                     "tests",
                     app.name,
                     config.toolchain,
@@ -891,23 +987,29 @@ def _test(
                 )
                 if part is not None
             ),
-            out_path=tests_root / f"{stem}-%j.out",
+            # submit-tests passes the test run's own --output directory.
+            out_path=lane / f"{stem}-%j.out",
             root_dir=checkout,
             minutes=tests.minutes,
             directives=sbatch_directives(
                 config.slurm.job_args(ntasks=tests.ntasks, cpus=tests.cpus)
             ),
             # submit-tests runs under `uv run`: the job inherits its venv.
-            module_lines=[*HARNESS_VENV_OFF, *module_block(config, checkout, section)],
+            module_lines=[
+                *STAGE_CONVENTIONS.harness_venv_off,
+                *module_block(config, checkout, section),
+            ],
             env=exports,
-            command=plan_for(f'{q(tests_root)}/{stem}-"$SLURM_JOB_ID".xml'),
+            command=plan_for(
+                f'{q(lane)}/"${{{LAYOUT_CONVENTIONS.test_run_id_env}:?set by submit-tests}}"/'
+                f'{stem}-"$SLURM_JOB_ID".xml'
+            ),
             srun_args="",
-            template_text=TESTS_TEMPLATE_PATH.read_text(),
+            template_text=RUNNER_CONVENTIONS.tests_template_path.read_text(),
         )
         lines = [guard, *_harness_command(config, section, f"submit-tests {selection}")]
         return lines, {".sbatch": job}
 
-    out = q(tests_root / f"{stem}.out")
     if runtime is Runtime.DOCKER:
         settings = (
             app.settings_model(root_dir=checkout)
@@ -916,36 +1018,45 @@ def _test(
                 root_dir=checkout, docker_image=section.docker_image
             )
         )
+        # The lane's directory mounted (its path is known now; the run's
+        # name is not until begin-tests): the report lands in the run's.
         prefix = docker_prefix(
-            settings, app.container_workdir, output_mount=(tests_root, _TESTS_MOUNT)
+            settings,
+            app.container_workdir,
+            output_mount=(lane, STAGE_CONVENTIONS.tests_mount),
         )
         inside = [f"{name}={value}" for name, value in exports.items()]
         command = " ".join(
             [
                 *(q(part) for part in prefix),
                 *(["env", *inside] if inside else []),
-                plan_for(q(_TESTS_MOUNT / f"{stem}.xml")),
+                plan_for(
+                    f'{q(STAGE_CONVENTIONS.tests_mount)}/"$TEST_RUN_ID"/{stem}.xml'
+                ),
             ]
         )
-        setup = [f"mkdir -p {q(tests_root)}"]
+        setup: list[str] = []
     else:
         launcher = f"{config.harness.launcher} " if config.harness.launcher else ""
-        command = f"{launcher}{plan_for(q(tests_root / f'{stem}.xml'))}"
+        command = launcher + plan_for(f'"$TEST_RUN_DIR"/{stem}.xml')
         setup = [
-            f"mkdir -p {q(tests_root)}",
             *module_block(config, checkout, section),
             *(f"export {name}={value}" for name, value in exports.items()),
             f"cd {q(checkout)}",
         ]
     lines = [
         guard,
+        *_begin_test_run(config, section, selection),
         *setup,
         "status=0",
-        f'echo "tic: {_CLOCK}" | tee {out}',
+        f'echo "tic: {STAGE_CONVENTIONS.clock}" | tee {out}',
         f"{command} 2>&1 | tee -a {out} || status=$?",
-        f'echo "toc: {_CLOCK}" | tee -a {out}',
+        f'echo "toc: {STAGE_CONVENTIONS.clock}" | tee -a {out}',
         *_harness_command(
-            config, section, f'evaluate-tests {selection} --exit-status "$status"'
+            config,
+            section,
+            f'evaluate-tests {selection} --test-run-id "$TEST_RUN_ID" '
+            '--exit-status "$status"',
         ),
         'exit "$status"',
     ]
@@ -967,15 +1078,16 @@ def _build(
         return body, {}
     assert config.slurm is not None, "slurm runtime needs a slurm: section"
     cpus = section.build_jobs if isinstance(section, CMakeRunSection) else 1
-    stem = f"{SCRIPT_INDEX[Stage.BUILD]:02d}-{name}"
-    logs_dir = config.root_dir / "logs"
-    scripts_dir = config.root_dir / "scripts"
+    stem = f"{STAGE_CONVENTIONS.script_index[Stage.BUILD]:02d}-{name}"
+    layout = config.layout
+    logs_dir = layout.logs_dir
+    scripts_dir = layout.scripts_dir
     checkout = config.checkout_dir(app)
     job = render_job_script(
         job_name="-".join(
             part
             for part in (
-                HARNESS_NAME,
+                IDENTITY_CONVENTIONS.harness_name,
                 "build",
                 app.name,
                 config.toolchain,
@@ -987,12 +1099,16 @@ def _build(
         root_dir=checkout,
         minutes=section.build_minutes,
         directives=sbatch_directives(config.slurm.job_args(ntasks=1, cpus=cpus)),
-        module_lines=HARNESS_VENV_OFF,
+        module_lines=STAGE_CONVENTIONS.harness_venv_off,
         env={},
         command="\n".join(body),
         srun_args="",
-        template_text=BUILD_TEMPLATE_PATH.read_text(),
-        extra={"marker_path": q(checkout / section.build_dirname / BUILD_OK_MARKER)},
+        template_text=RUNNER_CONVENTIONS.build_template_path.read_text(),
+        extra={
+            "marker_path": q(
+                checkout / section.build_dirname / STAGE_CONVENTIONS.build_ok_marker
+            )
+        },
     )
     wrapper = [
         f"mkdir -p {q(checkout)} {q(logs_dir)}",
@@ -1025,14 +1141,17 @@ def render_stage(
     *,
     shared_data: bool = True,
     sessions: list[ResolvedSession] | None = None,
+    graph_run_id: str | None = None,
 ) -> ShellScript:
     """The stand-alone script for one stage of one application — of one
     session for the per-session stages (harness, resume): shebang, strict
     mode, banner, body. Modules are loaded only by the build body and by the
     job script; the build and test stages first leave the harness's venv
-    (HARNESS_VENV_OFF). `session`: required when the config names sessions, implied
+    (STAGE_CONVENTIONS.harness_venv_off). `session`: required when the config names sessions, implied
     otherwise; the resume stage needs the session's harness.submit_only.
     `sessions`: the sessions the data stage fetches for (default: all).
+    `graph_run_id`: the graph run whose sessions directory holds a
+    per-session stage's output root (default: the config's run).
     `shared_data`: render the harness-wide data lines (the cartopy cache) —
     once per run, under the first application."""
     if stage not in app.stages:
@@ -1043,12 +1162,17 @@ def render_stage(
     section = config.applications[app.name]
     who = app.name
     attachments: dict[str, str] = {}
-    if stage in PER_SESSION:
+    if stage in STAGE_CONVENTIONS.per_session:
         session = _required_session(config, session)
         if stage is Stage.RESUME and not session.harness.submit_only:
             raise ValueError("resume is rendered only with harness.submit_only: true")
         body = _pytest_stage(
-            config, app, section, session, resume=stage is Stage.RESUME
+            config,
+            app,
+            section,
+            session,
+            resume=stage is Stage.RESUME,
+            graph_run_id=graph_run_id,
         )
         name = stage_name(stage, app.name, config.toolchain, session.name)
         if session.name is not None:
@@ -1076,10 +1200,14 @@ def render_stage(
     if section.build_name is not None:
         who = f"{who}, {section.build_name}"
     lines = [
-        _SHEBANG,
+        STAGE_CONVENTIONS.shebang,
         "set -euo pipefail",
         f'echo ">>> stage: {stage.value} ({who})"',
-        *(HARNESS_VENV_OFF if stage in _APPLICATION_STAGES else []),
+        *(
+            STAGE_CONVENTIONS.harness_venv_off
+            if stage in STAGE_CONVENTIONS.application_stages
+            else []
+        ),
         *body,
     ]
     return ShellScript(name=name, text="\n".join(lines) + "\n", attachments=attachments)

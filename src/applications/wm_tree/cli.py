@@ -11,7 +11,7 @@ from __future__ import annotations
 from enum import StrEnum, unique
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import ConfigDict, Field, field_validator
 
 from applications.base import (
     ApplicationRunSection,
@@ -20,11 +20,23 @@ from applications.base import (
     RunConfigView,
     Stage,
 )
-from cli.stages import DEPS_MANIFEST, cmake_stage, disconnected_arg, gate_lines, q
+from cli.stages import STAGE_CONVENTIONS, cmake_stage, disconnected_arg, gate_lines, q
+from models.base import StrictModel
 from platforms import Runtime
 
-# The project: one CMakeLists.txt, shipped with the harness.
-PROJECT_DIR = Path(__file__).resolve().parent / "cmake"
+
+class WmTreeCliConventions(StrictModel):
+    """The wm-tree project shipped with the harness."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_dir: Path = Field(
+        Path(__file__).resolve().parent / "cmake",
+        description="The project: one CMakeLists.txt, shipped with the harness.",
+    )
+
+
+WM_TREE_CLI_CONVENTIONS = WmTreeCliConventions()
 
 
 @unique
@@ -127,7 +139,7 @@ def kokkos_agreement_lines(cece: Path, catchem: Path) -> list[str]:
     names = {WmTreeModel.CECE: cece, WmTreeModel.CATCHEM: catchem}
     lines: list[str] = []
     for model, checkout in names.items():
-        manifest = q(checkout / DEPS_MANIFEST)
+        manifest = q(checkout / STAGE_CONVENTIONS.deps_manifest)
         row = f"awk '$1 == \"kokkos\" {{ print $4 }}' {manifest}"
         lines.append(f'{model.value}_kokkos="$(if [ -f {manifest} ]; then {row}; fi)"')
     differ = (
@@ -174,7 +186,7 @@ def stage_lines(
         config,
         tree,
         module_dir=checkout,
-        source=PROJECT_DIR,
+        source=WM_TREE_CLI_CONVENTIONS.project_dir,
         build=build,
         cmake_args=[
             f"-DCECE_DIR={cece}",

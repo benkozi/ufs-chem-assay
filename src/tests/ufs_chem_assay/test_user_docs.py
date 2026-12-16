@@ -9,6 +9,7 @@ import yaml
 from pytest_mock import MockerFixture
 
 from cli.main import main
+from cli.sessions import current_layout
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -119,7 +120,7 @@ def test_gcafs_anthro_runbook_covers_the_use_case() -> None:
         "gcafs-anthro/benchmarks.csv",
         "upload-output --output-root=",
         "download-output --ulid",
-        "assay-output/<run ULID>",
+        "assay-output/runs/$RUN/sessions/gcafs-anthro/<session ULID>.zip",
     ):
         assert needle in text, needle
     assert "GCAFS=(" not in text  # the override list became a session overlay
@@ -243,8 +244,15 @@ def test_readme_documents_the_new_surfaces() -> None:
         "submit-tests",
         "evaluate-tests",
         "tests.yaml",
+        # Each test run in its own directory under its graph run.
+        "runs/<graph run id>/tests/",
+        "begin-tests",
+        "--test-run-id",
+        "benchmark.csv",
+        "ASSAY_TEST_RUN_ID",
+        "graph_run_id",
         "watch --only tests",
-        "cancel --tests-root",
+        "cancel --test-run",
         "record-benchmarks --tests-root",
         "tests-benchmarks.csv",
         "build_type",
@@ -324,7 +332,7 @@ def test_kokkos_runbook_covers_the_use_case() -> None:
         "04-test-cece-gnu.sbatch",
         "watch --only tests",
         "report --only tests",
-        "cancel --tests-root",
+        "cancel --test-run",
         "record-benchmarks --tests-root",
         "submit-tests",
         "--resubmit",
@@ -373,7 +381,7 @@ def test_kokkos_runbook_names_scripts_the_template_renders(
         )
         == 0
     )
-    rendered = {p.name for p in (root / "scripts").iterdir()}
+    rendered = {p.name for p in current_layout(root).scripts_dir.iterdir()}
     text = _KOKKOS_RUNBOOK.read_text()
     cited = set(re.findall(r"\b0\d-[a-z0-9-]+\.(?:sh|sbatch)\b", text))
     assert "02-build-catchem-gnu-musica.sh" in cited
@@ -457,10 +465,36 @@ def test_wm_runbook_names_scripts_the_template_renders(
     ]
     standard = ["--stage=source", "--stage=build", "--stage=test"]
     assert main([*command, "--application", "cece catchem", *standard]) == 0
-    rendered = {p.name for p in (root / "scripts").iterdir()}
+    rendered = {p.name for p in current_layout(root).scripts_dir.iterdir()}
     assert main([*command, "--application=wm-tree", "--stage=build"]) == 0
-    rendered |= {p.name for p in (root / "scripts").iterdir()}
+    rendered |= {p.name for p in current_layout(root).scripts_dir.iterdir()}
     text = _WM_RUNBOOK.read_text()
     cited = set(re.findall(r"\b0\d-[a-z0-9-]+\.(?:sh|sbatch)\b", text))
     assert "02-build-wm-tree-gnu.sh" in cited
     assert cited <= rendered, sorted(cited - rendered)
+
+
+# A fenced ```yaml block, at any indentation (a list item's is indented).
+_YAML_BLOCK = re.compile(r"^( *)```ya?ml\n(.*?)^\1```", re.DOTALL | re.MULTILINE)
+
+
+def _yaml_blocks() -> list[tuple[Path, str]]:
+    found = []
+    for path in [*sorted((_REPO_ROOT / "ops").glob("*.md")), _RUNBOOK, _WM_RUNBOOK]:
+        for block in _YAML_BLOCK.finditer(path.read_text()):
+            indent = len(block[1])
+            found.append(
+                (path, "\n".join(line[indent:] for line in block[2].splitlines()))
+            )
+    return found
+
+
+@pytest.mark.parametrize(("path", "text"), _yaml_blocks())
+def test_the_docs_run_config_snippets_use_real_keys(path: Path, text: str) -> None:
+    from cli.run_config import RunConfig
+
+    data = yaml.safe_load(text)
+    if not (isinstance(data, dict) and {"extends", "root_dir"} & set(data)):
+        return  # not a run config
+    assert set(data) <= set(RunConfig.model_fields) | {"extends"}, path
+    assert "transfer" not in data or isinstance(data["transfer"], dict), path

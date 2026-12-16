@@ -10,11 +10,13 @@ from pathlib import Path
 
 import pytest
 from pytest_mock import MockerFixture
+from ulid import ULID
 
 import apptests
 from applications.base import TestPlan
 from apptests import (
     JunitFailure,
+    TestRun,
     TestsStillQueued,
     evaluate,
     junit_details,
@@ -36,7 +38,7 @@ from jobs import (
     read_test_ledger,
     write_test_ledger,
 )
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from models.conventions import CONVENTIONS
 from platforms import Platform, Runtime
 
@@ -99,8 +101,24 @@ def slurm(mocker: MockerFixture) -> MockerFixture:
     return mocker
 
 
+_GRAPH_RUN = "01JGRAPHRUNGRAPHRUNGRAPHRU"
+
+
+def _run(run_dir: Path, test_run_id: str | None = None) -> TestRun:
+    """A test run in `run_dir` (a new id unless named): the unit tests keep
+    the run's files and the tests root's rows in one directory."""
+    return TestRun(
+        test_run_id=test_run_id or str(ULID()),
+        graph_run_id=_GRAPH_RUN,
+        run_dir=run_dir,
+    )
+
+
 def _submit(root: Path, **overrides: object) -> TestLedger:
+    """A submission into `root`, which is the new run's directory, the tests
+    root and the previous run's directory at once."""
     values: dict[str, object] = {
+        "previous": root,
         "script": root.parent / "04-test-cece.sbatch",
         "application": "cece",
         "toolchain": None,
@@ -110,7 +128,7 @@ def _submit(root: Path, **overrides: object) -> TestLedger:
         "now": lambda: _T0,
     }
     values.update(overrides)
-    return submit(root, **values)  # type: ignore[arg-type]
+    return submit(_run(root), root, **values)  # type: ignore[arg-type]
 
 
 def _finish(root: Path, junit: str | None = _PASSING, job_id: str = "4242") -> None:
@@ -218,6 +236,7 @@ def test_test_ledger_round_trips_and_names_its_file(tmp_path: Path) -> None:
         read_test_ledger(tmp_path)
     ledger = TestLedger(
         run_id="01JTESTRUNTESTRUNTESTRUNTE",
+        graph_run_id=_GRAPH_RUN,
         application="cece",
         submitted_by="me@ufe01",
         provenance=_PROVENANCE,
@@ -252,7 +271,16 @@ def test_submit_creates_the_root_submits_and_records_the_job(tmp_path: Path) -> 
     root = tmp_path / "tests" / "cece"  # Slurm needs the --output directory
     ledger = _submit(root)
     assert root.is_dir()
-    apptests.submit_job.assert_called_once_with(tmp_path / "tests/04-test-cece.sbatch")  # type: ignore[attr-defined]
+    apptests.submit_job.assert_called_once_with(  # type: ignore[attr-defined]
+        tmp_path / "tests/04-test-cece.sbatch",
+        [
+            f"--output={root / 'tests-%j.out'}",
+            (
+                f"--export=ALL,ASSAY_TEST_RUN_ID={ledger.run_id},"
+                f"ASSAY_GRAPH_RUN_ID={_GRAPH_RUN}"
+            ),
+        ],
+    )
     assert read_test_ledger(root) == ledger
     assert ledger.job == TestJob(
         job_id="4242",
@@ -270,6 +298,47 @@ def test_submit_creates_the_root_submits_and_records_the_job(tmp_path: Path) -> 
     assert (ledger.evaluated_at, ledger.exit_status, ledger.tests) == (None, None, None)
 
 
+@pytest.mark.usefixtures("slurm")
+def test_each_test_run_keeps_its_own_directory_and_row(tmp_path: Path) -> None:
+    # Two runs of one lane: two complete directories, the tests root's
+    # benchmarks.csv the history of both, each run's benchmark.csv its own.
+    tests_root = tmp_path / "tests" / "cece"
+    lane = tmp_path / "runs" / _GRAPH_RUN / "tests" / "cece"
+    first_run = _run(lane / "01JFZ0000000000000000000A1", "01JFZ0000000000000000000A1")
+    values: dict[str, object] = {
+        "script": tmp_path / "04-test-cece.sbatch",
+        "application": "cece",
+        "toolchain": None,
+        "provenance": _PROVENANCE,
+        "timeout_s": 300,
+        "queue_wait_s": 3600,
+    }
+    first = submit(first_run, tests_root, **values)  # type: ignore[arg-type]
+    assert first.graph_run_id == _GRAPH_RUN
+    assert first.out_path == first_run.run_dir / "tests-4242.out"
+    _finish(first_run.run_dir)
+    # Not evaluated yet: the next submission evaluates it first.
+    second_run = _run(lane / "01JFZ0000000000000000000A2", "01JFZ0000000000000000000A2")
+    second = submit(
+        second_run,
+        tests_root,
+        previous=first_run.run_dir,
+        **values,  # type: ignore[arg-type]
+    )
+    assert read_test_ledger(first_run.run_dir).evaluated_at is not None
+    _finish(second_run.run_dir)
+    evaluate(second_run.run_dir, tests_root)
+    history = read_test_benchmarks_csv(tests_root / CONVENTIONS.benchmarks)
+    assert [row.run_id for row in history] == [first.run_id, second.run_id]
+    assert {row.graph_run_id for row in history} == {_GRAPH_RUN}
+    for run, ledger in ((first_run, first), (second_run, second)):
+        (own,) = read_test_benchmarks_csv(run.run_dir / CONVENTIONS.test_run_benchmark)
+        assert own.run_id == ledger.run_id
+        assert own.tests_root == tests_root
+        assert path_of_test_ledger(run.run_dir).is_file()
+    assert not path_of_test_ledger(tests_root).exists()
+
+
 def test_submit_refuses_while_a_job_is_queued(
     tmp_path: Path, slurm: MockerFixture
 ) -> None:
@@ -280,7 +349,7 @@ def test_submit_refuses_while_a_job_is_queued(
         _submit(tmp_path)
     message = str(refused.value)
     assert "job 4242" in message
-    assert f"ufs-chem-assay cancel --tests-root {tmp_path}" in message
+    assert f"ufs-chem-assay cancel --test-run {tmp_path}" in message
     assert "--resubmit" in message
     apptests.submit_job.assert_not_called()  # type: ignore[attr-defined]
     assert read_test_ledger(tmp_path) == first
@@ -322,7 +391,7 @@ def test_submit_evaluates_a_finished_unevaluated_run_first(
 def test_submit_replaces_an_evaluated_run(tmp_path: Path) -> None:
     _submit(tmp_path)
     _finish(tmp_path)
-    evaluate(tmp_path, now=lambda: _T0)
+    evaluate(tmp_path, tmp_path, now=lambda: _T0)
     second = _submit(tmp_path)
     assert second.evaluated_at is None
     assert len(read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)) == 1
@@ -348,7 +417,7 @@ def test_evaluate_records_the_verdict_and_one_benchmark_row(tmp_path: Path) -> N
     submitted = _submit(tmp_path)
     _finish(tmp_path)
     later = _T0 + timedelta(minutes=7)
-    ledger = evaluate(tmp_path, now=lambda: later)
+    ledger = evaluate(tmp_path, tmp_path, now=lambda: later)
     assert ledger == read_test_ledger(tmp_path)
     assert ledger.evaluated_at == later
     assert ledger.exit_status == 0
@@ -359,6 +428,7 @@ def test_evaluate_records_the_verdict_and_one_benchmark_row(tmp_path: Path) -> N
     assert row.model_dump() == {
         "recorded_at": later,
         "run_id": submitted.run_id,
+        "graph_run_id": _GRAPH_RUN,
         "application": "cece",
         "toolchain": None,
         "build": None,
@@ -386,7 +456,9 @@ def test_evaluate_records_the_verdict_and_one_benchmark_row(tmp_path: Path) -> N
         "tests_root": tmp_path,
     }
     # Evaluating again changes nothing: one run, one row.
-    assert evaluate(tmp_path, now=lambda: later + timedelta(hours=1)) == ledger
+    assert (
+        evaluate(tmp_path, tmp_path, now=lambda: later + timedelta(hours=1)) == ledger
+    )
     assert len(read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)) == 1
 
 
@@ -415,7 +487,7 @@ def test_evaluate_judges_by_the_accounting_and_the_report(
         "apptests.slurm_accounting",
         return_value=_accounting(state=state, exit_code=code),
     )
-    ledger = evaluate(tmp_path)
+    ledger = evaluate(tmp_path, tmp_path)
     assert ledger.exit_status == expected
     (row,) = read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)
     assert row.exit_code == expected
@@ -435,8 +507,10 @@ def test_evaluate_without_accounting_judges_by_the_report(
     _submit(tmp_path)
     _finish(tmp_path, junit)
     slurm.patch("apptests.slurm_accounting", return_value=None)
-    with caplog.at_level(logging.WARNING, logger=f"{LOGGER_NAME}.apptests"):
-        ledger = evaluate(tmp_path)
+    with caplog.at_level(
+        logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"
+    ):
+        ledger = evaluate(tmp_path, tmp_path)
     assert ledger.exit_status == expected
     assert "no accounting for job 4242" in caplog.text
     (row,) = read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)
@@ -450,7 +524,7 @@ def test_evaluate_refuses_a_job_still_in_the_queue(
     _submit(tmp_path)
     slurm.patch("apptests.queue_states", return_value={"4242": "RUNNING"})
     with pytest.raises(TestsStillQueued, match="job 4242 is still in the queue"):
-        evaluate(tmp_path)
+        evaluate(tmp_path, tmp_path)
     assert read_test_ledger(tmp_path).evaluated_at is None
 
 
@@ -460,8 +534,10 @@ def test_evaluate_survives_an_unreadable_report(
 ) -> None:
     _submit(tmp_path)
     _finish(tmp_path, "<testsuite><testcase")
-    with caplog.at_level(logging.WARNING, logger=f"{LOGGER_NAME}.apptests"):
-        ledger = evaluate(tmp_path)
+    with caplog.at_level(
+        logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"
+    ):
+        ledger = evaluate(tmp_path, tmp_path)
     assert ledger.tests is None
     assert ledger.exit_status == 0  # sacct: COMPLETED 0
     assert "not a junit report" in caplog.text
@@ -469,7 +545,7 @@ def test_evaluate_survives_an_unreadable_report(
 
 def test_evaluate_needs_a_ledger(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no test run recorded"):
-        evaluate(tmp_path)
+        evaluate(tmp_path, tmp_path)
 
 
 # ── runs in place (native, docker) ───────────────────────────────────────────
@@ -489,15 +565,17 @@ def test_a_run_in_place_is_recorded_with_its_exit_status(tmp_path: Path) -> None
             "modulefile": None,
         }
     )
-    started = record_local(root, application="cece", toolchain=None, provenance=local)
+    started = record_local(
+        _run(root), application="cece", toolchain=None, provenance=local
+    )
     assert started.job is None
     assert (started.out_path, started.junit_path) == (
         root / "tests.out",
         root / "tests.xml",
     )
     with pytest.raises(ValueError, match="needs the test command's exit status"):
-        evaluate(root)
-    ledger = evaluate(root, exit_status=8, now=lambda: _T0)
+        evaluate(root, root)
+    ledger = evaluate(root, root, exit_status=8, now=lambda: _T0)
     assert ledger.exit_status == 8
     assert ledger.tests is not None
     assert ledger.tests.failed == 1
@@ -508,10 +586,24 @@ def test_a_run_in_place_is_recorded_with_its_exit_status(tmp_path: Path) -> None
     assert row.runtime is Runtime.DOCKER
     assert (row.slurm_job_id, row.slurm_state, row.queue_s) == (None, None, None)
     # The next run in place starts a new record; the rows accumulate.
-    again = record_local(root, application="cece", toolchain=None, provenance=local)
+    again = record_local(
+        _run(root), application="cece", toolchain=None, provenance=local
+    )
     assert again.run_id != started.run_id
-    evaluate(root, exit_status=0)
+    evaluate(root, root, exit_status=0)
     assert len(read_test_benchmarks_csv(root / CONVENTIONS.benchmarks)) == 2
+    # The test run's ids are the ledger's: its own (minted before anything
+    # of it is written) and its graph run's.
+    named = record_local(
+        _run(root, "01JFZ0000000000000000000AB"),
+        application="cece",
+        toolchain=None,
+        provenance=local,
+    )
+    assert (named.run_id, named.graph_run_id) == (
+        "01JFZ0000000000000000000AB",
+        _GRAPH_RUN,
+    )
 
 
 # ── cancelling ───────────────────────────────────────────────────────────────
@@ -531,7 +623,7 @@ def test_cancel_scancels_a_queued_test_job(
     # An evaluated run has nothing left to cancel, whatever squeue says.
     slurm.patch("apptests.queue_states", return_value={})
     _finish(tmp_path)
-    evaluate(tmp_path)
+    evaluate(tmp_path, tmp_path)
     slurm.patch("apptests.queue_states", return_value={"4242": "PENDING"})
     assert apptests.cancel(tmp_path) == []
 
@@ -579,7 +671,7 @@ def test_a_pass_marker_stands_in_for_the_report(
         + output
         + "toc: 2026-11-16T12:00:02Z\n"
     )
-    evaluated = evaluate(tmp_path)
+    evaluated = evaluate(tmp_path, tmp_path)
     assert evaluated.tests == TestCounts(
         total=1, passed=passed, failed=1 - passed, skipped=0, ctest_s=None
     )
@@ -592,23 +684,23 @@ def test_a_pass_marker_stands_in_for_the_report(
 def test_a_run_in_place_without_its_marker_is_not_a_pass(tmp_path: Path) -> None:
     local = _PROVENANCE.model_copy(update={"runtime": Runtime.NATIVE})
     record_local(
-        tmp_path,
+        _run(tmp_path),
         application="kokkos-smoke",
         toolchain=None,
         provenance=local,
         passed_marker="SMOKE TEST PASSED",
     )
     (tmp_path / "tests.out").write_text("Kokkos version: 4.5.01\n")
-    assert evaluate(tmp_path, exit_status=0).exit_status == 1
+    assert evaluate(tmp_path, tmp_path, exit_status=0).exit_status == 1
     record_local(
-        tmp_path,
+        _run(tmp_path),
         application="kokkos-smoke",
         toolchain=None,
         provenance=local,
         passed_marker="SMOKE TEST PASSED",
     )
     (tmp_path / "tests.out").write_text("SMOKE TEST PASSED\n")
-    assert evaluate(tmp_path, exit_status=0).exit_status == 0
+    assert evaluate(tmp_path, tmp_path, exit_status=0).exit_status == 0
 
 
 # ── a test job on a named cluster ────────────────────────────────────────────
@@ -633,7 +725,7 @@ def test_a_test_job_is_followed_on_its_own_cluster(
     states.return_value = {}
     _finish(tmp_path)
     accounting = slurm.patch("apptests.slurm_accounting", return_value=_accounting())
-    assert evaluate(tmp_path).exit_status == 0
+    assert evaluate(tmp_path, tmp_path).exit_status == 0
     accounting.assert_called_once_with("4242", clusters="c7")
     assert TestJob.model_fields["cluster"].description
 
@@ -646,12 +738,12 @@ def test_a_variants_run_records_the_variant(tmp_path: Path) -> None:
     assert submitted.build == "musica"
     assert read_test_ledger(tmp_path).build == "musica"
     _finish(tmp_path)
-    evaluate(tmp_path, now=lambda: _T0)
+    evaluate(tmp_path, tmp_path, now=lambda: _T0)
     (row,) = read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)
     assert row.build == "musica"
     local = tmp_path / "local"
     started = record_local(
-        local,
+        _run(local),
         application="cece",
         toolchain=None,
         build="compute",
@@ -710,7 +802,7 @@ def test_evaluate_sums_the_counts_of_every_declared_report(tmp_path: Path) -> No
     ]
     _finish(tmp_path, _JUNIT)
     (tmp_path / "tests-4242.pytest.xml").write_text(_PYTEST)
-    evaluated = evaluate(tmp_path, now=lambda: _T0)
+    evaluated = evaluate(tmp_path, tmp_path, now=lambda: _T0)
     assert evaluated.tests == TestCounts(
         total=7, passed=3, failed=2, skipped=2, ctest_s=4.5
     )
@@ -735,8 +827,10 @@ def test_a_missing_part_leaves_the_run_without_counts(
     # counts alone would read as "nothing failed".
     _submit(tmp_path, junit_parts=["pytest"])
     _finish(tmp_path, _PASSING)
-    with caplog.at_level(logging.WARNING, logger=f"{LOGGER_NAME}.apptests"):
-        ledger = evaluate(tmp_path)
+    with caplog.at_level(
+        logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"
+    ):
+        ledger = evaluate(tmp_path, tmp_path)
     assert ledger.tests is None
     assert ledger.exit_status == 0  # sacct: COMPLETED 0, as without a report
     assert "tests-4242.pytest.xml is missing" in caplog.text
@@ -751,8 +845,10 @@ def test_an_unreadable_part_leaves_the_run_without_counts(
     _submit(tmp_path, junit_parts=["pytest"])
     _finish(tmp_path, _PASSING)
     (tmp_path / "tests-4242.pytest.xml").write_text("<testsuites><testsuite")
-    with caplog.at_level(logging.WARNING, logger=f"{LOGGER_NAME}.apptests"):
-        ledger = evaluate(tmp_path)
+    with caplog.at_level(
+        logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"
+    ):
+        ledger = evaluate(tmp_path, tmp_path)
     assert ledger.tests is None
     assert "tests-4242.pytest.xml: not a junit report" in caplog.text
 
@@ -764,7 +860,7 @@ def test_a_run_in_place_records_and_sums_its_parts(tmp_path: Path) -> None:
     (tmp_path / "tests.xml").write_text(_PASSING)
     (tmp_path / "tests.pytest.xml").write_text(_PYTEST)
     started = record_local(
-        tmp_path,
+        _run(tmp_path),
         application="cece",
         toolchain=None,
         provenance=_PROVENANCE,
@@ -774,7 +870,7 @@ def test_a_run_in_place_records_and_sums_its_parts(tmp_path: Path) -> None:
         tmp_path / "tests.xml",
         tmp_path / "tests.pytest.xml",
     ]
-    ledger = evaluate(tmp_path, exit_status=0)
+    ledger = evaluate(tmp_path, tmp_path, exit_status=0)
     assert ledger.tests is not None
     assert (ledger.tests.total, ledger.tests.failed) == (7, 1)
     # The command said 0 and a report says a test failed: not a pass.
@@ -783,7 +879,9 @@ def test_a_run_in_place_records_and_sums_its_parts(tmp_path: Path) -> None:
 
 def test_a_ledger_from_before_the_parts_has_one_report(tmp_path: Path) -> None:
     (tmp_path / "tests.xml").write_text(_PASSING)
-    record_local(tmp_path, application="cece", toolchain=None, provenance=_PROVENANCE)
+    record_local(
+        _run(tmp_path), application="cece", toolchain=None, provenance=_PROVENANCE
+    )
     path = path_of_test_ledger(tmp_path)
     kept = [line for line in path.read_text().splitlines() if "junit_parts" not in line]
     assert len(kept) < len(path.read_text().splitlines())  # the key was written
@@ -804,7 +902,7 @@ def test_evaluate_keeps_the_lines_the_capture_patterns_match(
     (tmp_path / "tests.pytest.xml").write_text(_PYTEST)
     (tmp_path / "tests.other.xml").write_text("<not a report")
     recorded = record_local(
-        tmp_path,
+        _run(tmp_path),
         application="cece",
         toolchain=None,
         provenance=_PROVENANCE,
@@ -813,7 +911,7 @@ def test_evaluate_keeps_the_lines_the_capture_patterns_match(
     )
     assert recorded.capture == ["^ok$", "expected .* got", "boo"]
     assert recorded.captured == []
-    evaluated = evaluate(tmp_path, exit_status=1, now=lambda: _T0)
+    evaluated = evaluate(tmp_path, tmp_path, exit_status=1, now=lambda: _T0)
     assert evaluated.captured == [
         CapturedLine(test="CeceCore.Init", line="ok"),
         CapturedLine(test="CeceAxis.Decode", line="expected 1.0, got 0.99"),
@@ -828,17 +926,20 @@ def test_evaluate_bounds_what_it_captures(
 ) -> None:
     # A pattern that matches everything must not turn the ledger into the
     # junit report: the first lines are kept and the rest is said.
-    mocker.patch("apptests.CAPTURE_LIMIT", 1)
+    mocker.patch(
+        "apptests.APPTESTS_CONVENTIONS",
+        apptests.APPTESTS_CONVENTIONS.model_copy(update={"capture_limit": 1}),
+    )
     (tmp_path / "tests.xml").write_text(_JUNIT)
     record_local(
-        tmp_path,
+        _run(tmp_path),
         application="cece",
         toolchain=None,
         provenance=_PROVENANCE,
         capture=["."],
     )
     with caplog.at_level(logging.WARNING):
-        evaluated = evaluate(tmp_path, exit_status=1, now=lambda: _T0)
+        evaluated = evaluate(tmp_path, tmp_path, exit_status=1, now=lambda: _T0)
     assert evaluated.captured == [CapturedLine(test="CeceCore.Init", line="ok")]
     assert "tests.capture matched 2 lines; the first 1 are kept" in caplog.text
 
@@ -849,7 +950,7 @@ def test_a_run_without_capture_patterns_captures_nothing(tmp_path: Path) -> None
     ledger = _submit(tmp_path)
     assert (ledger.capture, ledger.captured) == ([], [])
     _finish(tmp_path)
-    assert evaluate(tmp_path, now=lambda: _T0).captured == []
+    assert evaluate(tmp_path, tmp_path, now=lambda: _T0).captured == []
     assert _submit(tmp_path / "other", capture=["x"]).capture == ["x"]
 
 
@@ -858,7 +959,10 @@ def test_the_rows_failed_names_are_one_bounded_cell(
 ) -> None:
     # Names are joined by ';' (one inside a name is written ','), and a run
     # where everything failed does not write a cell of a thousand names.
-    mocker.patch("apptests.FAILED_NAMES_LIMIT", 2)
+    mocker.patch(
+        "apptests.APPTESTS_CONVENTIONS",
+        apptests.APPTESTS_CONVENTIONS.model_copy(update={"failed_names_limit": 2}),
+    )
     (tmp_path / "tests.xml").write_text(
         "<testsuite>"
         '<testcase name="a;b"><failure/></testcase>'
@@ -867,8 +971,10 @@ def test_the_rows_failed_names_are_one_bounded_cell(
         '<testcase name="e"><failure/></testcase>'
         "</testsuite>"
     )
-    record_local(tmp_path, application="cece", toolchain=None, provenance=_PROVENANCE)
-    evaluate(tmp_path, exit_status=8, now=lambda: _T0)
+    record_local(
+        _run(tmp_path), application="cece", toolchain=None, provenance=_PROVENANCE
+    )
+    evaluate(tmp_path, tmp_path, exit_status=8, now=lambda: _T0)
     (row,) = read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)
     assert row.failed_tests == "a,b;c;(+2 more)"
 
@@ -878,7 +984,7 @@ def test_junit_details_reads_what_is_still_there(tmp_path: Path) -> None:
     # removed or rewritten since then is passed over, the others still speak.
     (tmp_path / "tests.xml").write_text(_JUNIT)
     ledger = record_local(
-        tmp_path,
+        _run(tmp_path),
         application="cece",
         toolchain=None,
         provenance=_PROVENANCE,

@@ -14,14 +14,21 @@ from pytest_mock import MockerFixture
 from applications.base import BuildNode, MpiLauncher, Stage, ToolchainSection
 from applications.registry import get_application
 from benchmarks import read_test_benchmarks_csv
+from cli.graph import read_graph
 from cli.main import main
-from cli.run_config import HARNESS_ROOT, RunConfig
-from cli.run_report import newest_log, summarize_session
+from cli.run_config import IDENTITY_CONVENTIONS, RunConfig
+from cli.run_report import summarize_session
 from cli.selectors import build_configs, toolchain_configs
-from cli.sessions import configured_sessions, configured_tests, job_script_for_tests
+from cli.sessions import (
+    configured_sessions,
+    configured_tests,
+    current_layout,
+    job_script_for_tests,
+    lane_test_run_dir,
+)
 from cli.stages import render_build_finish, render_stage
 from jobs import JobRef, read_test_ledger
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
     TOOLCHAIN_OVERRIDES,
@@ -31,7 +38,7 @@ from tests.ufs_chem_assay.run_configs import (
 )
 
 _CECE = get_application("cece")
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _ROOT = Path("/scratch/ursa-run")
 _ARBORX = "AXIS: ArborX .* found via find_package"
 
@@ -208,7 +215,7 @@ def test_the_toolchain_is_a_segment_of_every_path(tmp_path: Path) -> None:
         assert derived.checkout_dir(_CECE) == _ROOT / name / "CECE"
         assert derived.tests_root(_CECE) == _ROOT / name / "tests" / "cece"
         assert derived.session_output_root(_CECE, session) == (
-            f"ufs-chem-assay-output/{name}/simple-maccity"
+            _ROOT / "runs" / "RUN1" / "sessions" / name / "simple-maccity"
         )
         assert derived.root_dir == _ROOT  # scripts, logs and the uv cache are shared
         assert derived.uv_cache_dir == _ROOT / "uv-cache"
@@ -343,7 +350,7 @@ def test_build_stage_loads_the_toolchains_environment_and_appends_its_flags(
     assert lines[start : start + 6] == [
         "module purge",
         "export kokkos_ver=4.5.01",
-        f"module use {HARNESS_ROOT}/modulefiles",
+        f"module use {IDENTITY_CONVENTIONS.harness_root}/modulefiles",
         "module use /envs/oneapi/modules/Core",
         "module load ufs_ursa.oneapi",
         "module list",
@@ -382,16 +389,20 @@ def test_the_test_job_is_the_toolchains_own(tmp_path: Path) -> None:
     assert script.name == "test-cece-gnu"
     assert script.text.splitlines()[-1] == (
         "uv run --no-sync ufs-chem-assay submit-tests "
-        f"--root-dir {_ROOT} --application cece --toolchain gnu"
+        f"--root-dir {_ROOT} --application cece --run-id RUN1 --toolchain gnu"
     )
     job = script.attachments[".sbatch"].splitlines()
     assert "#SBATCH --job-name=ufs-chem-assay-tests-cece-gnu" in job
-    assert f"#SBATCH --output={_ROOT}/gnu/tests/cece/tests-%j.out" in job
+    # The toolchain's lane of the graph run's test runs.
+    lane = f"{_ROOT}/runs/RUN1/tests/gnu/cece"
+    assert f"#SBATCH --output={lane}/tests-%j.out" in job
     assert f"#SBATCH --chdir={_ROOT}/gnu/CECE" in job
     assert "module load ufs_ursa.gnu" in job
     assert "export OMPI_MCA_plm=isolated" in job  # the toolchain's tests_env
     assert any(
-        f'{_ROOT}/gnu/tests/cece/tests-"$SLURM_JOB_ID".xml' in line for line in job
+        f'{lane}/"${{ASSAY_TEST_RUN_ID:?set by submit-tests}}"/tests-"$SLURM_JOB_ID".xml'
+        in line
+        for line in job
     )
 
 
@@ -404,11 +415,12 @@ def test_the_driver_sessions_run_against_the_toolchains_build(tmp_path: Path) ->
     for line in (
         f"export CECE_ROOT_DIR={_ROOT}/oneapi/CECE",
         "export CECE_MODULEFILE=ufs_ursa.oneapi",
-        f"export CECE_MODULEPATH={HARNESS_ROOT}/modulefiles:/envs/oneapi/modules/Core",
+        f"export CECE_MODULEPATH={IDENTITY_CONVENTIONS.harness_root}/modulefiles:/envs/oneapi/modules/Core",
         "export CECE_MODULE_ENV=kokkos_ver=4.5.01",
     ):
         assert line in text, line
-    assert "--combo-output-root=ufs-chem-assay-output/oneapi/simple-maccity" in text
+    root = _ROOT / "runs" / "RUN1" / "sessions" / "oneapi" / "simple-maccity"
+    assert f"--combo-output-root={root}" in text
 
 
 def test_watch_and_report_locate_each_toolchains_roots(tmp_path: Path) -> None:
@@ -420,8 +432,8 @@ def test_watch_and_report_locate_each_toolchains_roots(tmp_path: Path) -> None:
     assert watched.toolchain == "gnu"
     assert watched.label == "gnu/simple-maccity"
     assert watched.script == scripts / "06-resume-cece-gnu-simple-maccity.sh"
-    assert watched.root == (
-        _ROOT / "gnu" / "CECE" / "ufs-chem-assay-output" / "gnu" / "simple-maccity"
+    assert (
+        watched.root == _ROOT / "runs" / "RUN1" / "sessions" / "gnu" / "simple-maccity"
     )
     (tests,) = configured_tests(gnu, [_CECE])
     assert tests.toolchain == "gnu"
@@ -459,7 +471,9 @@ def _cli(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 
 def _scripts(tmp_path: Path) -> list[str]:
-    return sorted(p.name for p in (tmp_path / "root" / "scripts").glob("*.sh"))
+    return sorted(
+        p.name for p in current_layout(tmp_path / "root").scripts_dir.glob("*.sh")
+    )
 
 
 def test_run_needs_a_toolchain_when_the_config_names_several(
@@ -498,7 +512,7 @@ def test_run_renders_every_selected_toolchain_before_anything_executes(
         "02-build-cece-gnu.sh",
         "02-build-cece-oneapi.sh",
     ]
-    scripts = tmp_path / "root" / "scripts"
+    scripts = current_layout(tmp_path / "root").scripts_dir
     assert "module load ufs_ursa.gnu" in (scripts / "02-build-cece-gnu.sh").read_text()
     assert (
         f"{tmp_path}/root/oneapi/CECE"
@@ -602,12 +616,18 @@ def test_submit_tests_takes_the_toolchain(
     assert "--toolchain is required" in caplog.text
     assert "oneapi, gnu" in caplog.text
     assert submit("--toolchain=gnu") == 0
-    ledger = read_test_ledger(rendered / "gnu" / "tests" / "cece")
+    run_dir = lane_test_run_dir(rendered, read_graph(rendered), "gnu", "cece", None)
+    assert run_dir is not None
+    assert run_dir.parent == current_layout(rendered).run_dir / "tests/gnu/cece"
+    ledger = read_test_ledger(run_dir)
     assert ledger.toolchain == "gnu"
     assert ledger.job is not None
-    assert ledger.job.script == rendered / "scripts" / "04-test-cece-gnu.sbatch"
+    assert (
+        ledger.job.script
+        == current_layout(rendered).scripts_dir / "04-test-cece-gnu.sbatch"
+    )
     assert ledger.provenance.modulefile == "ufs_ursa.gnu"
-    assert not (rendered / "oneapi" / "tests").exists()
+    assert not (current_layout(rendered).run_dir / "tests" / "oneapi").exists()
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         assert submit("--toolchain=intel") == 1
 
@@ -627,10 +647,14 @@ def test_evaluate_tests_takes_the_toolchain(
         == 0
     )
     root = rendered / "oneapi" / "tests" / "cece"
-    (root / "tests-4242.out").write_text(
+    run_dir = lane_test_run_dir(rendered, read_graph(rendered), "oneapi", "cece", None)
+    assert run_dir is not None
+    (run_dir / "tests-4242.out").write_text(
         "tic: 2026-11-16T12:00:00Z\ntoc: 2026-11-16T12:00:30Z\n"
     )
-    (root / "tests-4242.xml").write_text('<testsuite><testcase name="a"/></testsuite>')
+    (run_dir / "tests-4242.xml").write_text(
+        '<testsuite><testcase name="a"/></testsuite>'
+    )
     mocker.patch("apptests.slurm_accounting", return_value=None)
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert (
@@ -714,20 +738,12 @@ def test_watch_and_report_cover_the_runs_toolchains(
         )
 
 
-def test_the_report_finds_a_toolchains_logs(tmp_path: Path) -> None:
-    logs = tmp_path / "logs"
-    logs.mkdir()
-    mine = logs / "06-resume-cece-gnu-simple-maccity-20261116-120000.log"
-    mine.write_text("")
-    (logs / "06-resume-cece-oneapi-simple-maccity-20261116-130000.log").write_text("")
-    (logs / "06-resume-cece-simple-maccity-20261116-140000.log").write_text("")
-    assert newest_log(logs, "cece", "simple-maccity", "gnu") == mine
+def test_the_report_labels_a_toolchains_session(tmp_path: Path) -> None:
     summary = summarize_session(
         tmp_path / "nowhere",
         application="cece",
         session="simple-maccity",
         toolchain="gnu",
-        logs_dir=logs,
     )
     assert summary.toolchain == "gnu"
     assert summary.label == "gnu/simple-maccity"
@@ -832,7 +848,7 @@ def test_the_kokkos_template_renders_every_toolchain(
         == 0
     )
     tick.assert_not_called()
-    scripts = tmp_path / "root" / "scripts"
+    scripts = current_layout(tmp_path / "root").scripts_dir
     expected = []
     for toolchain in ("oneapi", "gnu"):
         # kokkos-smoke ships with the harness: no source stage; CATChem is
@@ -880,6 +896,8 @@ def test_the_kokkos_template_renders_every_toolchain(
         )
         == 0
     )
+    # The second run renders into its own run directory.
+    scripts = current_layout(tmp_path / "root").scripts_dir
     harness = (scripts / "05-harness-cece-oneapi-simple-maccity.sh").read_text()
     assert f"export CECE_ROOT_DIR={tmp_path}/root/oneapi/CECE" in harness
     assert "export CECE_MODULEFILE=ufs_ursa.oneapi" in harness
@@ -980,7 +998,7 @@ def test_the_gaea_c7_template_renders_the_build_and_test_stages(
         == 0
     )
     tick.assert_not_called()
-    scripts = root / "scripts"
+    scripts = current_layout(root).scripts_dir
     assert sorted(p.name for p in scripts.glob("*.sh")) == [
         "01-source-cece-oneapi.sh",
         "02-build-cece-oneapi.sh",
@@ -997,7 +1015,7 @@ def test_the_gaea_c7_template_renders_the_build_and_test_stages(
         "module reset",  # never purge on Gaea
         # The toolchain's pins, whatever they currently are, before the load.
         *(f"export {name}={value}" for name, value in pins.items()),
-        f"module use {HARNESS_ROOT / 'modulefiles'}",
+        f"module use {IDENTITY_CONVENTIONS.harness_root / 'modulefiles'}",
         f"module use {_C7_ENVIRONMENT}/modules/Core",
         "module load ufs_gaeac7.oneapi",
         "module list",
@@ -1121,7 +1139,7 @@ def test_the_gaea_c7_template_builds_catchem_twice(
         == 0
     )
     tick.assert_not_called()
-    scripts = root / "scripts"
+    scripts = current_layout(root).scripts_dir
     assert sorted(p.name for p in scripts.glob("*catchem*")) == [
         "01-source-catchem-oneapi.sh",
         "02-build-catchem-oneapi-compute.sbatch",

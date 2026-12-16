@@ -79,36 +79,38 @@ def test_docker_run_driver_sets_no_cwd(mocker: MockerFixture, tmp_path: Path) ->
 
 
 def test_native_output_roots_relative_lands_in_checkout() -> None:
-    host, driver = resolve_output_roots(
+    roots = resolve_output_roots(
         "runs",
         Path("/host/cece"),
         Runtime.NATIVE,
         container_workdir=CeceSettings.container_workdir,
     )
-    assert host == Path("/host/cece/runs")
-    assert driver == PurePosixPath("/host/cece/runs")
+    assert roots.host == Path("/host/cece/runs")
+    assert roots.driver == PurePosixPath("/host/cece/runs")
+    assert not roots.needs_mount
 
 
 def test_native_output_roots_accepts_any_absolute_path() -> None:
-    host, driver = resolve_output_roots(
+    roots = resolve_output_roots(
         "/scratch/out",
         Path("/host/cece"),
         Runtime.NATIVE,
         container_workdir=CeceSettings.container_workdir,
     )
-    assert host == Path("/scratch/out")
-    assert driver == PurePosixPath("/scratch/out")
+    assert roots.host == Path("/scratch/out")
+    assert roots.driver == PurePosixPath("/scratch/out")
+    assert not roots.needs_mount
 
 
 def test_docker_output_roots_keep_the_work_rule() -> None:
-    host, driver = resolve_output_roots(
+    roots = resolve_output_roots(
         "runs",
         Path("/host/cece"),
         Runtime.DOCKER,
         container_workdir=CeceSettings.container_workdir,
     )
-    assert host == Path("/host/cece/runs")
-    assert driver == PurePosixPath("/work/runs")
+    assert roots.host == Path("/host/cece/runs")
+    assert roots.driver == PurePosixPath("/work/runs")
 
 
 def test_docker_prefix_precedes_the_driver_command() -> None:

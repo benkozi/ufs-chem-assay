@@ -72,6 +72,17 @@ repos:
         language: system
         # [tool.codespell] skips design/ and the lock; whole-tree like mypy
         pass_filenames: false
+      - id: no-dataclasses
+        name: no dataclasses (use a pydantic model)
+        # Structured data is a pydantic model (models.base.StrictModel, frozen
+        # where nothing changes it, a Field(description=...) per field), never
+        # a dataclass: see AGENTS.md, "Pydantic models, not dataclasses".
+        # test_combos.py::test_no_dataclasses_anywhere_in_src holds the same
+        # line in the test suite.
+        entry: ^\s*(from\s+dataclasses\s+import|import\s+dataclasses)\b
+        language: pygrep
+        types:
+          - python
       - id: uv-lock-check
         name: uv lock --check
         entry: uv lock --check

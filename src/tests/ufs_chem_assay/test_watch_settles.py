@@ -17,14 +17,15 @@ from pytest_mock import MockerFixture
 
 from cli.graph import NodeRole, NodeState, read_graph, write_graph
 from cli.main import main
-from logs import LOGGER_NAME
+from cli.sessions import current_layout
+from logs import LOG_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
     load_run_config,
     run_config_file,
 )
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 _KOKKOS = TEMPLATES_DIR / "ursa-kokkos.yaml"
 
 
@@ -66,7 +67,7 @@ def test_run_records_its_applications_and_watch_and_report_follow(
         )
         == 0
     )
-    effective = yaml.safe_load((root / "scripts" / "run-config.yaml").read_text())
+    effective = yaml.safe_load(current_layout(root).effective_config.read_text())
     assert effective["selected_applications"] == ["catchem"]
     graph = read_graph(root)
     assert graph is not None

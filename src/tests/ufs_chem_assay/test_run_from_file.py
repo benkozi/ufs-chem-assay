@@ -1,6 +1,6 @@
 """`run` takes its selection from the run config file — a flag replacing only
 its own key — so the ops bootstrap passes one argument, the file; and every
-`run` writes its transcript, <root>/logs/assay-run-<stamp>.log, holding the
+`run` writes its transcript, <root>/runs/<run id>/logs/assay-run.log, holding the
 harness's lines from the start facts on."""
 
 import logging
@@ -12,10 +12,11 @@ import yaml
 from pytest_mock import MockerFixture
 
 from cli.main import main
-from logs import LOGGER_NAME
+from cli.sessions import current_layout
+from logs import LOG_CONVENTIONS
 from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR
 
-_TRANSCRIPT = re.compile(r"assay-run-\d{8}-\d{6}\.log")
+_TRANSCRIPT = re.compile(r"assay-run\.log")
 
 
 def _daily(tmp_path: Path, **keys: object) -> Path:
@@ -36,18 +37,20 @@ def _run(mocker: MockerFixture, config: Path, *args: str) -> int:
 
 
 def _effective(tmp_path: Path) -> dict[str, object]:
-    path = tmp_path / "root" / "scripts" / "run-config.yaml"
+    path = current_layout(tmp_path / "root").effective_config
     data = yaml.safe_load(path.read_text())
     assert isinstance(data, dict)
     return data
 
 
 def _scripts(tmp_path: Path) -> list[str]:
-    return sorted(p.name for p in (tmp_path / "root" / "scripts").glob("*.sh"))
+    return sorted(
+        p.name for p in current_layout(tmp_path / "root").scripts_dir.glob("*.sh")
+    )
 
 
 def _transcripts(tmp_path: Path) -> list[Path]:
-    logs = tmp_path / "root" / "logs"
+    logs = current_layout(tmp_path / "root").logs_dir
     return sorted(p for p in logs.iterdir() if _TRANSCRIPT.fullmatch(p.name))
 
 
@@ -106,7 +109,7 @@ def test_the_effective_config_reruns_the_same_run(
 ) -> None:
     config = _daily(
         tmp_path,
-        transfer_dir=str(tmp_path / "transfer"),
+        transfer={"git": {"dir": str(tmp_path / "transfer")}},
         selected_applications=["catchem"],
         selected_builds=["musica"],
         selected_stages=["build", "test"],
@@ -117,9 +120,17 @@ def test_the_effective_config_reruns_the_same_run(
     effective = tmp_path / "rerun.yaml"
     effective.write_text(yaml.safe_dump(first, sort_keys=False))
     assert _run(mocker, effective, "--dry-run") == 0
-    assert _effective(tmp_path) == first
+    # The same run, but its own graph run: run mints a fresh id over the
+    # file's.
+    again = _effective(tmp_path)
+    again_id, first_id = again.pop("run_id"), first.pop("run_id")
+    assert again_id != first_id
+    assert again == first
     assert _scripts(tmp_path) == scripts
-    assert first["transfer_dir"] == str(tmp_path / "transfer")
+    assert first["transfer"] == {
+        "git": {"dir": str(tmp_path / "transfer"), "max_mb": 25.0},
+        "s3": {"enabled": False, "max_mb": 1024.0, "profile": None},
+    }
 
 
 def test_every_run_writes_its_transcript(
@@ -127,7 +138,7 @@ def test_every_run_writes_its_transcript(
 ) -> None:
     monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/lib")
     monkeypatch.delenv("PYTHONPATH", raising=False)
-    namespace = logging.getLogger(LOGGER_NAME)
+    namespace = logging.getLogger(LOG_CONVENTIONS.logger_name)
     handlers = list(namespace.handlers)
     config = _daily(tmp_path, selected_stages=["build"])
     assert _run(mocker, config) == 0
@@ -141,7 +152,7 @@ def test_every_run_writes_its_transcript(
     assert f"extends {(TEMPLATES_DIR / 'gaea-c7.yaml').resolve()}" in text
     assert "LD_LIBRARY_PATH=[/opt/lib]" in text
     assert "PYTHONPATH=[]" in text
-    assert "run-config.yaml" in text  # `wrote <root>/scripts/run-config.yaml`
+    assert "run-config.yaml" in text  # `wrote <run dir>/scripts/run-config.yaml`
     assert "ufs-chem-assay watch" in text  # hint to drive remaining stages
     # The handler is the run's alone: removed when run returns.
     assert namespace.handlers == handlers
@@ -162,4 +173,4 @@ def test_a_config_that_does_not_load_writes_no_transcript(
 ) -> None:
     config = _daily(tmp_path, selected_applications=["nope"])
     assert _run(mocker, config, "--dry-run") == 1
-    assert not (tmp_path / "root" / "logs").exists()
+    assert not (tmp_path / "root" / "runs").exists()

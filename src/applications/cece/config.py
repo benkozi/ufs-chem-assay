@@ -7,7 +7,7 @@ from typing import Any, Self
 import yaml
 from pydantic import Field, model_validator
 
-from applications.base import DriverConfig
+from applications.driver_config import DriverConfig
 from models.base import StrictModel
 from models.strict_yaml import StrictBoolLoader
 

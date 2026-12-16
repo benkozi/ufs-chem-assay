@@ -4,16 +4,21 @@ staging, and evaluate-tests CLI integration."""
 
 from __future__ import annotations
 
+import contextlib
+import io
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import yaml
+from pytest_mock import MockerFixture
 
 from apptests import parse_junit
 from benchmarks import SlurmAccounting, read_test_benchmarks_csv
 from jobs import read_test_ledger
 from platforms import Platform
+from tests.ufs_chem_assay.run_configs import write_effective
 
 PASSING_RT_LOG = """\
 ====START OF URSA REGRESSION TESTING LOG====
@@ -73,6 +78,36 @@ def _acct(
         state=state,
         exit_code=exit_code,
     )
+
+
+def _begun(root: Path, tests_root: Path) -> Path:
+    """What the rendered stage does before rt.sh: `begin-tests` starts the
+    test run (its directory, under the graph run, is printed); rt.sh's
+    output and the files prepare-wm-rt and the stage write are then in the
+    run's directory (here: copies of the ones _populate_wm_tree left)."""
+    from cli.main import main
+    from cli.sessions import current_layout
+
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        assert (
+            main(
+                [
+                    "begin-tests",
+                    f"--root-dir={root}",
+                    "--application=ufs-weather-model",
+                    "--toolchain=oneapi",
+                ]
+            )
+            == 0
+        )
+    run_dir = Path(printed.getvalue().strip())
+    lane = current_layout(root).run_dir / "tests" / "oneapi" / "ufs-weather-model"
+    assert run_dir.parent == lane
+    for name in ("tests.out", "rt.conf", "wm-rundir.txt", "wm-run-env.yaml"):
+        if (tests_root / name).is_file():
+            shutil.copy(tests_root / name, run_dir / name)
+    return run_dir
 
 
 def _populate_wm_tree(
@@ -169,7 +204,7 @@ def test_evaluate_wm_run_passing_writes_junit_accounting_and_curated_artifacts(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
         exit_status=0,
@@ -240,7 +275,7 @@ def test_evaluate_wm_run_routes_gaea_c7_sacct_to_es_and_c7_clusters(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.GAEA_C7,
         section=section,
         exit_status=0,
@@ -275,7 +310,7 @@ def test_evaluate_wm_run_catches_baseline_failure_even_when_rt_exits_zero(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
         exit_status=0,
@@ -318,8 +353,7 @@ def test_evaluate_tests_cli_handles_self_scheduled_wm_under_slurm(
     cfg_path = tmp_path / "wm.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg_data, sort_keys=False))
     config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
-    (tmp_path / "scripts").mkdir(parents=True, exist_ok=True)
-    config.to_yaml(tmp_path / "scripts" / "run-config.yaml")
+    write_effective(tmp_path, config)
 
     def fake_slurm_acct(job_id: str, *, clusters: str | None = None) -> SlurmAccounting:
         _ = clusters
@@ -330,6 +364,7 @@ def test_evaluate_tests_cli_handles_self_scheduled_wm_under_slurm(
         fake_slurm_acct,
     )
 
+    run_dir = _begun(tmp_path, tests_root)
     rc = main(
         [
             "evaluate-tests",
@@ -339,12 +374,15 @@ def test_evaluate_tests_cli_handles_self_scheduled_wm_under_slurm(
             "ufs-weather-model",
             "--toolchain",
             "oneapi",
+            "--test-run-id",
+            run_dir.name,
             "--exit-status",
             "0",
         ]
     )
     assert rc == 0
-    ledger = read_test_ledger(tests_root)
+    ledger = read_test_ledger(run_dir)
+    assert (run_dir / "tests.xml").is_file()  # the junit is the run's
     assert ledger.exit_status == 0
     assert ledger.tests is not None
     assert ledger.tests.passed == 2
@@ -399,7 +437,7 @@ def test_evaluate_wm_run_skip_baseline_reads_weekly_log_over_stale_standard(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
         exit_status=0,
@@ -434,7 +472,7 @@ def test_evaluate_wm_run_skip_baseline_missing_weekly_log_does_not_fallback(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
         exit_status=0,
@@ -467,7 +505,7 @@ def test_evaluate_wm_run_rollup_preserves_first_non_completed_state(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.URSA,
         section=section,
         exit_status=0,
@@ -510,7 +548,7 @@ def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
 
     result = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.GAEA_C7,
         section=section,
         exit_status=1,
@@ -534,7 +572,7 @@ def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
     non_compile_only = section.model_copy(update={"compile_only": False})
     result_fb = evaluate_wm_run(
         checkout=checkout,
-        tests_root=tests_root,
+        run_dir=tests_root,
         platform=Platform.GAEA_C7,
         section=non_compile_only,
         exit_status=1,
@@ -543,3 +581,245 @@ def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
     assert queried == [("20001", "es"), ("20001", "c7")]
     assert result_fb.summary.jobs[0].role == "test"
     assert result_fb.summary.jobs[0].cluster == "c7"
+
+
+# ── the evaluator's fallbacks, one by one ─────────────────────────────────────
+
+
+def _no_accounting(job_id: str, *, clusters: str | None = None) -> None:
+    """sacct knows none of the jobs."""
+    _ = job_id, clusters
+
+
+def _completed(job_id: str, *, clusters: str | None = None) -> SlurmAccounting:
+    _ = clusters
+    return _acct(job_id)
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [
+        ("06:10, 05:45", 370.0),
+        ("01:02:03", 3723.0),
+        ("12", None),
+        ("aa:bb", None),
+    ],
+)
+def test_parse_mmss_reads_minutes_or_hours_and_rejects_the_rest(
+    text: str, seconds: float | None
+) -> None:
+    from applications.ufs_weather_model.evaluate import _parse_mmss
+
+    assert _parse_mmss(text) == seconds
+
+
+def test_a_manifest_that_is_not_a_mapping_is_ignored(tmp_path: Path) -> None:
+    from applications.ufs_weather_model.evaluate import _read_manifest
+
+    (tmp_path / "wm-run-env.yaml").write_text("- a list\n")
+    assert _read_manifest(tmp_path) is None
+
+
+def test_the_rundir_falls_back_to_the_checkouts_run_dir_link(tmp_path: Path) -> None:
+    from applications.ufs_weather_model.evaluate import _resolve_rundir
+
+    checkout, tests_root = tmp_path / "checkout", tmp_path / "tests-root"
+    (checkout / "tests").mkdir(parents=True)
+    tests_root.mkdir()
+    # No record at all, then an empty one: nothing found either way.
+    assert _resolve_rundir(checkout, tests_root) is None
+    (tests_root / "wm-rundir.txt").write_text("\n")
+    assert _resolve_rundir(checkout, tests_root) is None
+    # A link to a file is not a run directory; a link to a directory is.
+    target = tmp_path / "rt_1234"
+    target.write_text("not a directory")
+    (checkout / "tests" / "run_dir").symlink_to(target)
+    assert _resolve_rundir(checkout, tests_root) is None
+    target.unlink()
+    target.mkdir()
+    assert _resolve_rundir(checkout, tests_root) == target.resolve()
+
+
+def test_a_failure_tail_stops_at_its_line_budget(tmp_path: Path) -> None:
+    from applications.ufs_weather_model.evaluate import (
+        WM_EVAL_CONVENTIONS,
+        _failure_tail,
+    )
+
+    checkout, rundir = tmp_path / "checkout", tmp_path / "rundir"
+    log_dir = checkout / "tests" / "logs" / "log_ursa"
+    log_dir.mkdir(parents=True)
+    (rundir / "t").mkdir(parents=True)
+    lines = "".join(f"line {i}\n" for i in range(30))
+    (log_dir / "rt_t.log").write_text(lines)
+    (rundir / "t" / "err").write_text(lines)
+    (rundir / "t" / "PET0.ESMF_LogFile").write_text("never reached\n")
+    tail = _failure_tail(checkout, rundir, "ursa", "t", "test")
+    assert len(tail) == WM_EVAL_CONVENTIONS.failure_tail_lines
+    assert "--- PET0.ESMF_LogFile ---" not in tail
+
+
+def test_diagnostic_lines_skip_sources_that_are_missing(tmp_path: Path) -> None:
+    from applications.ufs_weather_model.evaluate import _diagnostic_lines
+
+    assert _diagnostic_lines(tmp_path, tmp_path / "rundir", "ursa", "t") == []
+
+
+def test_jobs_without_ids_or_accounting_roll_up_to_nothing(tmp_path: Path) -> None:
+    from applications.ufs_weather_model.evaluate import _collect_jobs
+
+    # No tests.out: no job ids at all.
+    assert _collect_jobs(tmp_path, Platform.URSA, 1, _no_accounting) == ([], None)
+    # Job ids, but sacct knows none of them: the jobs are listed, unaccounted.
+    (tmp_path / "tests.out").write_text(TESTS_OUT_WITH_JOBS)
+    jobs, rollup = _collect_jobs(tmp_path, Platform.URSA, 1, _no_accounting)
+    assert [(job.job_id, job.role, job.state) for job in jobs] == [
+        ("10001", "compile", None),
+        ("10002", "test", None),
+    ]
+    assert rollup is None
+
+
+def test_without_accounting_the_rollup_comes_from_rt_sh_reported_memory(
+    tmp_path: Path,
+) -> None:
+    from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+    from applications.ufs_weather_model.evaluate import evaluate_wm_run
+
+    checkout, tests_root, _ = _populate_wm_tree(tmp_path)
+    result = evaluate_wm_run(
+        checkout=checkout,
+        run_dir=tests_root,
+        platform=Platform.URSA,
+        section=UfsWeatherModelRunSection(
+            git_url="https://github.com/benkozi/ufs-weather-model.git",
+            ref="feature/cece-nuopc",
+        ),
+        exit_status=0,
+        accounting_fn=_no_accounting,
+    )
+    assert result.accounting is not None
+    assert result.accounting.job_id == ""
+    assert result.accounting.max_rss_kb == 4128 * 1024
+    assert result.accounting.exit_code == 0
+
+
+def test_staging_skips_a_test_whose_run_directory_is_missing(tmp_path: Path) -> None:
+    from applications.ufs_weather_model.evaluate import _stage_artifacts
+
+    tests_root, rundir = tmp_path / "tests-root", tmp_path / "rundir"
+    tests_root.mkdir()
+    rundir.mkdir()
+    (tests_root / "rt.conf").write_text("COMPILE | catchem | oneapi |\n")
+    staged = _stage_artifacts(tests_root, rundir, None, [], ["missing_oneapi"])
+    assert staged == ["rt.conf"]
+    assert not (tests_root / "wm-artifacts" / "missing_oneapi").exists()
+
+
+def test_evaluate_tests_exits_with_a_failed_self_scheduled_runs_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The rendered stage exits with evaluate-tests' status: a baseline
+    # failure that rt.sh itself exited 0 on still fails the stage.
+    from applications.registry import get_application
+    from cli.main import main
+    from cli.run_config import RunConfig
+
+    _checkout, tests_root, _ = _populate_wm_tree(
+        tmp_path, rt_log=FAILED_BASELINE_RT_LOG
+    )
+    cfg_path = tmp_path / "wm.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "platform": "ursa",
+                "root_dir": str(tmp_path),
+                "toolchains": {"oneapi": {"modulefile": "ufs_ursa.oneapi"}},
+                "applications": {
+                    "ufs-weather-model": {
+                        "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+                        "ref": "feature/cece-nuopc",
+                        "tests": {"enabled": True},
+                    }
+                },
+                "slurm": {"account": "epic", "qos": "batch", "partition": "u1-compute"},
+            },
+            sort_keys=False,
+        )
+    )
+    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    write_effective(tmp_path, config)
+    monkeypatch.setattr(
+        "applications.ufs_weather_model.evaluate.slurm_accounting",
+        _completed,
+    )
+    run_dir = _begun(tmp_path, tests_root)
+    rc = main(
+        [
+            "evaluate-tests",
+            "--root-dir",
+            str(tmp_path),
+            "--application",
+            "ufs-weather-model",
+            "--toolchain",
+            "oneapi",
+            f"--test-run-id={run_dir.name}",
+            "--exit-status",
+            "0",
+        ]
+    )
+    assert rc == 1
+    assert read_test_ledger(run_dir).exit_status == 1
+
+
+def test_evaluate_tests_evaluates_the_named_runs_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    # The stage names the run begin-tests started: the evaluation reads and
+    # writes that run's directory, and its comparison output goes up at the
+    # directory's own path in the store.
+    from applications.registry import get_application
+    from applications.ufs_weather_model import evaluate as wm_evaluate
+    from cli.main import main
+    from cli.run_config import RunConfig
+
+    _checkout, tests_root, _ = _populate_wm_tree(tmp_path)
+    cfg_path = tmp_path / "wm.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "platform": "ursa",
+                "root_dir": str(tmp_path),
+                "toolchains": {"oneapi": {"modulefile": "ufs_ursa.oneapi"}},
+                "applications": {
+                    "ufs-weather-model": {
+                        "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+                        "ref": "feature/cece-nuopc",
+                        "tests": {"enabled": True},
+                    }
+                },
+                "slurm": {"account": "epic", "qos": "batch", "partition": "u1-compute"},
+            },
+            sort_keys=False,
+        )
+    )
+    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    write_effective(tmp_path, config)
+    monkeypatch.setattr(wm_evaluate, "slurm_accounting", _completed)
+    spy = mocker.patch(
+        "cli.commands.evaluate_tests.evaluate_wm_run", wraps=wm_evaluate.evaluate_wm_run
+    )
+    argv = [
+        "evaluate-tests",
+        f"--root-dir={tmp_path}",
+        "--application=ufs-weather-model",
+        "--toolchain=oneapi",
+        "--exit-status=0",
+    ]
+    first = _begun(tmp_path, tests_root)
+    assert main([*argv, f"--test-run-id={first.name}"]) == 0
+    assert spy.call_args.kwargs["run_dir"] == first
+    assert read_test_ledger(first).run_id == first.name
+    second = _begun(tmp_path, tests_root)
+    assert main([*argv, f"--test-run-id={second.name}"]) == 0
+    assert spy.call_args.kwargs["run_dir"] == second

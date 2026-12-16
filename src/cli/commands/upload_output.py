@@ -1,5 +1,6 @@
-"""`ufs-chem-assay upload-output`: a finished run's whole output root to the
-output store under its run ULID."""
+"""`ufs-chem-assay upload-output`: a finished session's whole output root to
+the output store as one zip: runs/<graph run id>/sessions/…/<session id>.zip
+for a session `run` started, sessions/<session id>.zip otherwise."""
 
 from __future__ import annotations
 
@@ -20,15 +21,17 @@ def register(subparsers: Subparsers, name: str) -> None:
     upload = subparsers.add_parser(
         name,
         help=(
-            "copy a finished run's whole output root to the output store under "
-            "its run ULID (<store>/<run_id>/); resumable, nothing deleted"
+            "copy a finished session's whole output root to the output store as "
+            "one zip: runs/<graph run id>/sessions/…/<session ULID>.zip, or "
+            "sessions/<session ULID>.zip for a session pytest ran directly; "
+            "a re-upload replaces it"
         ),
     )
     upload.add_argument(
         "--output-root",
         required=True,
         type=Path,
-        help="the run's output root (the directory holding run.yaml), as a host path",
+        help="the session's output root (the directory holding run.yaml), as a host path",
     )
     upload.add_argument(
         "--store",
@@ -39,13 +42,13 @@ def register(subparsers: Subparsers, name: str) -> None:
     upload.add_argument(
         "--dry-run",
         action="store_true",
-        help="the wrapper's own --dryrun plan (or a file count for a directory store); nothing written",
+        help="name the zip's destination and what goes in it; nothing written or sent",
     )
 
 
 def handler(args: argparse.Namespace) -> int:
-    """Upload a finished run's output root under its run ULID. Every failure
-    is one ERROR line and exit 1."""
+    """Upload a finished session's output root as one zip. Every failure is
+    one ERROR line and exit 1."""
     output_root = args.output_root.resolve()
     if not (output_root / CONVENTIONS.run_manifest).is_file():
         logger.error(
@@ -63,7 +66,7 @@ def handler(args: argparse.Namespace) -> int:
         logger.error("upload of %s failed: %s", output_root, transfer_detail(exc))
         return 1
     logger.info(
-        "%srun %s -> %s (%s file(s), %s bytes)",
+        "%ssession %s -> %s (%s file(s), %s bytes)",
         "dry run: " if args.dry_run else "uploaded ",
         record.run_id,
         record.destination,

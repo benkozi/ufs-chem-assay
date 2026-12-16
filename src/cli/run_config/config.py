@@ -8,10 +8,11 @@ from __future__ import annotations
 import os
 import shlex
 from collections.abc import Callable, Iterable
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import yaml
 from pydantic import (
+    ConfigDict,
     Field,
     PrivateAttr,
     SerializeAsAny,
@@ -29,6 +30,7 @@ from applications.base import (
     Stage,
     ToolchainSection,
 )
+from cli.layout import RunLayout
 from cli.override import apply_overrides
 from cli.run_config.sections import (
     BaselinesSection,
@@ -40,12 +42,12 @@ from cli.run_config.sections import (
     UvSection,
 )
 from cli.run_config.sessions import (
-    SESSION_NAME,
+    SESSION_CONFIG_CONVENTIONS,
     ResolvedSession,
     SessionOverlay,
     overlaid,
 )
-from identity import HARNESS_ROOT
+from identity import IDENTITY_CONVENTIONS
 from models.base import StrictModel
 from models.conventions import CONVENTIONS
 from models.strict_yaml import load_yaml
@@ -57,6 +59,22 @@ from platforms import (
     detect_platform,
     module_init,
 )
+from transfer.config import TransferSection
+
+
+class RunConfigConventions(StrictModel):
+    """The keys a run config treats specially."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    extends: str = Field(
+        "extends",
+        description="The key naming the run config a run config extends",
+    )
+
+
+RUN_CONFIG_CONVENTIONS = RunConfigConventions()
+
 
 # name -> adapter, or ValueError naming the registered ones: the registry's
 # get_application. Injected by the caller (cli/main.py, the tests) because
@@ -78,29 +96,17 @@ class RunConfig(StrictModel):
     )
     root_dir: Path = Field(
         description=(
-            "Directory holding everything the CLI creates: the checkouts, logs/, "
-            "scripts/, uv caches. Optional in the file: from_yaml resolves "
+            "Directory holding everything the CLI creates: the checkouts, one "
+            "runs/<graph run id>/ per run (its logs and scripts), uv caches. Optional in the file: from_yaml resolves "
             "--root-dir > the file > the harness checkout's parent directory"
         )
     )
-    transfer_dir: Path | None = Field(
-        default=None,
+    transfer: TransferSection = Field(
+        default_factory=TransferSection,
         description=(
-            "Where `ufs-chem-assay transfer` writes this root's evidence, zipped "
-            "as <transfer_dir>/<name>.zip, then commits and pushes it: a directory "
-            "inside a git repository; `~` is expanded. Per person, so it belongs "
-            "in a personal file that extends the shared template; unset, "
-            "`transfer` refuses"
-        ),
-    )
-    transfer_max_mb: float | None = Field(
-        default=25.0,
-        gt=0,
-        description=(
-            "Maximum compressed size in MiB of the zip archive written by "
-            "`ufs-chem-assay transfer`; null disables the limit. If exceeded, "
-            "the partial archive is removed before `git add/commit/push` and "
-            "`transfer` exits nonzero after logging the largest archived entries"
+            "Where `ufs-chem-assay transfer` delivers this root's evidence, one "
+            "zip: a block per destination (git: dir and max_mb); a destination "
+            "whose location is unset is skipped, and none set makes `transfer` refuse"
         ),
     )
     # SerializeAsAny: each section dumps with its adapter's schema.
@@ -122,7 +128,8 @@ class RunConfig(StrictModel):
     sessions: dict[str, SessionOverlay] = Field(
         default_factory=dict,
         description=(
-            "Named sessions, each one pytest session under <output_root>/<name>, "
+            "Named sessions, each one pytest session under "
+            "<root_dir>/runs/<graph run id>/sessions/[<toolchain>/][<application>/]<name>, "
             "as overlays on harness:/slurm:/baselines:; empty means one nameless "
             "session with today's paths. Select with `run --session NAME`"
         ),
@@ -178,6 +185,15 @@ class RunConfig(StrictModel):
             "the effective config reruns the same run"
         ),
     )
+    run_id: str | None = Field(
+        default=None,
+        description=(
+            "The graph run this effective config belongs to: `run` records the "
+            "ULID it minted, and its scripts, logs and task-graph copy live under "
+            "<root_dir>/runs/<run_id>/. Null in a run config file; a value there "
+            "is replaced by the next `run`"
+        ),
+    )
     # The toolchain a derived config (for_toolchain) builds with; None for
     # the config as loaded. Never read from or written to a file.
     _toolchain: str | None = PrivateAttr(default=None)
@@ -192,13 +208,14 @@ class RunConfig(StrictModel):
             for name in value:
                 if (
                     not isinstance(name, str)
-                    or not SESSION_NAME.match(name)
-                    or name == "all"
+                    or not SESSION_CONFIG_CONVENTIONS.session_name_pattern.match(name)
+                    or name in ("all", CONVENTIONS.runs_dirname)
                 ):
                     raise ValueError(
                         f"toolchains: {name!r} is not a toolchain name (lower-case "
-                        "letters, digits and dashes, and not 'all': it names a "
-                        "directory and a script)"
+                        "letters, digits and dashes, and not 'all' or "
+                        f"{CONVENTIONS.runs_dirname!r}: it names a directory "
+                        "beside the run directories, and a script)"
                     )
         return value
 
@@ -235,7 +252,9 @@ class RunConfig(StrictModel):
     def _session_names(cls, value: object) -> object:
         if isinstance(value, dict):
             for name in value:
-                if not isinstance(name, str) or not SESSION_NAME.match(name):
+                if not isinstance(
+                    name, str
+                ) or not SESSION_CONFIG_CONVENTIONS.session_name_pattern.match(name):
                     raise ValueError(
                         f"sessions: {name!r} is not a session name (lower-case "
                         "letters, digits and dashes: it names a directory and a script)"
@@ -365,7 +384,7 @@ class RunConfig(StrictModel):
                 )
         return self
 
-    @field_validator("root_dir", "transfer_dir", mode="before")
+    @field_validator("root_dir", mode="before")
     @classmethod
     def _expand_root(cls, value: object) -> object:
         if isinstance(value, str | Path):
@@ -438,7 +457,9 @@ class RunConfig(StrictModel):
             loaded["root_dir"] = root_dir
         apply_overrides(overrides, loaded)
         loaded["platform"] = loaded.get("platform") or detect_platform()
-        loaded["root_dir"] = loaded.get("root_dir") or HARNESS_ROOT.parent
+        loaded["root_dir"] = (
+            loaded.get("root_dir") or IDENTITY_CONVENTIONS.harness_root.parent
+        )
         return cls.model_validate(
             loaded, context={"resolve_application": resolve_application}
         )
@@ -555,6 +576,16 @@ class RunConfig(StrictModel):
         return derived
 
     @property
+    def layout(self) -> RunLayout:
+        """Where this config's graph run keeps its evidence; ValueError for a
+        config `run` has not given a run id."""
+        if self.run_id is None:
+            raise ValueError(
+                f"{self.root_dir}: this run config has no run id (`run` mints one)"
+            )
+        return RunLayout(root_dir=self.root_dir, run_id=self.run_id)
+
+    @property
     def _build_root(self) -> Path:
         """Where a build's checkouts and tests roots live: the run root, or
         the toolchain's directory under it."""
@@ -588,12 +619,29 @@ class RunConfig(StrictModel):
         return section.clone_dir or self._build_root / app.checkout_dirname
 
     def tests_root(self, app: Application) -> Path:
-        """Where the application's own test runs leave their files: the
-        output, the junit report, the test ledger, the benchmark rows —
-        <root_dir>[/<toolchain>]/tests/<application>[/<variant>]."""
+        """What the application's test runs keep across graph runs: the
+        benchmark history (benchmarks.csv) —
+        <root_dir>[/<toolchain>]/tests/<application>[/<variant>]. Each run's
+        own files are in its test run directory (test_run_dir)."""
         root = self._build_root / CONVENTIONS.tests_dirname / app.name
         variant = self.applications[app.name].build_name
         return root if variant is None else root / variant
+
+    def tests_lane_dir(self, app: Application) -> Path:
+        """This graph run's directory of the application's test runs (this
+        toolchain, this build): runs/<run id>/tests/[<toolchain>/]<app>[/<build>]."""
+        return self.layout.tests_lane_dir(
+            self.toolchain, app.name, self.applications[app.name].build_name
+        )
+
+    def test_run_dir(self, app: Application, test_run_id: str) -> Path:
+        """One test run's directory under this graph run (tests_lane_dir)."""
+        return self.layout.test_run_dir(
+            self.toolchain,
+            app.name,
+            self.applications[app.name].build_name,
+            test_run_id,
+        )
 
     # ── sessions ─────────────────────────────────────────────────────────
 
@@ -639,20 +687,23 @@ class RunConfig(StrictModel):
             ),
         )
 
-    def session_output_root(self, app: Application, session: ResolvedSession) -> str:
-        """The session's --combo-output-root: harness.output_root as-is for
-        one application and a nameless session; /<toolchain> under a
-        toolchain; /<application> when several applications share the run;
-        /<session> when the session is named —
-        <output_root>[/<toolchain>][/<application>][/<session>]."""
-        root = PurePosixPath(session.harness.output_root)
-        if self._toolchain is not None:
-            root = root / self._toolchain
-        if len(self.applications) > 1:
-            root = root / app.name
-        if session.name is not None:
-            root = root / session.name
-        return str(root)
+    def session_output_root(
+        self,
+        app: Application,
+        session: ResolvedSession,
+        *,
+        graph_run_id: str | None = None,
+    ) -> Path:
+        """The session's --combo-output-root, an absolute host path under the
+        graph run that started it (`graph_run_id`, default this config's
+        run): <root_dir>/runs/<graph run id>/sessions, then /<toolchain>
+        under a toolchain, /<application> when several applications share the
+        run, /<session> when the session is named. ValueError for a config
+        `run` has not given a run id."""
+        run_id = self.layout.run_id if graph_run_id is None else graph_run_id
+        layout = RunLayout(root_dir=self.root_dir, run_id=run_id)
+        application = app.name if len(self.applications) > 1 else None
+        return layout.session_dir(self._toolchain, application, session.name)
 
     def to_yaml(self, path: Path) -> None:
         """The effective configuration, as validated, keys in model order."""
@@ -663,9 +714,6 @@ class RunConfig(StrictModel):
                 default_flow_style=False,
                 sort_keys=False,
             )
-
-
-EXTENDS = "extends"
 
 
 def _merged(base: dict[str, object], over: dict[str, object]) -> dict[str, object]:
@@ -707,16 +755,16 @@ def load_extended(
         raise ValueError(f"run config {path} is not valid YAML ({exc})") from exc
     if not isinstance(loaded, dict):
         raise ValueError(f"run config {path} is not a mapping")
-    if EXTENDS not in loaded:
+    if RUN_CONFIG_CONVENTIONS.extends not in loaded:
         return loaded, (path,)
-    base = loaded.pop(EXTENDS)
+    base = loaded.pop(RUN_CONFIG_CONVENTIONS.extends)
     if not isinstance(base, str) or not base.strip():
         raise ValueError(
-            f"{EXTENDS}: {path} must name one run config file path, got {base!r}"
+            f"{RUN_CONFIG_CONVENTIONS.extends}: {path} must name one run config file path, got {base!r}"
         )
     base_path = Path(base).expanduser()
     if not base_path.is_absolute():
-        base_path = HARNESS_ROOT / base_path
+        base_path = IDENTITY_CONVENTIONS.harness_root / base_path
     below, files = load_extended(base_path, (*chain, path))
     return _merged(below, loaded), (path, *files)
 

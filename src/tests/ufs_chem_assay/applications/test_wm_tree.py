@@ -13,26 +13,20 @@ from pydantic import ValidationError
 from applications.base import Application, NoDriverSuite, Stage
 from applications.registry import REGISTRY, get_application
 from applications.wm_tree.cli import (
-    PROJECT_DIR,
+    WM_TREE_CLI_CONVENTIONS,
     WmTreeModel,
     WmTreeRunSection,
     kokkos_agreement_lines,
 )
 from applications.wm_tree.settings import WmTreeSettings
-from cli.run_config import HARNESS_ROOT, RunConfig
-from cli.stages import (
-    BUILD_OK_MARKER,
-    HARNESS_VENV_OFF,
-    gate_lines,
-    render_build_finish,
-    render_stage,
-)
+from cli.run_config import IDENTITY_CONVENTIONS, RunConfig
+from cli.stages import STAGE_CONVENTIONS, gate_lines, render_build_finish, render_stage
 from platforms import Runtime
 from tests.ufs_chem_assay.run_configs import load_run_config, run_config_file
 
 # The first body line of a build stage script: after the shebang, strict
 # mode, the banner and the lines that leave the harness venv.
-_BODY = 3 + len(HARNESS_VENV_OFF)
+_BODY = 3 + len(STAGE_CONVENTIONS.harness_venv_off)
 
 _ROOT = Path("/scratch/ursa-run")
 _TREE = _ROOT / "wm-tree"
@@ -97,8 +91,15 @@ def test_it_needs_the_two_models_and_no_other_application_needs_any(
 
 
 def test_the_project_ships_with_the_harness() -> None:
-    assert PROJECT_DIR == HARNESS_ROOT / "src" / "applications" / "wm_tree" / "cmake"
-    cmake = (PROJECT_DIR / "CMakeLists.txt").read_text()
+    assert (
+        WM_TREE_CLI_CONVENTIONS.project_dir
+        == IDENTITY_CONVENTIONS.harness_root
+        / "src"
+        / "applications"
+        / "wm_tree"
+        / "cmake"
+    )
+    cmake = (WM_TREE_CLI_CONVENTIONS.project_dir / "CMakeLists.txt").read_text()
     # What the weather model's top level does before its component blocks.
     assert "project(wm_tree LANGUAGES C CXX Fortran)" in cmake
     preamble = [
@@ -197,7 +198,7 @@ def test_build_stage_configures_the_shipped_project_over_the_two_checkouts(
     assert lines[_BODY] == "echo 'build node: login'"
     assert "module load ufs_ursa.oneapi" in lines
     configure = lines.index(
-        f"cmake -S {PROJECT_DIR} -B {_TREE}/build {_MODELS} "
+        f"cmake -S {WM_TREE_CLI_CONVENTIONS.project_dir} -B {_TREE}/build {_MODELS} "
         f"-DCMAKE_BUILD_TYPE=Release {_OFF} 2>&1 | tee {_LOG}"
     )
     mkdir = lines.index(f"mkdir -p {_TREE}/build")
@@ -246,12 +247,12 @@ def test_a_compute_node_build_is_disconnected_and_whole(
     assert "echo 'build node: compute'" in job
     assert [line for line in job if line.startswith("cmake ")] == [
         (
-            f"cmake -S {PROJECT_DIR} -B {_TREE}/build {_MODELS} "
+            f"cmake -S {WM_TREE_CLI_CONVENTIONS.project_dir} -B {_TREE}/build {_MODELS} "
             f"-DCMAKE_BUILD_TYPE=Release {_ON} 2>&1 | tee {_LOG}"
         ),
         f"cmake --build {_TREE}/build --target all --parallel 8",
     ]
-    assert job[-1] == f"touch {_TREE}/build/{BUILD_OK_MARKER}"
+    assert job[-1] == f"touch {_TREE}/build/{STAGE_CONVENTIONS.build_ok_marker}"
     assert not any(line.startswith("srun ") for line in job)
     # Both test stacks are off in the project: there is no login-node finish.
     assert render_build_finish(config, app) is None

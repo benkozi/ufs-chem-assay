@@ -10,8 +10,10 @@ file `extends:` the shared template, so it holds only what is yours, and
 | `ops/assay <arguments>` | The harness (`ufs-chem-assay <arguments>`), with uv's cache and managed Pythons in this checkout's `.uv/` (gitignored) and nowhere else: set for that process only, never in your shell, so other uv projects keep their own. Use it for every harness command on a machine, from the checkout (relative paths and `.env` are read from the current directory). |
 | `ops/assay-run.sh <run config>` | The bootstrap: `module reset` and `git pull --ff-only`, which only a shell can do before the harness starts, then `ops/assay run --watch --config-file <run config>`. One argument, nothing else. |
 | `ops/assay-transfer.sh <run config>` | The daily loop's second step, read like the first: `ops/assay transfer --config-file <run config>` (no module reset or git pull). One argument; for `--name` or `--dry-run` call `ops/assay transfer` itself. |
-| `ops/assay transfer --config-file <run config>` | Zips the root's logs, rendered scripts and records, tests roots, CMake caches and report into one payload, `<transfer_dir>/<name>.zip` (unzipping to `<name>/`): `git pull --ff-only` in the transfer repo first (a pull that fails leaves nothing behind), then the zip, then `add`, `commit` and `push`. Only the zip is committed. `--name` is a plain file name. |
-| `ops/assay record-benchmarks --transfer <payload>` | On the laptop: appends every test run a transfer holds (its `.zip`, read in place, or the directory it unzips to) to this checkout's committed `src/tests/config/<application>/tests-benchmarks.csv`. |
+| `ops/assay transfer --config-file <run config>` | Zips one graph run (the current one, or `--run <graph run id>`) into one payload: its `runs/<graph run id>/` directory (logs, rendered scripts and records, test runs; not its session output), the logs and test runs it carried over from earlier runs, the tests roots' histories, CMake caches and its report, as `<name>.zip` (unzipping to `<name>/`, default `assay-<platform>-<graph run id>`), and delivers it to each destination in the run config's `transfer:` section. Git (`transfer.git.dir`): `git pull --ff-only` in the transfer repo first (a pull that fails leaves nothing behind), then the zip, then `add`, `commit` and `push`; only the zip is committed (never `wm-plots/`), and a payload over `transfer.git.max_mb` is not. The output store (`transfer.s3.enabled: true`; the store is `outputs.store` / `ASSAY_OUTPUT_STORE`, default `s3://ufs-chem/assay-output`): the same zip plus `wm-plots/` as `runs/<graph run id>/<name>.<digest>.zip`, uploaded only when no zip of that run there carries the digest (a changed run adds a second zip), within `transfer.s3.max_mb` (default 1024), and the root's `root.yaml` and tests-root histories raw to `roots/<root id>/`. Exit nonzero unless every destination got it (or already held it). `--to KIND` picks destinations; `--name` is a plain file name. |
+| `ops/assay fetch-transfer <graph run id or name> \| --latest \| --list [--platform P] --dest .transfers` | On the laptop: a run's newest zip, `wm-plots/` included, back from the output store (`--store`, a run config's `outputs.store`, or `ASSAY_OUTPUT_STORE`) into the gitignored `.transfers/` as `<name>.zip`; `--list` shows the runs there, newest first, each with its manifest's one-line summary (no zip downloaded); `--unzip` extracts too. |
+| `ops/assay clean --config-file <run config> --keep N [--apply]` | On the machine, after `transfer`: removes old graph runs' directories (`runs/<graph run id>/`, test runs and sessions included) once the output store holds each one's current zip; keeps the current run, runs it carries over, live runs and unmirrored ones (a WARNING, exit 1). Plans unless `--apply`. `--working-state checkout\|build` removes checkouts or build trees. Never `root.yaml`, `graph.json`, `benchmarks.csv` or the store. |
+| `ops/assay record-benchmarks --transfer <payload>` | On the laptop: appends the row of every evaluated test run a transfer holds (its `.zip`, read in place, or the directory it unzips to) to this checkout's committed `src/tests/config/<application>/tests-benchmarks.csv`; a tests root's history in the payload is not read, so no other run's rows come with it. |
 | `ops/assay report --transfer <payload> [--against <earlier payload>]` | On the laptop: the report of a transfer (its `.zip`, read in place, or the directory it unzips to), made now from the payload's own records: its stages, its test runs with what each ran against, why each failed test failed, the skipped tests, the lines `tests.capture` kept; with `--against`, what changed since the earlier payload. `--capture <regex>` pulls more lines out of the junit reports, the earlier payload's too. |
 | `.agents/skills/read-assay-transfer/SKILL.md` | The procedure around that command, for a person or a coding agent: [SKILL.md](../.agents/skills/read-assay-transfer/SKILL.md) (which payload to compare with, where each kind of failure keeps its evidence, what to ask the machine for, how to report it). |
 
@@ -25,7 +27,9 @@ file `extends:` the shared template, so it holds only what is yours, and
    # config/c7.local.yaml (gitignored): the daily C7 run
    extends: config/gaea-c7.yaml   # relative to the checkout; chains are allowed
    root_dir: /gpfs/f7/epic/proj-shared/<you>/sandbox/work-ufs-chem-assay
-   transfer_dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
+   transfer:
+     git:
+       dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
    selected_stages: [source, build, test]  # selected_applications omitted: every application
    ```
 
@@ -55,8 +59,8 @@ Then, on the laptop, once the transfer is synced:
 
 ```bash
 cd <your laptop's harness checkout>
-ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<YYYYmmdd-HHMM>.zip --dry-run
-ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<YYYYmmdd-HHMM>.zip
+ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<platform>-<graph run id>.zip --dry-run
+ops/assay record-benchmarks --transfer <the synced transfer directory>/assay-<platform>-<graph run id>.zip
 ```
 
 Runs already recorded are skipped; review `git diff -- 'src/tests/config/*/tests-benchmarks.csv'` and commit.
@@ -65,7 +69,7 @@ To read what a transfer holds before recording anything (did it pass, what
 failed and why, what changed since the last one):
 
 ```bash
-ops/assay report --transfer <the synced transfer directory>/assay-<YYYYmmdd-HHMM>.zip --against <the synced transfer directory>/<the payload before it>.zip
+ops/assay report --transfer <the synced transfer directory>/assay-<platform>-<graph run id>.zip --against <the synced transfer directory>/<the payload before it>.zip
 ```
 
 The procedure around that command is
@@ -90,9 +94,10 @@ bootstrap (no `module reset` or `git pull`), the harness's flags are
 overrides on the file, each replacing only its own key:
 `ops/assay run --config-file config/c7.local.yaml --build musica --watch`.
 
-`<root>/scripts/run-config.yaml`, which `run` writes, is the run merged,
-selected and complete: `ops/assay-run.sh <root>/scripts/run-config.yaml`
-reruns exactly what that root ran, and every transfer carries it.
+`<root>/runs/<run id>/scripts/run-config.yaml`, which `run` writes, is the run merged,
+selected and complete: `ops/assay-run.sh <root>/runs/<run id>/scripts/run-config.yaml`
+reruns exactly what that run ran (as a new run, with its own id), and every
+transfer carries it. The newest run is the last directory under `<root>/runs/`.
 
 ## What `run --watch` does
 
@@ -104,7 +109,7 @@ reruns exactly what that root ran, and every transfer carries it.
 - The last line says both: `run: stages exit N, watch exit M`. The exit
   status is the stages' when they failed, else watch's.
 
-Every `run` writes its transcript, `<root>/logs/assay-run-<YYYYmmdd-HHMMSS>.log`:
+Every `run` writes its transcript, `<root>/runs/<run id>/logs/assay-run.log`:
 the harness's lines (`[run]`, then `[watch]`), opening with the host, the
 harness's version and commit, the config file and each one it extends, and
 `LD_LIBRARY_PATH`/`PYTHONPATH`. The stage scripts' output is in their own

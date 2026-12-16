@@ -11,17 +11,15 @@ import pytest
 
 from applications.base import Application, ApplicationRunSection, BuildNode, Stage
 from applications.registry import REGISTRY, get_application
-from cli.run_config import HARNESS_ROOT, ResolvedSession, RunConfig
+from cli.run_config import IDENTITY_CONVENTIONS, ResolvedSession, RunConfig
 from cli.stages import (
-    BUILD_OK_MARKER,
-    HARNESS_VENV_OFF,
-    SCRIPT_INDEX,
+    STAGE_CONVENTIONS,
     render_build_finish,
     render_stage,
     source_lines,
 )
 from platforms import Platform
-from runner import BUILD_TEMPLATE_PATH, render_job_script
+from runner import RUNNER_CONVENTIONS, render_job_script
 from tests.ufs_chem_assay.run_configs import (
     TEMPLATES_DIR,
     load_run_config,
@@ -31,7 +29,7 @@ from tests.ufs_chem_assay.stubs import stub_application
 
 # The first body line of a build or test stage script: after the shebang, strict
 # mode, the banner and the lines that leave the harness venv.
-_BODY = 3 + len(HARNESS_VENV_OFF)
+_BODY = 3 + len(STAGE_CONVENTIONS.harness_venv_off)
 
 _CECE = get_application("cece")
 
@@ -77,8 +75,10 @@ def stub(monkeypatch: pytest.MonkeyPatch) -> Application:
 
 
 def test_harness_root_is_the_repository() -> None:
-    assert (HARNESS_ROOT / "pyproject.toml").is_file()
-    assert (HARNESS_ROOT / "src" / "tests" / "test_driver_combos.py").is_file()
+    assert (IDENTITY_CONVENTIONS.harness_root / "pyproject.toml").is_file()
+    assert (
+        IDENTITY_CONVENTIONS.harness_root / "src" / "tests" / "test_driver_combos.py"
+    ).is_file()
 
 
 def test_every_stage_script_starts_with_shebang_and_strict_mode(
@@ -149,6 +149,25 @@ def test_source_stage_update_source_fast_forwards(tmp_path: Path) -> None:
         f"  git -C {clone} fetch origin",
     ]
     assert "submodule update --init --recursive" in script.text
+    # The submodules' remotes follow the checkout's .gitmodules before they
+    # are updated, so a submodule moved to a fork is fetched from the fork.
+    assert lines[start + 3 : start + 7] == [
+        f"  git -C {clone} checkout develop",
+        f"  git -C {clone} pull --ff-only origin develop",
+        f"  git -C {clone} submodule sync --recursive",
+        f"  git -C {clone} submodule update --init --recursive",
+    ]
+
+
+def test_source_stage_syncs_submodules_only_on_an_update(tmp_path: Path) -> None:
+    # a new clone takes its submodules' URLs from .gitmodules already, and an
+    # existing clone used as-is is not touched
+    no_pin: dict[str, object] = {}
+    pin: dict[str, object] = {"applications.cece.ref": _PIN}
+    for overrides in (no_pin, pin):
+        config = _ursa(tmp_path, overrides)
+        lines = render_stage(Stage.SOURCE, config, _CECE).text.splitlines()
+        assert not any("submodule sync" in line for line in lines)
 
 
 # A ref of forty hex characters is a commit: checked out detached, never
@@ -183,10 +202,11 @@ def test_source_stage_commit_ref_update_source_fetches_without_a_pull(
     lines = render_stage(Stage.SOURCE, config, _CECE).text.splitlines()
     clone = str(config.checkout_dir(_CECE))
     start = lines.index("else")
-    assert lines[start + 1 : start + 6] == [
+    assert lines[start + 1 : start + 7] == [
         f"  git -C {clone} remote set-url origin git@github.com:ufs-community/CECE.git",
         f"  git -C {clone} fetch origin",
         f"  git -C {clone} checkout --detach {_PIN}",
+        f"  git -C {clone} submodule sync --recursive",
         f"  git -C {clone} submodule update --init --recursive",
         "fi",
     ]
@@ -451,7 +471,7 @@ def test_data_stage_exports_settings_and_fetches_the_selected_suites_inputs(
         "'from plotting import warm_natural_earth; warm_natural_earth()'"
     )
     assert lines.index(cartopy_dir) < lines.index(warm_up)
-    assert lines.index(f"cd {HARNESS_ROOT}") < lines.index(fetch)
+    assert lines.index(f"cd {IDENTITY_CONVENTIONS.harness_root}") < lines.index(fetch)
     assert lines.index(fetch) < lines.index(
         next(line for line in lines if "natural_earth" in line)
     )
@@ -539,7 +559,14 @@ def test_test_stage_is_slot_04_between_build_and_data() -> None:
         "harness",
         "resume",
     ]
-    assert [SCRIPT_INDEX[stage] for stage in Stage] == [1, 2, 4, 3, 5, 6]
+    assert [STAGE_CONVENTIONS.script_index[stage] for stage in Stage] == [
+        1,
+        2,
+        4,
+        3,
+        5,
+        6,
+    ]
 
 
 def test_harness_stage_exports_every_setting_and_runs_pytest(ursa: RunConfig) -> None:
@@ -559,16 +586,16 @@ def test_harness_stage_exports_every_setting_and_runs_pytest(ursa: RunConfig) ->
         "export ASSAY_OUTPUT_STORE=s3://ufs-chem/assay-output",
         "export ASSAY_RUN_TIMEOUT_S=300",
         "export ASSAY_SLURM_QUEUE_WAIT_S=3600",
-        "export ASSAY_SLURM_POLL_S=30",  # the asynchronous wait's cadence
+        "export ASSAY_SLURM_POLL_S=15",  # the asynchronous wait's cadence
         "export ASSAY_DASK_NWORKERS=2",
         f"export ASSAY_CARTOPY_DATA_DIR={ursa.root_dir}/cartopy",  # the plots' map data
         f"export UV_CACHE_DIR={ursa.root_dir}/uv-cache",
-        f"cd {HARNESS_ROOT}",
+        f"cd {IDENTITY_CONVENTIONS.harness_root}",
         (
             "uv run --no-sync pytest src/tests/test_driver_combos.py "
             "--application=cece --suite-config=simple-maccity-suite.yaml "
-            "--combo-output-root=ufs-chem-assay-output/simple-maccity "
-            "--combo-clean-root --submit-only"
+            f"--combo-output-root={_URSA_ROOT}/runs/RUN1/sessions/simple-maccity "
+            "--submit-only"
         ),
     ):
         assert line in text, line
@@ -628,7 +655,8 @@ def test_harness_stage_exports_are_field_driven(tmp_path: Path) -> None:
         "export CECE_DRIVER_PATH=./build/other",
     ):
         assert line in text, line
-    assert "--combo-clean-root --dry-run" in text
+    assert "/runs/RUN1/sessions/simple-maccity --dry-run" in text
+    assert "--combo-clean-root" not in text
     assert "--run-examples" not in text
 
 
@@ -698,7 +726,7 @@ def test_ursa_template_renders_gcafs_anthro_as_shipped(tmp_path: Path) -> None:
         "export ASSAY_RUN_TIMEOUT_S=28800",
         "export ASSAY_SLURM_QUEUE_WAIT_S=3600",
         "--suite-config=gcafs-anthro-suite.yaml",
-        "--combo-output-root=ufs-chem-assay-output/gcafs-anthro --combo-clean-root --submit-only",
+        f"--combo-output-root={_URSA_ROOT}/runs/RUN1/sessions/gcafs-anthro --submit-only",
         "--record-benchmarks",
     ):
         assert line in text, line
@@ -723,7 +751,7 @@ def test_ursa_template_renders_gcafs_anthro_as_shipped(tmp_path: Path) -> None:
 def test_resume_stage_reopens_the_sessions_root(tmp_path: Path) -> None:
     # The resume session is the ordinary session minus submission: the same
     # exports, --resume on the same root, every session flag the harness line
-    # has except --combo-clean-root, --submit-only and --dry-run.
+    # has except --submit-only and --dry-run.
     config = _ursa(
         tmp_path,
         {
@@ -741,16 +769,18 @@ def test_resume_stage_reopens_the_sessions_root(tmp_path: Path) -> None:
     harness_line = next(l for l in harness.splitlines() if "pytest src/tests" in l)
     resume_line = next(l for l in resume.text.splitlines() if "pytest src/tests" in l)
     assert (
-        "--combo-clean-root --dry-run --submit-only --record-benchmarks "
+        "/gcafs-anthro --dry-run --submit-only --record-benchmarks "
         "--upload-output -k map-consd"
     ) in harness_line
     assert (
         "--application=cece --suite-config=gcafs-anthro-suite.yaml --resume "
-        "--combo-output-root=ufs-chem-assay-output/gcafs-anthro --record-benchmarks "
+        f"--combo-output-root={_URSA_ROOT}/runs/RUN1/sessions/gcafs-anthro "
+        "--record-benchmarks "
         "--upload-output -k map-consd"
     ) in resume_line
     for absent in ("--combo-clean-root", "--submit-only", "--dry-run"):
         assert absent not in resume_line, absent
+    assert "--combo-clean-root" not in harness_line
     assert 'echo ">>> stage: resume (cece/gcafs-anthro)"' in resume.text
 
 
@@ -768,9 +798,9 @@ def test_harness_stage_needs_a_session_when_the_config_names_them(
     script = render_stage(Stage.HARNESS, local, _CECE)
     assert script.name == "harness-cece"
     assert (
-        "--combo-output-root=ufs-chem-assay-output/cece --combo-clean-root"
-        in script.text
+        f"--combo-output-root={local.root_dir}/runs/RUN1/sessions/cece" in script.text
     )
+    assert "--combo-clean-root" not in script.text
     assert "--submit-only" not in script.text
 
 
@@ -828,22 +858,18 @@ def test_regex_suite_selector_survives_quoting(tmp_path: Path) -> None:
 def test_output_root_is_suffixed_with_the_application_and_the_session(
     tmp_path: Path, stub: Application, local: RunConfig
 ) -> None:
-    assert (
-        local.session_output_root(_CECE, _first(local)) == "ufs-chem-assay-output/cece"
-    )
+    sessions = local.root_dir / "runs" / "RUN1" / "sessions"
+    assert local.session_output_root(_CECE, _first(local)) == sessions / "cece"
     two = _ursa(tmp_path, {"applications.stub": {"git_url": "u", "ref": "main"}})
     simple = _session(two, "simple-maccity")
+    sessions = _URSA_ROOT / "runs" / "RUN1" / "sessions"
     assert (
-        two.session_output_root(_CECE, simple)
-        == "ufs-chem-assay-output/cece/simple-maccity"
+        two.session_output_root(_CECE, simple) == sessions / "cece" / "simple-maccity"
     )
-    assert (
-        two.session_output_root(stub, simple)
-        == "ufs-chem-assay-output/stub/simple-maccity"
-    )
+    assert two.session_output_root(stub, simple) == sessions / "stub" / "simple-maccity"
     text = render_stage(Stage.HARNESS, two, stub, simple).text
     assert "--application=stub" in text
-    assert "--combo-output-root=ufs-chem-assay-output/stub/simple-maccity" in text
+    assert f"--combo-output-root={sessions}/stub/simple-maccity" in text
     assert f"export STUB_ROOT_DIR={_URSA_ROOT}/STUB" in text
     assert "CECE_ROOT_DIR" not in text
     assert (
@@ -864,9 +890,7 @@ def test_harness_stage_renders_the_publish_flags(tmp_path: Path) -> None:
     text = render_stage(Stage.HARNESS, config, _CECE, _first(config)).text
     assert "export ASSAY_BASELINE_STORE=s3://other/prefix" in text
     assert "export ASSAY_BASELINE_ROOT_DIR=/scratch/baselines" in text
-    assert (
-        "--combo-clean-root --submit-only --publish-baselines --no-suite-update" in text
-    )
+    assert "/simple-maccity --submit-only --publish-baselines --no-suite-update" in text
 
 
 def test_harness_stage_exports_the_tolerance_overrides(tmp_path: Path) -> None:
@@ -941,15 +965,18 @@ def test_build_stage_uses_the_configured_module_environment(tmp_path: Path) -> N
     lines = render_stage(Stage.BUILD, config, _CECE).text.splitlines()
     clone = str(config.checkout_dir(_CECE))
     start = lines.index("module purge")
-    assert lines[start : start + 7] == [
-        "module purge",
-        "export kokkos_ver=4.5.01",  # before the load: the modulefile reads it
-        "export arborx_ver=2.0",
-        f"module use {HARNESS_ROOT}/modulefiles",  # relative: the harness checkout
-        "module use /envs/ue-oneapi/modules/Core",  # absolute: as written
-        "module load ufs_ursa.oneapi",
-        "module list",
-    ]
+    assert (
+        lines[start : start + 7]
+        == [
+            "module purge",
+            "export kokkos_ver=4.5.01",  # before the load: the modulefile reads it
+            "export arborx_ver=2.0",
+            f"module use {IDENTITY_CONVENTIONS.harness_root}/modulefiles",  # relative: the harness checkout
+            "module use /envs/ue-oneapi/modules/Core",  # absolute: as written
+            "module load ufs_ursa.oneapi",
+            "module list",
+        ]
+    )
     assert f"module use {clone}/modulefiles" not in lines  # replaced, not added
 
 
@@ -1015,7 +1042,7 @@ def test_harness_stage_exports_the_module_environment_for_the_driver_jobs(
         text = render_stage(stage, config, _CECE, _first(config)).text
         assert "export CECE_MODULEFILE=ufs_ursa.oneapi" in text
         assert (
-            f"export CECE_MODULEPATH={HARNESS_ROOT}/modulefiles"
+            f"export CECE_MODULEPATH={IDENTITY_CONVENTIONS.harness_root}/modulefiles"
             f"{os.pathsep}/envs/ue-oneapi/modules/Core"
         ) in text
         assert "export CECE_MODULE_ENV='kokkos_ver=4.5.01 arborx_ver=2.0'" in text
@@ -1052,7 +1079,7 @@ def test_login_build_is_the_default_and_says_so(ursa: RunConfig) -> None:
     assert not any("srun" in line for line in lines)
     # One configure with the cmake_args as written: no test-stack flag added.
     assert len(_starting(lines, "cmake -S")) == 1
-    assert BUILD_OK_MARKER not in script.text
+    assert STAGE_CONVENTIONS.build_ok_marker not in script.text
     assert "CECE_BUILD_TESTING" not in "\n".join(lines)
     assert render_build_finish(ursa, _CECE) is None
 
@@ -1064,14 +1091,14 @@ def test_compute_build_renders_sbatch_job_and_wrapper(tmp_path: Path) -> None:
     # The .sh script is a thin manual-submission wrapper.
     wrapper = script.text.splitlines()
     assert wrapper[_BODY:] == [
-        f"mkdir -p {clone} {_URSA_ROOT}/logs",
-        f"sbatch --parsable {_URSA_ROOT}/scripts/02-build-cece.sbatch",
+        f"mkdir -p {clone} {_URSA_ROOT}/runs/RUN1/logs",
+        f"sbatch --parsable {_URSA_ROOT}/runs/RUN1/scripts/02-build-cece.sbatch",
     ]
     # The .sbatch attachment holds the pure compute-node build without srun.
     job = script.attachments[".sbatch"].splitlines()
     for directive in (
         "#SBATCH --job-name=ufs-chem-assay-build-cece",
-        f"#SBATCH --output={_URSA_ROOT}/logs/02-build-cece-%j.log",
+        f"#SBATCH --output={_URSA_ROOT}/runs/RUN1/logs/02-build-cece-%j.log",
         f"#SBATCH --chdir={clone}",
         "#SBATCH --time=10",
         "#SBATCH -A epic",
@@ -1082,12 +1109,12 @@ def test_compute_build_renders_sbatch_job_and_wrapper(tmp_path: Path) -> None:
         "#SBATCH -c 8",
     ):
         assert directive in job, directive
-    for venv_line in HARNESS_VENV_OFF:
+    for venv_line in STAGE_CONVENTIONS.harness_venv_off:
         assert venv_line in job
     assert any(line.startswith("trap ") and " EXIT" in line for line in job)
     assert not any("|| status=$?" in line for line in job)
-    rm_marker = job.index(f"rm -f {clone}/build/{BUILD_OK_MARKER}")
-    touch_marker = job.index(f"touch {clone}/build/{BUILD_OK_MARKER}")
+    rm_marker = job.index(f"rm -f {clone}/build/{STAGE_CONVENTIONS.build_ok_marker}")
+    touch_marker = job.index(f"touch {clone}/build/{STAGE_CONVENTIONS.build_ok_marker}")
     body_start = job.index("echo 'build node: compute'")
     assert rm_marker < body_start
     assert touch_marker == len(job) - 1
@@ -1114,7 +1141,7 @@ def test_compute_build_renders_sbatch_job_and_wrapper(tmp_path: Path) -> None:
 
 
 def test_compute_build_sbatch_exit_trap_on_mid_body_failure(tmp_path: Path) -> None:
-    marker = tmp_path / BUILD_OK_MARKER
+    marker = tmp_path / STAGE_CONVENTIONS.build_ok_marker
     marker.write_text("stale\n")
     rendered = render_job_script(
         job_name="test-build-fail",
@@ -1126,7 +1153,7 @@ def test_compute_build_sbatch_exit_trap_on_mid_body_failure(tmp_path: Path) -> N
         env={},
         command="echo before\nfalse\necho after",
         srun_args="",
-        template_text=BUILD_TEMPLATE_PATH.read_text(),
+        template_text=RUNNER_CONVENTIONS.build_template_path.read_text(),
         extra={"marker_path": shlex.quote(str(marker))},
     )
     script = tmp_path / "build.sbatch"
@@ -1205,7 +1232,10 @@ def test_compute_build_finishes_on_the_login_node_when_tests_are_enabled(
         "set -euo pipefail",
         'echo ">>> stage: build-finish (cece)"',
     ]
-    assert finish[3 : 3 + len(HARNESS_VENV_OFF)] == HARNESS_VENV_OFF
+    assert (
+        finish[3 : 3 + len(STAGE_CONVENTIONS.harness_venv_off)]
+        == STAGE_CONVENTIONS.harness_venv_off
+    )
     assert "-DCECE_BUILD_TESTING=ON" in finish[_BODY]  # finish_note
     assert "module list" in finish
     assert _starting(finish, "which ")
@@ -1405,9 +1435,9 @@ def test_slurm_test_stage_guards_then_submits_through_the_harness(
     # environment, from the harness checkout — as the data stage calls fetch.
     assert lines[-1] == (
         "uv run --no-sync ufs-chem-assay submit-tests "
-        f"--root-dir {config.root_dir} --application cece"
+        f"--root-dir {config.root_dir} --application cece --run-id RUN1"
     )
-    assert lines[-2] == f"cd {HARNESS_ROOT}"
+    assert lines[-2] == f"cd {IDENTITY_CONVENTIONS.harness_root}"
     assert lines.index("module purge") + 1 == lines.index("unset PYTHONPATH")
     assert f"export UV_CACHE_DIR={config.root_dir}/uv-cache" in lines
     # Nothing compiles, nothing runs here: the tests are the job's.
@@ -1421,12 +1451,14 @@ def test_slurm_test_job_runs_ctest_directly_on_the_node(tmp_path: Path) -> None:
     assert list(script.attachments) == [".sbatch"]
     lines = script.attachments[".sbatch"].splitlines()
     clone = config.checkout_dir(_CECE)
-    tests_root = config.root_dir / "tests" / "cece"
+    # The graph run's directory of the lane's test runs: submit-tests names
+    # the run's own --output under it, and exports the run's id.
+    lane = config.root_dir / "runs" / "RUN1" / "tests" / "cece"
     assert lines[0] == "#!/bin/bash"
     directives = [line for line in lines if line.startswith("#SBATCH")]
     assert directives == [
         "#SBATCH --job-name=ufs-chem-assay-tests-cece",
-        f"#SBATCH --output={tests_root}/tests-%j.out",  # named by the job id
+        f"#SBATCH --output={lane}/tests-%j.out",  # named by the job id
         f"#SBATCH --chdir={clone}",
         "#SBATCH --time=5",
         "#SBATCH -A epic",
@@ -1444,10 +1476,11 @@ def test_slurm_test_job_runs_ctest_directly_on_the_node(tmp_path: Path) -> None:
     assert body[load - 2 : load] == ["module purge", f"module use {clone}/modulefiles"]
     assert load < body.index("export I_MPI_HYDRA_BOOTSTRAP=fork")
     # ctest is the launcher: it runs on the node, never behind srun (each
-    # MPI test is its own step or fork), with the junit named by the job id.
+    # MPI test is its own step or fork), with the junit in the test run's
+    # directory, named by the job id.
     command = (
-        "ctest --test-dir build --output-on-failure "
-        f'--output-junit {tests_root}/tests-"$SLURM_JOB_ID".xml'
+        "ctest --test-dir build --output-on-failure --output-junit "
+        f'{lane}/"${{ASSAY_TEST_RUN_ID:?set by submit-tests}}"/tests-"$SLURM_JOB_ID".xml'
     )
     # A failing suite must still close its clock and report its memory: the
     # status is held, not left to `set -e`, and is the job's exit.
@@ -1485,8 +1518,10 @@ def test_test_command_takes_the_labels(tmp_path: Path) -> None:
 
 
 def test_native_test_stage_runs_ctest_in_place_and_records_it(tmp_path: Path) -> None:
-    # Inside an allocation: the launcher prefix, the module environment, the
-    # run teed to the tests root, then the harness records the verdict.
+    # Inside an allocation: begin-tests starts the test run (its directory
+    # under the graph run), then the launcher prefix, the module environment,
+    # the run teed to the run's directory, then the harness records the
+    # verdict of that run.
     config = _tests_on(
         tmp_path,
         **{
@@ -1499,16 +1534,20 @@ def test_native_test_stage_runs_ctest_in_place_and_records_it(tmp_path: Path) ->
     assert script.attachments == {}
     lines = script.text.splitlines()
     clone = config.checkout_dir(_CECE)
-    tests_root = config.root_dir / "tests" / "cece"
-    out = f"{tests_root}/tests.out"
+    out = '"$TEST_RUN_DIR"/tests.out'
     assert lines[_BODY].startswith(f"[ -f {clone}/build/CTestTestfile.cmake ]")
+    begin = lines.index(
+        'TEST_RUN_DIR="$(uv run --no-sync ufs-chem-assay begin-tests '
+        f'--root-dir {config.root_dir} --application cece --run-id RUN1)" || exit 1'
+    )
+    assert lines[begin + 1] == 'TEST_RUN_ID="$(basename "$TEST_RUN_DIR")"'
     run = lines.index(
         "srun --ntasks=1 --cpus-per-task=8 ctest --test-dir build --output-on-failure "
-        f"--output-junit {tests_root}/tests.xml 2>&1 | tee -a {out} || status=$?"
+        f'--output-junit "$TEST_RUN_DIR"/tests.xml 2>&1 | tee -a {out} || status=$?'
     )
     assert lines.index("module load cece_ursa.intelllvm") < run
     assert lines.index("export I_MPI_HYDRA_BOOTSTRAP=fork") < run
-    assert lines.index(f"mkdir -p {tests_root}") < lines.index(f"cd {clone}") < run
+    assert begin < lines.index(f"cd {clone}") < run
     assert lines[run - 2] == "status=0"
     assert lines[run - 1] == f'echo "tic: $(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee {out}'
     assert lines[run + 1] == (
@@ -1516,10 +1555,14 @@ def test_native_test_stage_runs_ctest_in_place_and_records_it(tmp_path: Path) ->
     )
     # Then the harness venv, clean of the modules, records the run; the
     # stage's exit is the tests'.
-    assert run < lines.index("unset PYTHONPATH") < lines.index(f"cd {HARNESS_ROOT}")
+    assert lines.index("unset PYTHONPATH") < begin  # begin-tests: the harness venv
+    assert run < len(lines) - 1 - lines[::-1].index(
+        f"cd {IDENTITY_CONVENTIONS.harness_root}"
+    )
     assert lines[-2] == (
         "uv run --no-sync ufs-chem-assay evaluate-tests "
-        f'--root-dir {config.root_dir} --application cece --exit-status "$status"'
+        f"--root-dir {config.root_dir} --application cece --run-id RUN1 "
+        '--test-run-id "$TEST_RUN_ID" --exit-status "$status"'
     )
     assert lines[-1] == 'exit "$status"'
     assert "sbatch" not in script.text
@@ -1544,15 +1587,17 @@ def test_docker_test_stage_runs_ctest_in_the_applications_image(
     assert script.attachments == {}
     lines = script.text.splitlines()
     clone = config.checkout_dir(_CECE)
-    tests_root = config.root_dir / "tests" / "cece"
+    # The lane's directory is mounted; the report lands in the test run's.
+    lane = config.root_dir / "runs" / "RUN1" / "tests" / "cece"
     run = next(i for i, line in enumerate(lines) if line.startswith("docker run"))
     assert lines[run] == (
-        f"docker run --rm -v {clone}:/work -v {tests_root}:/assay-tests -w /work "
+        f"docker run --rm -v {clone}:/work -v {lane}:/assay-tests -w /work "
         "-e OMPI_ALLOW_RUN_AS_ROOT=1 -e OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 cece/cece-dev "
         "ctest --test-dir build --output-on-failure "
-        f"--output-junit /assay-tests/tests.xml 2>&1 | tee -a {tests_root}/tests.out "
-        "|| status=$?"
+        '--output-junit /assay-tests/"$TEST_RUN_ID"/tests.xml 2>&1 '
+        '| tee -a "$TEST_RUN_DIR"/tests.out || status=$?'
     )
+    assert any("ufs-chem-assay begin-tests " in line for line in lines[:run])
     assert "module" not in script.text
     assert lines[-2].startswith("uv run --no-sync ufs-chem-assay evaluate-tests ")
     assert lines[-1] == 'exit "$status"'
@@ -1592,8 +1637,11 @@ def test_build_and_test_stages_start_outside_the_harness_venv(
     }
     for what, text in scripts.items():
         lines = text.splitlines()
-        start = lines.index(HARNESS_VENV_OFF[0])
-        assert lines[start : start + len(HARNESS_VENV_OFF)] == HARNESS_VENV_OFF, what
+        start = lines.index(STAGE_CONVENTIONS.harness_venv_off[0])
+        assert (
+            lines[start : start + len(STAGE_CONVENTIONS.harness_venv_off)]
+            == STAGE_CONVENTIONS.harness_venv_off
+        ), what
         # Before anything the application runs: the modules and the tools.
         later = [
             i
@@ -1609,7 +1657,7 @@ def test_the_source_data_and_harness_stages_keep_the_venv(ursa: RunConfig) -> No
     # own commands run from it.
     for stage in (Stage.SOURCE, Stage.DATA, Stage.HARNESS):
         text = render_stage(stage, ursa, _CECE, _first(ursa)).text
-        assert HARNESS_VENV_OFF[0] not in text, stage
+        assert STAGE_CONVENTIONS.harness_venv_off[0] not in text, stage
 
 
 @pytest.mark.parametrize(
@@ -1631,7 +1679,7 @@ def test_the_venv_lines_drop_the_venv_from_path_and_its_variables(
     script = "\n".join(
         [
             "set -euo pipefail",
-            *HARNESS_VENV_OFF,
+            *STAGE_CONVENTIONS.harness_venv_off,
             'echo "$PATH"',
             'echo "${VIRTUAL_ENV-unset} ${CONDA_PREFIX-unset}"',
         ]
@@ -1644,7 +1692,9 @@ def test_the_venv_lines_drop_the_venv_from_path_and_its_variables(
 
 
 def test_the_venv_lines_are_a_no_op_outside_a_venv() -> None:
-    script = "\n".join(["set -euo pipefail", *HARNESS_VENV_OFF, 'echo "$PATH"'])
+    script = "\n".join(
+        ["set -euo pipefail", *STAGE_CONVENTIONS.harness_venv_off, 'echo "$PATH"']
+    )
     done = subprocess.run(
         ["/bin/bash", "-c", script],
         env={"PATH": "/usr/bin:/bin"},

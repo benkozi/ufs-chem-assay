@@ -18,7 +18,7 @@ from applications.cece.cli import CeceRunSection
 from applications.monetio.cli import MonetioRunSection
 from applications.registry import REGISTRY, get_application
 from cli.run_config import (
-    HARNESS_ROOT,
+    IDENTITY_CONVENTIONS,
     BaselinesSection,
     DataSection,
     HarnessSection,
@@ -26,7 +26,7 @@ from cli.run_config import (
     RunConfig,
     SlurmSection,
 )
-from cli.stages import SETTINGS_NOT_MIRRORED, settings_mirror_fields
+from cli.stages import STAGE_CONVENTIONS, settings_mirror_fields
 from platforms import ModuleInit, Platform, Runtime
 from settings import Settings
 from tests.ufs_chem_assay.run_configs import (
@@ -528,7 +528,6 @@ def test_ursa_template_gcafs_anthro_session_bakes_in_the_use_case() -> None:
     assert simple.slurm == config.slurm
     assert simple.baselines == config.baselines
     assert simple.harness.suite_config == "simple-maccity-suite.yaml"
-    assert gcafs.harness.output_root == simple.harness.output_root
 
 
 def test_outputs_section_and_upload_flag_default_off_everywhere() -> None:
@@ -609,11 +608,12 @@ def test_templates_ship_without_a_root_and_derive_the_harness_parent() -> None:
             is None
         ), name
         config = load_run_config(TEMPLATES_DIR / name)
-        assert config.root_dir == HARNESS_ROOT.parent
+        assert config.root_dir == IDENTITY_CONVENTIONS.harness_root.parent
         assert config.root_dir.is_absolute()
         assert "<" not in str(config.root_dir)
         assert (
-            config.checkout_dir(get_application("cece")) == HARNESS_ROOT.parent / "CECE"
+            config.checkout_dir(get_application("cece"))
+            == IDENTITY_CONVENTIONS.harness_root.parent / "CECE"
         )
 
 
@@ -624,7 +624,7 @@ def test_root_dir_precedence_flag_file_derived(tmp_path: Path) -> None:
         "/from/flag"
     )
     absent = run_config_file(tmp_path)  # the template carries none
-    assert load_run_config(absent).root_dir == HARNESS_ROOT.parent
+    assert load_run_config(absent).root_dir == IDENTITY_CONVENTIONS.harness_root.parent
     assert (
         load_run_config(absent, root_dir=Path("~/x")).root_dir
         == Path("~/x").expanduser()
@@ -655,7 +655,9 @@ def test_harness_section_mirrors_every_setting() -> None:
     # Every Settings field is a harness: key except the ones that live
     # elsewhere by design (top level, baselines:, slurm:, harness.env).
     mirrored = set(settings_mirror_fields())
-    assert mirrored == set(Settings.model_fields) - SETTINGS_NOT_MIRRORED
+    assert (
+        mirrored == set(Settings.model_fields) - STAGE_CONVENTIONS.settings_not_mirrored
+    )
     assert mirrored <= set(HarnessSection.model_fields)
     assert {
         "application",
@@ -673,7 +675,7 @@ def test_harness_section_mirrors_every_setting() -> None:
         "input_search_path",  # data.input_search_path
         "output_store",  # outputs.store
         "cartopy_data_dir",  # data.cartopy_dir
-    } == SETTINGS_NOT_MIRRORED
+    } == STAGE_CONVENTIONS.settings_not_mirrored
 
 
 def test_baselines_section_tolerances_default_to_null_and_reject_negatives() -> None:
@@ -958,7 +960,12 @@ def test_session_output_root_four_shapes(tmp_path: Path) -> None:
     try:
         one = load_run_config(TEMPLATES_DIR / "local.yaml")
         (nameless,) = one.resolved_sessions()
-        assert one.session_output_root(cece, nameless) == "ufs-chem-assay-output/cece"
+        sessions = one.root_dir / "runs" / "RUN1" / "sessions"
+        assert one.session_output_root(cece, nameless) == sessions / "cece"
+        # Another graph run's session (a resume-only rerun's): that run's dir.
+        assert one.session_output_root(cece, nameless, graph_run_id="RUN0") == (
+            one.root_dir / "runs" / "RUN0" / "sessions" / "cece"
+        )
         two_apps = load_run_config(
             run_config_file(
                 tmp_path,
@@ -967,14 +974,13 @@ def test_session_output_root_four_shapes(tmp_path: Path) -> None:
             )
         )
         (nameless,) = two_apps.resolved_sessions()
-        assert (
-            two_apps.session_output_root(stub, nameless) == "ufs-chem-assay-output/stub"
+        assert two_apps.session_output_root(stub, nameless) == (
+            two_apps.root_dir / "runs" / "RUN1" / "sessions" / "stub"
         )
         ursa = load_run_config(TEMPLATES_DIR / "ursa.yaml")
         simple, gcafs = ursa.resolved_sessions()
-        assert (
-            ursa.session_output_root(cece, gcafs)
-            == "ufs-chem-assay-output/gcafs-anthro"
+        assert ursa.session_output_root(cece, gcafs) == (
+            ursa.root_dir / "runs" / "RUN1" / "sessions" / "gcafs-anthro"
         )
         both = load_run_config(
             run_config_file(
@@ -983,12 +989,30 @@ def test_session_output_root_four_shapes(tmp_path: Path) -> None:
             )
         )
         simple, gcafs = both.resolved_sessions()
-        assert (
-            both.session_output_root(cece, simple)
-            == "ufs-chem-assay-output/cece/simple-maccity"
+        assert both.session_output_root(cece, simple) == (
+            both.root_dir / "runs" / "RUN1" / "sessions" / "cece" / "simple-maccity"
         )
+        # Only a graph run has sessions: a config without a run id has none.
+        with pytest.raises(ValueError, match="no run id"):
+            load_run_config(
+                TEMPLATES_DIR / "local.yaml", run_id=None
+            ).session_output_root(cece, nameless)
     finally:
         del REGISTRY["stub"]
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["harness.output_root", "harness.clean_root", "sessions.x.harness.output_root"],
+)
+def test_the_dropped_session_root_keys_are_refused(tmp_path: Path, key: str) -> None:
+    # Every session `run` starts lives under its graph run: a run config
+    # cannot move it, nor ask for a clean root (each one is new).
+    overrides: dict[str, object] = {key: "elsewhere" if "output" in key else True}
+    if key.startswith("sessions."):
+        overrides["sessions.x.harness.suite_config"] = "simple-maccity-suite.yaml"
+    with pytest.raises(ValidationError, match=key.rsplit(".", 1)[1]):
+        load_run_config(run_config_file(tmp_path, "local.yaml", overrides=overrides))
 
 
 def test_override_reaches_a_session_overlay(tmp_path: Path) -> None:
@@ -1017,14 +1041,14 @@ def test_override_reaches_a_session_overlay(tmp_path: Path) -> None:
 def test_slurm_poll_s_defaults_and_is_a_setting() -> None:
     from cli.run_config import SlurmSection
 
-    assert SlurmSection().poll_s == 30
-    assert Settings(platform=Platform.URSA).slurm_poll_s == 30
+    assert SlurmSection().poll_s == 15
+    assert Settings(platform=Platform.URSA).slurm_poll_s == 15
     assert Settings(platform=Platform.URSA, slurm_poll_s=5).slurm_poll_s == 5
     with pytest.raises(ValidationError):
         Settings(platform=Platform.URSA, slurm_poll_s=0)
     ursa = load_run_config(TEMPLATES_DIR / "ursa.yaml")
     assert ursa.slurm is not None
-    assert ursa.slurm.poll_s == 30
+    assert ursa.slurm.poll_s == 15
 
 
 def test_the_slurm_runtime_needs_a_slurm_section(tmp_path: Path) -> None:
@@ -1204,20 +1228,31 @@ def test_build_overlay_wm_fields_merge_and_validate() -> None:
         cece.with_build("bad")
 
 
-def test_transfer_max_mb_defaults_overrides_and_validates(tmp_path: Path) -> None:
+def test_transfer_git_max_mb_defaults_overrides_and_validates(tmp_path: Path) -> None:
     path = run_config_file(tmp_path)
     config = load_run_config(path)
-    assert config.transfer_max_mb == 25.0
+    assert config.transfer.git.max_mb == 25.0
 
-    overridden = load_run_config(path, overrides=["transfer_max_mb=50"])
-    assert overridden.transfer_max_mb == 50.0
+    overridden = load_run_config(path, overrides=["transfer:git:max_mb=50"])
+    assert overridden.transfer.git.max_mb == 50.0
 
     unlimited = load_run_config(
-        run_config_file(tmp_path, overrides={"transfer_max_mb": None})
+        run_config_file(tmp_path, overrides={"transfer.git.max_mb": None})
     )
-    assert unlimited.transfer_max_mb is None
+    assert unlimited.transfer.git.max_mb is None
 
     for bad in (0, -5):
-        bad_path = run_config_file(tmp_path, overrides={"transfer_max_mb": bad})
+        bad_path = run_config_file(tmp_path, overrides={"transfer.git.max_mb": bad})
         with pytest.raises(ValidationError, match="greater than 0"):
             load_run_config(bad_path)
+
+
+@pytest.mark.parametrize("key", ["transfer_dir", "transfer_max_mb"])
+def test_the_former_top_level_transfer_keys_are_refused(
+    tmp_path: Path, key: str
+) -> None:
+    # Moved under transfer: (transfer.git.dir, transfer.git.max_mb), with no
+    # alias: a personal config still carrying the old key fails, naming it.
+    path = run_config_file(tmp_path, overrides={key: 10})
+    with pytest.raises(ValidationError, match=key):
+        load_run_config(path)

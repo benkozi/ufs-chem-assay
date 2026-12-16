@@ -12,11 +12,11 @@ from applications.base import (
     Application,
     ApplicationRunSection,
     ApplicationSettings,
-    DriverConfig,
     Stage,
     SweepBase,
     SweepSelectorBase,
 )
+from applications.driver_config import DriverConfig
 from combos import Combo, Dimension, ParameterRow
 from models.suite_config import SuiteConfig
 

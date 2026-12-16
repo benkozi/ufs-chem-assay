@@ -2,41 +2,82 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from resolution import resolve_output_roots, select_suites
+from resolution import (
+    RESOLUTION_CONVENTIONS,
+    ComboRoots,
+    resolve_output_roots,
+    select_suites,
+)
 
 _WORK = PurePosixPath("/work")
 
 
 def test_relative_output_root_maps_under_work() -> None:
-    host, container = resolve_output_roots(
+    roots = resolve_output_roots(
         "combo_runs", Path("/host/cece"), container_workdir=_WORK
     )
-    assert host == Path("/host/cece/combo_runs")
-    assert container == PurePosixPath("/work/combo_runs")
-
-
-def test_absolute_output_root_under_work_is_mapped() -> None:
-    host, container = resolve_output_roots(
-        "/work/nested/runs", Path("/host/cece"), container_workdir=_WORK
+    assert roots == ComboRoots(
+        host=Path("/host/cece/combo_runs"),
+        driver=PurePosixPath("/work/combo_runs"),
+        needs_mount=False,
     )
-    assert host == Path("/host/cece/nested/runs")
-    assert container == PurePosixPath("/work/nested/runs")
+    assert roots.output_mount is None
+
+
+def test_an_absolute_host_path_inside_the_checkout_needs_no_mount() -> None:
+    roots = resolve_output_roots(
+        "/host/cece/nested/runs", Path("/host/cece"), container_workdir=_WORK
+    )
+    assert roots == ComboRoots(
+        host=Path("/host/cece/nested/runs"),
+        driver=PurePosixPath("/work/nested/runs"),
+        needs_mount=False,
+    )
+
+
+def test_an_absolute_host_path_outside_the_checkout_is_mounted_at_combo_runs() -> None:
+    # Any host path: the driver sees it at the one fixed container path. A
+    # path that only looks like the container's workdir is a host path too.
+    for option in ("/elsewhere/runs", "/work/nested/runs", "/host/cece-other"):
+        roots = resolve_output_roots(
+            option, Path("/host/cece"), container_workdir=_WORK
+        )
+        assert roots == ComboRoots(
+            host=Path(option),
+            driver=RESOLUTION_CONVENTIONS.container_output_root,
+            needs_mount=True,
+        )
+        assert roots.output_mount == (Path(option), PurePosixPath("/combo_runs"))
+
+
+def test_inside_is_judged_on_the_resolved_paths(tmp_path: Path) -> None:
+    # A root given through a symlink to the checkout (macOS: /var is
+    # /private/var) is inside it; ".." out of the checkout is not.
+    checkout = tmp_path / "cece"
+    checkout.mkdir()
+    (tmp_path / "link").symlink_to(checkout)
+    inside = resolve_output_roots(
+        str(tmp_path / "link" / "runs"), checkout, container_workdir=_WORK
+    )
+    assert (inside.driver, inside.needs_mount) == (PurePosixPath("/work/runs"), False)
+    outside = resolve_output_roots(
+        str(checkout / ".." / "runs"), checkout, container_workdir=_WORK
+    )
+    assert (outside.driver, outside.needs_mount) == (
+        RESOLUTION_CONVENTIONS.container_output_root,
+        True,
+    )
+    up = resolve_output_roots("../runs", checkout, container_workdir=_WORK)
+    assert (up.host, up.needs_mount) == (checkout / ".." / "runs", True)
 
 
 def test_workdir_is_the_adapters() -> None:
     # A different mount convention (CATChem's /opt/project) changes both sides.
-    host, container = resolve_output_roots(
+    roots = resolve_output_roots(
         "runs", Path("/host/app"), container_workdir=PurePosixPath("/opt/project")
     )
-    assert host == Path("/host/app/runs")
-    assert container == PurePosixPath("/opt/project/runs")
-
-
-def test_absolute_output_root_outside_work_raises() -> None:
-    with pytest.raises(ValueError, match="/work"):
-        resolve_output_roots(
-            "/elsewhere/runs", Path("/host/cece"), container_workdir=_WORK
-        )
+    assert roots.host == Path("/host/app/runs")
+    assert roots.driver == PurePosixPath("/opt/project/runs")
 
 
 @pytest.fixture

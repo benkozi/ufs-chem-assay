@@ -15,10 +15,12 @@ import yaml
 from pytest_mock import MockerFixture
 
 from cli.graph import NodeRole, NodeState, read_graph, write_graph
+from cli.layout import RunLayout
 from cli.main import main
 from cli.run_report import RunReport
+from cli.sessions import current_layout
 from jobs import JobLedger, SubmittedJob, read_ledger, write_ledger
-from logs import LOGGER_NAME
+from logs import LOG_CONVENTIONS
 from models.conventions import CONVENTIONS
 from tests.ufs_chem_assay.report_roots import (
     COMBOS,
@@ -34,7 +36,7 @@ from tests.ufs_chem_assay.report_roots import (
 )
 from tests.ufs_chem_assay.run_configs import run_config_file
 
-_CLI_LOGGER = f"{LOGGER_NAME}.cli"
+_CLI_LOGGER = f"{LOG_CONVENTIONS.logger_name}.cli"
 
 
 def _job(combo: str, combo_id: str, job_id: str, root: Path) -> SubmittedJob:
@@ -103,9 +105,9 @@ def _fake_local_resume(
 
         assert isinstance(graph, TaskGraph)
         assert isinstance(node, GraphNode)
-        logs_dir = root_dir / "logs"
+        logs_dir = RunLayout(root_dir=root_dir, run_id=graph.run_id).logs_dir
         logs_dir.mkdir(parents=True, exist_ok=True)
-        exit_file = logs_dir / f".{node.id}-{graph.run_id}.exit"
+        exit_file = logs_dir / f".{node.id}.exit"
         rc = 0
         if node.session is not None:
             sroot = _session_root(root, node.session)
@@ -130,9 +132,13 @@ def _fake_local_resume(
 
 
 def _session_root(root: Path, session: str) -> Path:
-    # <checkout>/<harness.output_root>/<session>: the template's relative
-    # output root resolves against the CECE checkout under root_dir.
-    return root / "CECE" / "ufs-chem-assay-output" / session
+    # <root>/runs/<graph run id>/sessions/<session>: the session's harness
+    # node names it, under the graph run that rendered it.
+    graph = read_graph(root)
+    assert graph is not None
+    path = root / "runs" / graph.run_id / "sessions" / session
+    assert any(node.session_root == path for node in graph.nodes.values())
+    return path
 
 
 def _ledger(root: Path, session: str, job_ids: list[str]) -> Path:
@@ -266,7 +272,7 @@ def test_watch_chains_local_workers_with_subsecond_polling(
     assert graph is not None
     graph.dry_run = False
     now = datetime.now(UTC)
-    exit_file = rendered / "logs" / ".01-source-cece.exit"
+    exit_file = current_layout(rendered).logs_dir / ".01-source-cece.exit"
     node = graph.nodes["01-source-cece"]
     node.state = NodeState.RUNNING
     node.host = socket.gethostname()
@@ -299,11 +305,11 @@ def test_watch_clean_errors(
 ) -> None:
     mocker.patch("cli.scheduler.queue_states", return_value={})
     mocker.patch("cli.commands.watch.time.sleep")
-    # No effective config: `run` writes it.
+    # No task graph (so no run): `run` writes it.
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(tmp_path / "elsewhere") == 1
     assert "ufs-chem-assay run" in caplog.records[-1].getMessage()
-    assert CONVENTIONS.effective_config in caplog.records[-1].getMessage()
+    assert CONVENTIONS.task_graph in caplog.records[-1].getMessage()
     # A dry-run graph is refused with instructions to drop --dry-run.
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered) == 1
@@ -429,19 +435,34 @@ def test_report_reads_the_logs_and_writes_yaml(
     bilinear = COMBOS[0]
     rows = report_rows(bilinear, failed=("test_nc_file_count",))
     write_outcomes(root, rows, [benchmark(bilinear, "100")])
+    logs = current_layout(rendered).logs_dir
     log = write_log(
-        rendered / "logs",
-        "06-resume-cece-simple-maccity-20261105-073000.log",
+        logs,
+        "05-harness-cece-simple-maccity-20261105-073000.log",
         f"FAILED test_driver_combos.py::test_nc_file_count[{bilinear.name}] - "
         "AssertionError: 2 != 3\n",
     )
+    # The session's log is the one its graph node names, never the newest
+    # name beside it.
+    write_log(
+        logs,
+        "06-resume-cece-simple-maccity-20261105-080000.log",
+        "not this session's run\n",
+    )
+    _activate_sessions(rendered, harness_state=NodeState.PASSED)
+    graph = read_graph(rendered)
+    assert graph is not None
+    graph.nodes["05-harness-cece-simple-maccity"].log = log
+    write_graph(rendered, graph)
     out = tmp_path / "keep" / "report.yaml"
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _report(rendered, "--session", "simple-maccity", f"--write={out}") == 1
     messages = [r.getMessage() for r in caplog.records]
     assert "    test_nc_file_count: AssertionError: 2 != 3" in messages
     assert f"    see: {log}" in messages
-    assert messages[-2] == "report: 1 issue(s) in 1 of 1 session(s); exit 1"
+    assert messages[-2] == (
+        "report: 1 issue(s) in 1 of 1 session(s) and 3 stage(s); exit 1"
+    )
     assert messages[-1] == f"wrote {out}"
     with open(out) as f:
         loaded = RunReport.model_validate(yaml.safe_load(f))
@@ -453,7 +474,7 @@ def test_report_reads_the_logs_and_writes_yaml(
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _report(rendered, "--session", "simple-maccity", "--quiet") == 1
     messages = [r.getMessage() for r in caplog.records]
-    assert len(messages) == 3
+    assert len(messages) == 6  # header, 3 stages, the session, the verdict
     assert not any(m.startswith("  [") for m in messages)
 
 
@@ -494,7 +515,7 @@ def test_report_clean_errors(
 ) -> None:
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _report(tmp_path / "elsewhere") == 1
-    assert CONVENTIONS.effective_config in caplog.records[-1].getMessage()
+    assert CONVENTIONS.task_graph in caplog.records[-1].getMessage()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _report(rendered, "--session", "nope") == 1
     assert "nope" in caplog.records[-1].getMessage()

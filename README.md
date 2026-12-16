@@ -172,6 +172,29 @@ driver running once per combination. If the driver run fails, its
 `test_driver_execution` fails and that combination's assertion tests are
 skipped with a `driver run failed: ...` reason.
 
+The same module also compares a directory against a directory by `rt.sh`'s
+rules, for the weather model, whose baselines `rt.sh` owns
+(`comparison.compare_directories`, wired into evaluation in a later
+change): each member of the test's `LIST_FILES` is NetCDF when its
+extension starts with `nc` (`rt.sh`'s rule) and is otherwise byte-compared
+(`cmp`). The verdict follows `rt.sh`'s nccmp call (`NccmpRules`: data
+only, global attributes unless `CMP_DATAONLY`, the `--exclude=` / `-x` and
+`--globalex=` options of `nccmp_exclude` / `nccmp_exclude_attr`, NaN never
+equal to NaN; any other option is recorded, and parity is then not
+claimed: `rt.sh`'s verdicts are not attached and a warning names the
+options). Values match when equal (integers exactly, never wrapping;
+matching infinities match), or, with a tolerance, within
+`atol + rtol * |baseline|` computed in float64 as nccmp does; the
+difference statistics are float64 too, and an empty variable compares
+as identical with no statistics. Format, dimensions, dtype and variable attributes do not decide
+it: they are reported as metadata changes (a `checksum` attribute only
+when the data is identical). Optional `atol` / `rtol` add a
+`within_tolerance` answer beside the zero-tolerance verdict, never instead
+of it. `write_directory_comparison_csv` writes one row per member and
+variable with the combination CSV's statistic columns, plus
+`baseline_abs_max`, `rt_verdict` and `parity`;
+`write_metadata_changes_csv` lists the metadata changes.
+
 Options:
 
 - `--application=NAME` — run only suites of this application (registry
@@ -251,11 +274,18 @@ Options:
   required — use it to validate a suite (notably the exhaustive one) before
   paying for containers. With the default output root it also needs no
   `CECE_ROOT_DIR`.
-- `--combo-output-root=PATH` — root artifact directory; relative paths
-  resolve against the application checkout (`CECE_ROOT_DIR`, mounted at
-  `/work` under docker), so results persist there. Under docker an
-  absolute path must lie under the checkout mount; natively any absolute
-  host path works. Default: a pytest-managed temporary directory (nothing
+- `--combo-output-root=PATH` — root artifact directory, always a host
+  path; relative paths resolve against the application checkout
+  (`CECE_ROOT_DIR`, mounted at `/work` under docker), so results persist
+  there. Any absolute host path works on every runtime. Under docker a
+  root inside the checkout is seen under `/work`; any other is
+  bind-mounted read-write at `/combo_runs`, and the driver YAMLs name
+  `/combo_runs/…` (one extra `-v <root>:/combo_runs` on `docker run`).
+  Docker Desktop mounts only shared directories (by default `/Users`,
+  `/Volumes`, `/private`, `/tmp`, `/var/folders`); a root elsewhere fails
+  at `docker run` with one ERROR naming it and Settings > Resources >
+  File sharing. The container writes as root; Docker Desktop for macOS
+  shows the files as the user's. Default: a pytest-managed temporary directory (nothing
   is written to the checkout). The checkout root is required to execute
   the driver and to resolve an explicit output root; a missing or
   nonexistent path fails immediately, before any test runs.
@@ -457,14 +487,13 @@ applications:            # one section per application in the run
     ...
 harness:
   suite_config: simple-maccity-suite.yaml
-  output_root: ufs-chem-assay-output
   submit_only: true    # slurm: submit every job, write jobs.yaml, stop; `watch` evaluates
   ...
 slurm: ...
 concurrency:           # task-graph concurrency caps for `run` and `watch`
   local: 1             # max concurrent local/login-node workers (default 1)
   qos: {}              # optional per-QOS cap on concurrent Slurm jobs, e.g. {debug: 4}
-sessions:              # one pytest session per entry, under <output_root>/<session>
+sessions:              # one pytest session per entry, under runs/<run id>/sessions/<session>
   simple-maccity: {}   # the sections above as written
   gcafs-anthro:        # an overlay, one level deep: its suite, timeout cap, job geometry
     harness: {suite_config: gcafs-anthro-suite.yaml, run_timeout_s: 28800, env: {...}}
@@ -572,10 +601,22 @@ uv run ufs-chem-assay run --config-file=config/local.yaml --application "monetio
 uv run ufs-chem-assay watch                                           # evaluate as jobs finish
 ```
 
-Every invocation, dry runs included, writes the effective configuration
-— the file with every override merged in, as validated — to
-`<root_dir>/scripts/run-config.yaml` beside the rendered scripts, and
-writes the persisted DAG task graph to `<root_dir>/graph.json`; the
+Every invocation, dry runs included, is one graph run with its own id
+(a ULID) and its own directory, `<root_dir>/runs/<run id>/`: everything
+the run produces as evidence goes there and nowhere else, so runs on one
+root never overwrite or mix with each other. The driver sessions it
+starts write there too, each a new output root under
+`<root_dir>/runs/<run id>/sessions/` (nothing is cleaned: each is new),
+which its harness and resume nodes record in the graph; a `--stage
+resume` rerun resumes the sessions the carried-over harness nodes
+started, under their own runs, and is refused when no harness node ran
+before it. It writes the effective
+configuration — the file with every override merged in, as validated,
+plus the `run_id` — to `<root_dir>/runs/<run id>/scripts/run-config.yaml`
+beside the rendered scripts, and writes the persisted DAG task graph to
+`<root_dir>/graph.json`, the pointer to the current run that `watch`,
+`cancel`, `report` and `transfer` read, and to the run's own copy,
+`<root_dir>/runs/<run id>/graph.json`; the
 effective config re-runs the same configuration with no override list,
 and it is the way to check that an override landed. Without `--dry-run`,
 `run` starts the first ready wave of nodes within `concurrency.local`
@@ -592,14 +633,17 @@ missing, is not YAML or is not a mapping is an error naming it. The `selected_*`
 keys (`selected_applications`, `selected_stages`, `selected_toolchains`,
 `selected_builds`) are the run's selection, each flag replacing only its
 own key, so `--application` is optional when the file selects (none
-anywhere: every application). `transfer_dir` is where `ufs-chem-assay
-transfer` sends the root. A personal file holds just those over the
+anywhere: every application). `transfer:` names where `ufs-chem-assay
+transfer` delivers the run's payload (`transfer.git.dir`: a directory in a
+git checkout; `transfer.s3.enabled`: the output store). A personal file holds just those over the
 shared template, gitignored as `config/*.local.yaml`:
 
 ```yaml
 extends: config/gaea-c7.yaml
 root_dir: /gpfs/f7/epic/proj-shared/<you>/sandbox/work-ufs-chem-assay
-transfer_dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
+transfer:
+  git:
+    dir: ~/l/c7-epic-proj-shared/git/<your work repo>/transfer
 selected_stages: [source, build, test]
 ```
 
@@ -607,15 +651,143 @@ The effective config is the merged result without `extends`, so passing
 it back as `--config-file` reruns that root's run. `run --watch` drives
 and watches the task graph to completion after starting the first wave,
 and exits with watch's status; every `run` writes its transcript to
-`<root_dir>/logs/assay-run-<YYYYmmdd-HHMMSS>.log`.
-`ufs-chem-assay transfer --config-file=<file> [--name NAME] [--dry-run]`
-zips the root's logs, rendered scripts, `<root_dir>/graph.json`, tests
-roots, CMake caches and report into one payload, `<transfer_dir>/<name>.zip`, which
-unzips to `<name>/` (default `assay-<YYYYmmdd-HHMM>`; a plain file name
-of letters, digits, `.`, `_` and `-`; an existing zip or directory of
-that name is refused). It runs `git pull --ff-only` in the transfer repo
-first, so a repository that cannot be brought up to date gets no payload
-left in it, then writes the zip and runs `add -f`, `commit` and `push`.
+`<root_dir>/runs/<run id>/logs/assay-run.log`. The newest run is the last
+directory under `runs/` (ULIDs sort by time), or the `run_id` in
+`<root_dir>/graph.json`. Harness commands that a stage script calls
+(`submit-tests`, `begin-tests`, `evaluate-tests`, `prepare-wm-rt`) carry `--run-id <run
+id>`, so they read their own run's effective config even after a later
+`run` has moved the pointer; typed by hand without it, they read the
+current run's. A toolchain cannot be named `runs`.
+`ufs-chem-assay transfer --config-file=<file> [--run GRAPH_RUN_ID] [--to KIND ...] [--name NAME] [--dry-run]`
+zips one graph run — the current one, or the one `--run` names (a run
+with `runs/<id>/graph.json` under the root) — into one payload,
+`<name>.zip`, which unzips to `<name>/`, its paths those under the root:
+
+- the run's directory, `runs/<graph run id>/` (its logs and transcript,
+  rendered scripts, effective config, task-graph copy and test runs), but
+  not its `sessions/` (session output goes to the output store with
+  `upload-output`);
+- what the run carried over from earlier runs: the log file of each
+  node its graph carried over, at its own `runs/<earlier id>/logs/` path,
+  and the test run directory of each carried-over test node (a
+  `--stage build` rerun's test results are an earlier run's);
+- each tested lane's tests root history (`benchmarks.csv`), each build's
+  `CMakeCache.txt` under `cmake/`, and `report.txt`, the run's report
+  (`report --run`) as the root gives it;
+- `manifest.json`, the run's manifest, built from the same report: the
+  graph run and root ids, platform, start (the ULID) and end (the last
+  node to finish), whether the report found anything wrong, each node's
+  stage, state and exit status (carried-over ones marked, with their run),
+  each lane's test counts (passed, failed, skipped; a junit error counts
+  as failed, as everywhere in the harness) and issue kinds, each driver
+  session's counts and comparisons, and each weather-model test's
+  comparison (identical or not, members compared and differing, and every
+  distinct variable whose data differ in any member, counted from the
+  test's `baseline-comparison.csv`, not the report's top few). It records
+  nothing about when it was written and nothing from outside the run's
+  files, so an unchanged run gets the same manifest.
+
+Nothing else of another run goes in. The default name is
+`assay-<platform>-<graph run id>`, e.g.
+`assay-gaea-c7-01M9JBGXB0V7Q2H3R5T6W8Y9ZA` (the ULID carries the run's
+start, so names sort by time and git and the store name a run alike);
+`--name` takes any plain file name of letters, digits, `.`, `_` and `-`.
+The payload goes to each destination the run config's `transfer:` section
+configures (`--to` picks some of them), each with its own `max_mb` limit:
+
+```yaml
+transfer:
+  git:
+    dir: ~/transfers   # inside a git checkout; null (the default): not a destination
+    max_mb: 25         # compressed MiB; null: no limit
+  s3:
+    enabled: false     # true: the output store (outputs.store, ASSAY_OUTPUT_STORE) is a destination
+    max_mb: 1024       # compressed MiB; null: no limit
+    profile: null      # AWS CLI named profile; null: AWS_PROFILE, else default
+```
+
+**Git** gets the slim zip, without weather-model bias plots (`wm-plots/`
+anywhere). It runs `git pull --ff-only` in the transfer repo first, so a
+repository that cannot be brought up to date gets no payload left in it,
+refuses a name already there, then writes the zip and runs `add -f`,
+`commit --only` (the zip alone, never anything else staged) and `push`;
+a transfer directory that is not there, or no `git`, is that
+destination's failure, and the others still get the payload.
+
+**The output store** (`transfer.s3`; an `s3://bucket/prefix` or a local
+directory, the same store `upload-output` uses) gets the run's complete
+record: the same zip plus `wm-plots/`, at
+`<store>/runs/<graph run id>/<name>.<digest>.zip`. Already compressed
+members (PNG, GIF, JPEG, zip, gzip) are stored as they are and the rest
+(logs above all) deflated, in both zips. The digest is 12 hex characters
+of a SHA-256 over the paths, sizes and modification times of the zipped
+files under `runs/` (the tests roots' histories and the CMake caches are
+the root's, rewritten by later runs and rebuilds, so they do not count),
+so the store itself says whether it holds a run's current files: one
+`aws s3 ls --recursive` of `runs/<graph run id>/` before uploading, and a
+key there with the digest means nothing is uploaded. A run whose files
+changed (a later stage, a rerun's logs) gets a second zip beside the
+first, which stays. What the runs on a root share goes as it is to
+`<store>/roots/<root id>/`: `root.yaml` and each tests root's
+`benchmarks.csv`, replaced there whole (a directory store's copies are
+renamed into place), never deleted. Beside each run zip goes
+its manifest, `runs/<graph run id>/<name>.<digest>.manifest.json`,
+uncompressed: the zip's `manifest.json` plus what is known only once the
+zip exists (the digest, the zip's key and size, and every member's path,
+size and compressed size). It is uploaded just before its zip and only
+with it, so an unchanged run uploads nothing and a stored zip always has
+its manifest (zips stored before manifests existed have none).
+`<root>/root.yaml` holds
+the root's id (a ULID), platform, path and creation time, readable by
+its owner only; the first `run` (or `transfer`) on a root writes it,
+whole and linked into place, so commands starting at once agree on one
+id, and each run's `graph.json` names the
+root by its `root_id`. An S3 store is reached with one TCP connection
+first (so a node without a route fails at once) and written with
+`aws s3 sync` (AWS CLI v2 on `PATH`, credentials from the CLI's own chain
+or `profile`); a dry run makes the same connection first and lists too,
+so it needs a route and credentials. The harness
+never deletes anything in the store, and nothing under the old
+`s3://ufs-chem/assay-logs/`.
+
+A destination that cannot be prepared is skipped and the others still get
+the payload; a name already in git stops everything before the zip is
+written. A payload over a destination's limit is not delivered there,
+with its largest entries logged. `--dry-run` writes both zips in scratch,
+lists what each would hold (a file only the store's gets is marked
+`(output store only)`), and logs each destination's plan: for the store,
+the digest, whether the store holds it, and the zip's size. The command
+says what happened at each destination and exits nonzero unless every
+selected one got the payload (one that already held it counts). The code
+is the `src/transfer/` package (`config`, `payload`, `destinations`,
+`git`, `s3`, `store`, `manifest`, `registry`, `fetch`, and `read` for
+`report --transfer`).
+
+`ufs-chem-assay fetch-transfer [RUN ... | --latest | --list] [--platform P] [--store STORE | --config-file FILE] [--dest DIR] [--unzip] [--force] [--dry-run]`
+brings run zips back from the output store to read them
+(`report --transfer`, the `read-assay-transfer` skill). It reads only
+`<store>/runs/*/<name>.<digest>.zip` (not the session or comparison zips
+deeper under a run), and of each run its newest zip: by graph run id or
+payload name (with or without `.zip`), the newest run (`--latest`, of
+`--platform` when given), or a listing of the runs, newest first by the
+graph run id, that fetches no zip (`--list`): each line is the run's
+newest zip and its manifest's one-line summary, e.g.
+`report ok; nodes 4 passed; tests 40 passed, 2 skipped; wm 5 of 6 compared identical`,
+or `no manifest` / `manifest unreadable: <why>` (not an error). Every
+run's manifest comes in one download (one `aws s3 sync` of
+`runs/*.manifest.json`), never a zip. The store is `--store`,
+else `--config-file`'s `outputs.store` (and its `transfer.s3.profile`),
+else `ASSAY_OUTPUT_STORE`. Each zip lands as `<dest>/<name>.zip`, the
+digest dropped (default `--dest` the current directory; `.transfers/` in
+the checkout is gitignored for this), downloaded into scratch beside it
+and renamed, so an interrupted fetch leaves nothing that looks complete;
+`--unzip` also extracts `<dest>/<name>/`, refusing any member outside it.
+An existing zip or directory (a link, even a broken one, included) is
+refused unless `--force`, which replaces it (a link is replaced, never
+followed); a run the store
+does not hold is an error that lists the newest runs there. `--dry-run`
+finds each run's zip and writes nothing. Credentials are the AWS CLI's own
+(`AWS_PROFILE=<profile>` for an SSO profile).
 The tests roots and caches are found from the config: under each
 toolchain's directory, or directly under the root without toolchains.
 The daily loop on a
@@ -629,12 +801,16 @@ build, for applications with `tests.enabled`; below), `data`
 selects, under that session's exports, plus the plots' map data, downloaded
 into `data.cartopy_dir` — `<root_dir>/cartopy` unless named), `harness`
 (the pytest session), and `resume` (the second half of a submit-only
-session, below; rendered by default, executed only when named). Each renders to `<root_dir>/scripts/<NN>-<stage>-<application>.sh` —
+session, below; rendered by default, executed only when named). Each renders to `<root_dir>/runs/<run id>/scripts/<NN>-<stage>-<application>.sh` —
 `<NN>-<stage>-<application>-<session>.sh` for the harness and resume
 stages of a named session, plus `00-modulefiles-<toolchain>.sh` once per
 toolchain with `modulefiles_repo` and `02-build-finish-*` for a
 compute-node build's login-node finish — and is tracked as a node in
-`<root_dir>/graph.json`; logs land in `<root_dir>/logs/`. Each log's
+`<root_dir>/graph.json`; logs land in `<root_dir>/runs/<run id>/logs/`,
+a local stage's as `<node id>-<stamp>.log` (created exclusively: a node
+started twice in one second gets `<node id>-<stamp>-2.log`, and so on; the
+node's `log` names the one it wrote, and readers go by that, never by the
+name), with its exit status in the sidecar `.<node id>.exit`. Each log's
 first line says what wrote it — `# ufs-chem-assay run:
 04-test-cece-oneapi.sh (run <ULID>, harness <version> <commit>, started
 <time>)`, or `watch` for a node started during watch — and every harness
@@ -644,7 +820,7 @@ test stage, `[pytest]` for the pytest session), so a captured `run ...
 && watch ...` reads apart. A run config naming several applications is a
 comprehensive run: the DAG connects each application's own stages
 independently, and the harness stage runs one pytest session per
-application, each under `<output_root>/<application>`; `--application
+application, each under `runs/<run id>/sessions/<application>`; `--application
 NAME` (repeatable) narrows such a run.
 
 **The application's own tests.** `tests.enabled: true` on an application
@@ -662,17 +838,38 @@ each MPI test starts its own ranks — writing a junit report, bracketed
 by `tic`/`toc` and followed by `report-mem` like a driver job. The stage
 script submits it with `ufs-chem-assay submit-tests` and returns at once:
 nothing waits on the queue, and the data and harness stages go on while
-the tests run. `submit-tests` records the job in the tests root,
-`<root_dir>/tests/<application>/tests.yaml` (the test ledger: the job,
-who submitted it, what build it ran against, and later the verdict),
-refuses a second submission while one is queued (`--resubmit` cancels
+the tests run.
+
+**Each test run has its own directory**, under the graph run that
+started it:
+`<root_dir>/runs/<graph run id>/tests/[<toolchain>/]<application>[/<build>]/<test run id>/`.
+It holds the test ledger `tests.yaml` (the job, who submitted it, what
+build it ran against, the graph run, and later the verdict), the
+output and junit report (`tests-<job id>.out` and `.xml` for a Slurm
+job, `tests.out` and `tests.xml` for a run in place) and the run's own
+benchmark row (`benchmark.csv`). A new run never overwrites an earlier
+one. The tests root `<root_dir>[/<toolchain>]/tests/<application>[/<build>]`
+keeps the history of every run's rows, `benchmarks.csv`. The graph's
+test node names the run its latest start made (`test_run_id` in
+`graph.json`); `watch`, `report`, `evaluate-tests` and `transfer` find
+the run from it, a test node carried over from an earlier graph run
+included.
+
+`submit-tests` mints the test run id, submits the job with its output
+in the run's directory and the id exported to it (`ASSAY_TEST_RUN_ID`,
+with `ASSAY_GRAPH_RUN_ID`), writes the ledger, refuses a second
+submission while the lane's latest run is queued (`--resubmit` cancels
 and submits again), and evaluates a finished run nobody evaluated before
-replacing it. The job's files carry its id (`tests-<job id>.out`,
-`tests-<job id>.xml`), so a resubmission overwrites nothing. Under
-**native** and **docker** the stage runs the command in place — behind
-`harness.launcher` natively, in the application's image under docker —
-tees it to `tests.out`, then calls `ufs-chem-assay evaluate-tests` and
-exits with the tests' status. `tests.labels`, `tests.filter` and
+starting the next. Under **native** and **docker** the stage first calls
+`ufs-chem-assay begin-tests`, which starts the test run (the scheduler
+has minted its id and exported it; by hand a new one is minted and
+named on the graph's test node) and prints its directory. The stage
+then runs the command in place — behind `harness.launcher` natively, in
+the application's image under docker (the lane's directory mounted at
+`/assay-tests`) — tees it to the run's `tests.out`, then calls
+`ufs-chem-assay evaluate-tests --test-run-id <id>` and exits with the
+tests' status. By hand, `evaluate-tests` without `--test-run-id`
+evaluates the run the lane's test node names. `tests.labels`, `tests.filter` and
 `tests.parallel` are `ctest -L` (a regex over the tests' labels, e.g.
 `'^(ci|c96)$'`), `ctest -R` and `ctest -j`. For CECE the tests need a Debug build with
 ESMF and `all` among the targets (above); `config/ursa.yaml` ships with
@@ -729,8 +926,9 @@ an evaluated run other than this one: the root was not fresh, so
 whatever an earlier run left in the checkout and the build tree (run
 directories, logs a program appends to) was there for this one too.
 
-`cancel --tests-root
-<root_dir>/tests/<application>` scancels a queued test job.
+`cancel --test-run
+<root_dir>/runs/<graph run id>/tests/<application>/<test run id>` scancels
+a queued test job.
 
 An application whose test command runs more than one test runner writes
 one junit report per runner, the further ones beside the first as
@@ -747,11 +945,11 @@ every node's script (and `.sbatch` attachment when it is a Slurm build
 or test job), its stage, application, toolchain, build variant, session,
 dependencies (`needs`), execution kind (`local` or `slurm`), state
 (`pending` / `running` / `passed` / `failed` / `blocked`), exit status,
-Slurm job id, timestamps, log under `<root_dir>/logs/`, and the
+Slurm job id, timestamps, log under `<root_dir>/runs/<run id>/logs/`, and the
 upstream failure that blocked it (`blocked_by`). A dry run writes
 `graph.json` with `dry_run: true` and every node `pending`, starting
 nothing. `run` and `watch` update `graph.json` atomically on every tick,
-and `report` reads it:
+together with the run's own copy, and `report` reads it:
 
 - a line per selected modulefiles, source, build, build-finish and data
   node (`build catchem/oneapi/musica  failed (exit 2)  2026-11-20 16:43
@@ -761,12 +959,17 @@ and `report` reads it:
   these lines: sessions and test runs both stand on the builds;
 - a test run with no record names the node that kept it from running
   (`no test run: 02-build-catchem-oneapi-musica.sh failed (exit 2)`);
-- a test run older than its variant's latest build, or than a later test
-  stage that failed, gets a `tests-stale` issue: the result shown is not
-  the current build's.
+- a test run older than its variant's latest build, or not the one a
+  later failed test stage names (`test_run_id` on its graph node; by time
+  only when that node started no test run), gets a `tests-stale` issue:
+  the result shown is not the current build's. The test node's own run is
+  never stale, whatever the clocks say;
+- a weather-model run's per-test comparison against `rt.sh`'s baseline
+  directory (see `ufs-weather-model` below), with a `tests-parity` issue
+  when the harness's comparison and `rt.sh` disagree on a member.
 
-A failed, blocked or still-unfinished stage and a stale result make the
-report's exit 1. `ufs-chem-assay cancel --root-dir <root_dir>` cancels
+A failed, blocked or still-unfinished stage, a stale result and a parity
+disagreement make the report's exit 1. `ufs-chem-assay cancel --root-dir <root_dir>` cancels
 every live Slurm job and same-host local worker tracked in
 `<root_dir>/graph.json` (`--dry-run` lists them without cancelling).
 
@@ -849,24 +1052,80 @@ builds under the docker runtime.
 - `ufs-weather-model` (source, test): builds and runs configured UFS Weather
   Model regression test targets (default `targets: [catchem_control]`) via the
   checkout's own `tests/rt.sh`. The `source` stage clones recursively, verifies
-  `CECE` and `CATChem` submodules, and runs `CECE/scripts/fetch_deps.sh` and
-  `CATChem/util/fetch_deps.sh` when `fetch_deps: true`. The `test` stage runs
+  each submodule in `required_submodules` (checkout-relative paths, each with
+  a `CMakeLists.txt`; default `[CECE, CATChem]`, `[]` for none, a path
+  outside the checkout refused), and runs `CECE/scripts/fetch_deps.sh` and
+  `CATChem/util/fetch_deps.sh` when `fetch_deps: true`, each only for a
+  listed submodule. A baseline from upstream develop with CATChem develop
+  and no CECE sets `required_submodules: [CATChem]`
+  (`--override 'applications:ufs-weather-model:required_submodules=["CATChem"]'`). The `test` stage runs
   `tests/rt.sh -k` as a self-scheduled `local` node in `graph.json` (using
-  `ufs-chem-assay prepare-wm-rt` to generate a per-run `<tests_root>/rt.conf`
+  `ufs-chem-assay prepare-wm-rt` to generate the test run's `rt.conf` and
+  `wm-run-env.yaml` in its directory
   and temporary untracked `tests/tests/__assay_*` wrappers for `test_vars`
   overrides such as `THRD`), evaluates `RegressionTests_<platform>.log` and
   `sacct` (routing Gaea C7 compile/test jobs to `-M es` and `-M c7`) into
-  standard `tests.xml`, `tests.yaml`, and `benchmarks.csv`, and stages curated
-  text artifacts under `<tests_root>/wm-artifacts/` for `ufs-chem-assay
-  transfer`. Supports sweepable variants via `builds:` (`compile_args`,
+  standard `tests.xml`, `tests.yaml` and `benchmark.csv` in the test run's
+  directory (and a row in the tests root's `benchmarks.csv`), and stages curated
+  text artifacts under the test run's `wm-artifacts/` for `ufs-chem-assay
+  transfer`. Every file of a weather-model test run (`rt.conf`,
+  `wm-run-env.yaml`, `wm-rundir.txt`, `tests.out`, `wm-artifacts/`,
+  `wm-plots/`) is in its own directory under its graph run, so a later
+  run never replaces an earlier one's. Supports sweepable variants via `builds:` (`compile_args`,
   `test_vars`, `test_env`, `keep_rundir` / `-k`, `create_baseline` / `-c`,
   `compare_new_baseline` / `-m`, `skip_baseline` / `-w`, `compile_only` / `-o`,
   `rt_args`),
   chained sequentially in `graph.json`. Shipped configs:
   `config/ursa-wm-rt.yaml` and `config/gaea-c7-wm-rt.yaml` (see
-  `docs/wm-runbook.md`). `RunConfig.transfer_max_mb` (default `25.0` MiB,
-  `null` disables) guards `ufs-chem-assay transfer` against oversized archives
-  before renaming or pushing to the transfer git repository.
+  `docs/wm-runbook.md`). The `comparison:` block (`enabled`, `atol` /
+  `rtol`, `baseline_dir`, `against_staged_when_creating`,
+  `report_top_variables`, `plot`, `plot_atol` / `plot_rtol`,
+  `plot_scale` / `plot_decades`, `plot_max_variables`) configures the harness's own
+  comparison of kept run directories against the baseline directory
+  `rt.sh` used, beside `rt.sh`'s verdict and never changing it. That directory
+  comes from `rt.sh`'s `baseline dir = ` log line
+  (`applications/ufs_weather_model/baseline.py`: kinds `rtpwd`,
+  `new_baseline`, and `override` for `baseline_dir`, a root laid out like
+  `RTPWD`), and the members and nccmp rules from the test's own file read
+  statically (`LIST_FILES`, `CNTL_DIR`, `CMP_DATAONLY`, `nccmp_exclude`,
+  `nccmp_exclude_attr`; a `source tests/<name>` is followed, `test_vars`
+  apply last, and a value that needs the shell is refused, as is one of
+  those set inside an `if`, `case`, loop or function, whose value
+  depends on the shell; a backslash-newline joins with nothing, as in
+  bash).
+  `evaluate-tests` compares each test with a kept run directory
+  (`keep_rundir`, not `skip_baseline`, `compile_only` or `create_baseline`
+  without `against_staged_when_creating`) and writes
+  `wm-artifacts/<test>/baseline-comparison.csv` (one row per member and
+  variable, `rt.sh`'s own per-member verdict from its `rt_` log beside the
+  harness's, a `parity` column), `metadata-changes.csv` (format,
+  dimensions, dtype and attribute changes, which `rt.sh` does not judge)
+  and `nccmp/<member>_nccmp.log` (`rt.sh`'s own, `RESTART/` kept), and a
+  `tests_comparison` entry per test in `wm-summary.yaml`. A skipped or
+  failed comparison is recorded with its reason and never changes the
+  exit status. `report` prints per test the baseline directory and its
+  kind, the differing members with their largest differences, the
+  metadata changes, and a skip or error with its reason; a member where
+  the harness and `rt.sh` disagree is a `tests-parity` issue. With
+  `comparison.plot: differing`, each differing variable over
+  `plot_atol + plot_rtol * baseline_abs_max` (at most `plot_max_variables`,
+  20 by default, per member, largest difference first) gets a bias map in
+  `<test run dir>/wm-plots/<test>/<member, / as __>__<variable>.png`: the
+  first time and lowest model level, on `lon`/`lat` for write-component
+  files and on the index axes for restart tiles; anything else is logged
+  and skipped. The color scale is symmetric at the exact max |difference|,
+  never clipped: `plot_scale: symlog` (the default) with a linear core
+  `plot_decades` (4) below it, so a few hotspot cells do not wash out the
+  rest of the map, or `linear`. The CSV's `plotted` column marks them. `wm-plots/` is never
+  part of the git `transfer` payload; the output store's run zip has it,
+  with every compared test's CSVs and `nccmp` logs
+  (`fetch-transfer <graph run id>`). There is no separate comparison
+  upload: `comparison.upload_evaluation` and its `comparison.zip` were
+  removed once the run zip held all of it, and a config that still sets
+  the key is refused. Zips it put in the store stay there.
+  `transfer.git.max_mb` (default `25.0` MiB,
+  `null` disables) guards `ufs-chem-assay transfer` against oversized payloads
+  before anything is committed or pushed to the transfer git repository.
 - `wm-tree` (build): CECE and CATChem as subdirectories of one CMake
   project, the way the weather model adds its components: one Kokkos,
   one set of target names, one FetchContent cache. The project ships
@@ -1038,7 +1297,7 @@ own build: its checkouts, build directories and tests roots are under
 `<root_dir>/<toolchain>/`, its scripts are
 `<NN>-<stage>-<application>-<toolchain>[-<session>].sh`, and its session
 output roots gain a `/<toolchain>` segment, so two toolchains never
-share anything but the harness checkout, `scripts/`, `logs/` and the uv
+share anything but the harness checkout, the run directory and the uv
 cache. With several selected, every script of every toolchain is
 rendered into `<root_dir>/graph.json` up front; toolchains share zero
 edges, so their independent branches advance concurrently up to
@@ -1163,7 +1422,8 @@ applications:
 | | No `builds:` | Variant `<v>` |
 |---|---|---|
 | Build directory | `<checkout>/build` | `<checkout>/build-<v>` |
-| Tests root | `<root>[/<toolchain>]/tests/<app>` | `<root>[/<toolchain>]/tests/<app>/<v>` |
+| Tests root (`benchmarks.csv`) | `<root>[/<toolchain>]/tests/<app>` | `<root>[/<toolchain>]/tests/<app>/<v>` |
+| Test runs | `<root>/runs/<id>/tests/[<toolchain>/]<app>/<test run>` | `<root>/runs/<id>/tests/[<toolchain>/]<app>/<v>/<test run>` |
 | Build and test scripts | `02-build-<app>[-<toolchain>].sh` | `02-build-<app>[-<toolchain>]-<v>.sh`, the same for `04-test-…` |
 | Labels | `tests <app>[/<toolchain>]` | `tests <app>[/<toolchain>]/<v>` |
 
@@ -1174,7 +1434,7 @@ order. `--build NAME [NAME ...]` (or `all`) on `run`, `watch` and
 without `builds:` keeps its one build either way, and a name no selected
 application has is an error on all three. `run` records the selection
 (`selected_builds`, empty for every variant) for `watch` and `report`;
-`submit-tests` and `evaluate-tests` take `--build` the way they take
+`submit-tests`, `begin-tests` and `evaluate-tests` take `--build` the way they take
 `--toolchain`. An application with variants takes no data or harness
 stage yet: a driver session runs against one build, and a run config
 cannot name which. Without `builds:` nothing about a run changes.
@@ -1183,9 +1443,11 @@ cannot name which. Without `builds:` nothing about a run changes.
 file's `harness:`, `slurm:` and `baselines:` sections, one level deep: an
 overlaid key replaces the base value whole (a session that restates `env`
 restates all of it), and `runtime` is config-wide. Each entry is one
-pytest session with its own output root, `<output_root>/<session>`
-(`<output_root>/<application>/<session>` in a comprehensive run), its own
-`run.yaml`, run ULID, `benchmarks.csv` and upload, so every per-root
+pytest session with its own output root under the graph run that
+started it, `<root_dir>/runs/<run id>/sessions/[<toolchain>/][<application>/]<session>`
+(the application segment only in a comprehensive run), its own
+`run.yaml` (whose `graph_run_id` names that run), run ULID,
+`benchmarks.csv` and upload, so every per-root
 command works per session unchanged; `--session NAME` (repeatable)
 narrows a run to some of them, and `--override
 sessions:<name>:<section>:<key>=<value>` reaches one entry. Without
@@ -1225,9 +1487,9 @@ is a convenience for watching, not a requirement. `ufs-chem-assay cancel
 --root-dir=<root>` cancels every live Slurm job and same-host local
 worker tracked in `graph.json`; `ufs-chem-assay cancel
 --output-root=<session root>` scancels a session's jobs still in the
-queue, `cancel --tests-root=<tests root>` cancels a queued test job, and
-`clean_root` refuses to remove a root whose ledger lists queued jobs,
-naming that command.
+queue, `cancel --test-run=<test run directory>` cancels a queued test job, and
+pytest's `--combo-clean-root` refuses to remove a root whose ledger
+lists queued jobs, naming that command.
 
 **Multi-cluster Slurm.** On a machine whose jobs go to a named cluster
 (Gaea: `slurm.extra_args: --clusters=c7`), `sbatch --parsable` answers
@@ -1235,7 +1497,7 @@ naming that command.
 — in `jobs.yaml` for the driver jobs, in `tests.yaml` for a test job —
 and names it (`-M <cluster>`) on every later `squeue`, `sacct` and
 `scancel` about that job: the wait inside pytest, `watch`, `cancel`,
-`evaluate-tests`, the `clean_root` guard. `extra_args` is the only
+`evaluate-tests`, the `--combo-clean-root` guard. `extra_args` is the only
 setting; no `SLURM_CLUSTERS` is needed in the shell, and a ledger whose
 jobs are on two clusters is asked once per cluster. A job submitted
 without a cluster name is asked about without one, as before.
@@ -1254,9 +1516,13 @@ open: `.out`, `cece.log`, the combination directory, the resume log), and
 `not-submitted`, `submission-incomplete`, `not-evaluated`,
 `pipeline-error` (benchmarks, publish, upload) for a session. Pytest's
 `FAILED … - message` lines and the pipeline's `ERROR` lines are read from
-the newest `06-resume-*` (or `05-harness-*`) log under `<root_dir>/logs/`
+the session's stage log as its graph node names it: the `06-resume-*` log
+of its resume node, else the `05-harness-*` log of its harness node
 to decorate what the files already say; a skipped comparison is never an
 issue, but it is counted. `--session`/`--application` narrow it,
+`--run GRAPH_RUN_ID` reports an earlier graph run of the root, from its
+own `runs/<id>/graph.json` and effective config, instead of the current
+one (a test run's earlier runs are then those evaluated before it),
 `--output-root PATH` reports one root instead (a downloaded one works;
 no logs), `--write PATH` saves the report as YAML (the `RunReport`
 model), `--quiet` keeps the session lines only. Exit 0 only when every
@@ -1267,14 +1533,17 @@ a root.
 **A transfer, on another machine.** `report --transfer <payload>` is the
 report of a transfer payload where it is: the `.zip` `transfer` wrote
 (read in place) or the directory it unzips to. It is made now, from the
-payload's own task graph (`graph.json`) and tests roots, so a payload written by an
-older harness is read with today's report; every path those records
+payload's own task graph (the one `runs/<graph run id>/graph.json` it
+holds), the test runs its test nodes name (its own, and those it carried
+over, at their own runs' paths) and the tests roots, so a payload
+written by an older harness is read with today's report, and it says
+what `report --run <that run>` says on the root; every path those records
 hold is the remote root's, and each file is read by its name where the
-payload keeps it. Under each test run it adds what the run ran against
+payload keeps it (a log path that does not map inside the payload is not
+read at all). A zip with a member outside its one top directory (an
+absolute path or a `..`) is refused before anything is unpacked. Under each test run it adds what the run ran against
 (`ran: commit <7>, harness <7> (<version>), <build type>, <configure
-arguments>`: the checkouts are not at hand to look at) and, for a tests
-root the transferred run did not run, `not this run's` (a payload holds
-every tests root of the remote root, whatever the run selected). It has
+arguments>`: the checkouts are not at hand to look at). It has
 no sessions: a transfer carries no output roots, and the payload's own
 `report.txt` has them. `--against <earlier payload>` then says what
 changed since that one:
@@ -1314,8 +1583,7 @@ procedure for reading a transfer with these is
 [.agents/skills/read-assay-transfer/](.agents/skills/read-assay-transfer/SKILL.md).
 
 The
-CLI never deletes anything except the harness output root
-(`clean_root`), and never mutates an existing checkout without
+CLI never deletes anything, and never mutates an existing checkout without
 `update_source`. An application's `ref` is a branch, a tag, or a commit
 written as its full forty-character id. A commit is a pin: the source
 stage checks it out detached (`git checkout --detach`, then the
@@ -1323,7 +1591,9 @@ submodule update) and never pulls, and `update_source: true` moves an
 existing checkout to it with `git fetch` and the same checkout. An
 update is always from `git_url`: the checkout's remote is set to it
 before the fetch, so a `git_url` moved to a fork is followed in a
-checkout that was cloned from somewhere else. With
+checkout that was cloned from somewhere else, and `git submodule sync
+--recursive` runs before the submodule update, so a submodule whose URL
+in `.gitmodules` moved to a fork is fetched from the fork. With
 `update_source: false` an existing checkout is still left alone, but
 the stage fails when its `HEAD` is another commit and names both, so a
 run config that pins a commit never builds a different one. An
@@ -1382,17 +1652,20 @@ The run config above assembles all of that; the same steps by hand are
 in [docs/ursa-runbook.md](docs/ursa-runbook.md). For the everyday loop on
 an RDHPC machine, one personal run config says everything about a run:
 it `extends:` the shared template and adds your `root_dir`,
-`transfer_dir` and `selected_*` keys (gitignored as `config/*.local.yaml`).
+`transfer.git.dir` and `selected_*` keys (gitignored as `config/*.local.yaml`).
 `ops/assay-run.sh <run config>` is the bootstrap (`module reset`, `git
 pull`, then `run --watch`), and `ops/assay-transfer.sh <run config>`
-(`transfer --config-file` on the same file) sends the root's logs, records
-and report to the transfer repo.
+(`transfer --config-file` on the same file) sends the current graph run's
+logs, records and report to the transfer repo.
 `ops/assay` runs any harness command with uv's cache and Pythons in the
 checkout's `.uv/`, for the assay alone; see [ops/](ops/README.md). Reading a
 transfer on another machine (what the run did, why something failed, what
 changed since the last one) is written down as an Agent Skill, for people
 and coding agents alike:
-[.agents/skills/read-assay-transfer/](.agents/skills/read-assay-transfer/SKILL.md). The gcafs-anthro
+[.agents/skills/read-assay-transfer/](.agents/skills/read-assay-transfer/SKILL.md). How a
+weather-model run differs from its baseline (sizing, maps, causes, and a
+write-up) is a second one:
+[.agents/skills/analyze-wm-comparison/](.agents/skills/analyze-wm-comparison/SKILL.md). The gcafs-anthro
 configuration is the `gcafs-anthro` session of `config/ursa.yaml` (an
 overlay with the suite, a raised timeout cap, and one task on one bound
 core with the single-thread exports and `--mem=0`; its inputs' Ursa
@@ -1535,7 +1808,9 @@ directory per combination:
   jobs.yaml                    # slurm: the job ledger — every combination's job as
                                #   submitted (id, script, .out, deadline), who submitted,
                                #   and when a session evaluated them with what status
-  run.yaml                       # run manifest: session ULID; the application and
+  run.yaml                       # run manifest: session ULID; graph_run_id (the
+                                 #   graph run that started it, null when pytest
+                                 #   ran it directly); the application and
                                  #   its checkout's HEAD SHA (application_commit; null
                                  #   only when no checkout is configured — a configured
                                  #   root that is not a git checkout fails the session
@@ -1628,29 +1903,36 @@ smallest value above zero, empty when none —, `max`, `median`).
 
 ## Output upload
 
-A finished run's **whole output root** — `run.yaml`, the CSVs, every
+A finished session's **whole output root** — `run.yaml`, the CSVs, every
 combination directory with its NetCDF, `.out`, logs, plots, job script and
-`baseline.yaml` — can be copied to an output store under its run ULID:
+`baseline.yaml` — can be copied to an output store as one zip, and back by
+its session ULID (`run_id` in `run.yaml`):
 
 ```sh
 AWS_PROFILE=<profile> uv run ufs-chem-assay upload-output --output-root=<root> [--dry-run]
-AWS_PROFILE=<profile> uv run ufs-chem-assay download-output --ulid=<run_id> --dest=<dir> [--dry-run]
+AWS_PROFILE=<profile> uv run ufs-chem-assay download-output --ulid=<run_id> [--run=<graph run id>] --dest=<dir> [--dry-run]
 ```
 
 The store is `ASSAY_OUTPUT_STORE` (the run config's `outputs.store`), by
-default **`s3://ufs-chem/assay-output`** — the copy lives at
-`<store>/<run_id>/`, beside the `baselines/` prefix in the same bucket;
-`--store` overrides it per call, and a local directory works as a store too
-(no AWS needed). Uploading is one resumable `aws s3 sync`: re-running it
-transfers only what changed (a `baseline.yaml` written by a later publish,
-say) and never deletes anything, and nothing is refused — a run is the same
-run every time. `upload.yaml`, written into the root first and uploaded
-with it, records the run ULID, store, destination, when, by whom, and the
-file count and bytes. The download lands at `<dest>/<run_id>/` (`--dest` is
-required), refuses a ULID the store does not hold, and never deletes local
-files. `--dry-run` on either passes the wrapper's `--dryrun` through (a file
-count for a directory store); an S3 store is probed first so a node without
-network fails in seconds.
+default **`s3://ufs-chem/assay-output`**, beside the `baselines/` prefix in
+the same bucket; `--store` overrides it per call, and a local directory
+works as a store too (no AWS needed). A session `run` started (its
+`run.yaml` names a `graph_run_id`) goes to
+`<store>/runs/<graph run id>/sessions/[<toolchain>/][<application>/][<session>/]<run_id>.zip`,
+its root's own path under the run directory; one pytest ran directly goes
+to `<store>/sessions/<run_id>.zip`. Logs and NetCDF are deflated, plots
+stored as they are. Re-running the upload replaces the zip (a
+`baseline.yaml` written by a later publish goes in), and nothing is
+refused — a session is the same session every time. `upload.yaml`, written
+into the root first and zipped with it, records the session and graph run
+ULIDs, store, key, destination, when, by whom, and the file count and
+bytes. The download finds the zip — under `runs/<graph run id>/sessions/`
+with `--run`, else `sessions/`, else any `runs/*/sessions/`, refusing an id
+found twice — and unpacks it into `<dest>/<run_id>/` (`--dest` is
+required), refreshing files in place and never deleting local ones; a zip
+without `run.yaml`, or with a member outside the root, is refused.
+`--dry-run` on either names the zip and writes nothing; an S3 store is
+probed first so a node without network fails in seconds.
 
 `pytest --upload-output` (the run config's `harness.upload_output`, **false
 in every template**) does the upload as the last step of the session, after
@@ -1658,6 +1940,58 @@ the plots, so the copy is complete; with an S3 store the session refuses the
 flag at start when the bucket is unreachable, and a dry-run session uploads
 nothing. On Ursa that means the slurm runtime from a login node; a session
 inside an allocation uploads afterwards with the command above.
+
+## Cleaning a root: `ufs-chem-assay clean`
+
+Every `run` adds a directory, `runs/<graph run id>/`, and nothing else
+removes one (a weather-model run's is about 800 MB). `clean` removes old
+graph runs' directories, their test runs and driver sessions included,
+once the output store holds them:
+
+```bash
+# after each run's transfer (which sends the run zip to the store):
+ufs-chem-assay clean --config-file <run config> --keep 3 --apply
+```
+
+`--keep N` selects every graph run but the newest `N` (by graph run id),
+`--older-than AGE` (`14d`, `36h`) the runs started longer ago; with both,
+a run is selected only when both select it. Without `--apply` it only
+plans, and the plan logs the same lines the removal does (`would remove`
+for `removed`), one per path with its size, then the count and the space.
+
+A selected run stays, with one line saying why, when it is:
+
+- the current run (the one `<root_dir>/graph.json` names), or an earlier
+  run whose nodes a run that stays carries over;
+- live: a test run's ledger (`tests.yaml`) or a session's job ledger
+  (`jobs.yaml`) not evaluated yet, or one of their Slurm jobs still in
+  `squeue` (one call per cluster);
+- not in the store: no zip under `<store>/runs/<graph run id>/` carries
+  the digest of the run's current files, computed as `transfer` computes
+  it (never transferred, or changed since), or a session's zip
+  (`upload-output`) is not listed under the run there; or the store is
+  unreachable, or the listing fails, or the run's records do not read.
+
+The last kind is logged as a WARNING and makes the command exit 1, so a
+script notices evidence it was about to lose; a run kept because it is
+current or live does not, nor does one carried over by a run that stays
+for good (not selected, current or live): the store need not hold it,
+and is not asked. The store is `outputs.store` (`ASSAY_OUTPUT_STORE`),
+asked only when `transfer.s3.enabled` is true; otherwise, or to remove runs
+the store does not hold, pass `--unmirrored`.
+
+`clean` never removes `root.yaml`, the root `graph.json`, any tests
+root's `benchmarks.csv`, checkouts, build trees or anything outside the
+root, and never deletes anything in the store. One option removes more,
+only when given: `--working-state checkout|build` (repeatable) removes the
+checkouts (with their `deps/`) or build trees of the selected
+applications, toolchains and builds, narrowed by `--application`,
+`--toolchain` and `--build`; it is refused while the current graph has a
+running or unstarted node, any run is live, or a run's ledger cannot be
+read (its liveness unknown), and for a checkout that is or holds the
+root's own state (`root.yaml`, `graph.json`, `runs/` or a tests root),
+whatever path to the root names it. The next `run` clones and builds
+again.
 
 ## Benchmarks
 
@@ -1703,8 +2037,10 @@ mount's `flock` option). Review the diff and commit it, as with baseline
 ULIDs and input digests.
 
 An application's own test runs are benchmarked as whole runs: every
-evaluated run appends one row to `<root_dir>/tests/<application>/benchmarks.csv`
-(a `TestBenchmarkRow`: the run's id, `application`, `toolchain`,
+evaluated run appends one row to `<root_dir>/tests/<application>/benchmarks.csv`,
+and the same row to its own directory's `benchmark.csv`
+(a `TestBenchmarkRow`: the run's id, `graph_run_id` (the graph run that
+started it), `application`, `toolchain`,
 `build` (the build variant; empty for an application without `builds:`),
 `platform`, `runtime`, `modulefile`, `build_type`, `cmake_args`,
 `application_commit`, the harness's identity, the Slurm job and its
@@ -1719,13 +2055,15 @@ no junit report at hand:
 `ufs-chem-assay record-benchmarks --tests-root=<root_dir>/tests/<application>`
 appends those rows to the committed per-application file,
 `src/tests/config/<application>/tests-benchmarks.csv`, skipping runs
-already there; `record-benchmarks --transfer <payload>` does it for every
-tests root of one transfer `transfer` wrote (its `.zip`, read in place, or
-the directory it unzips to) ([ops/](ops/README.md)). A tests root's file from before a column was added (`build`, then `failed_tests`) still
+already there; `record-benchmarks --transfer <payload>` appends the row
+of every evaluated test run one transfer holds (each test run's own
+`benchmark.csv`, never a tests root's whole history, so a payload offers
+no other run's rows), from the `.zip` `transfer` wrote, read in place, or
+the directory it unzips to ([ops/](ops/README.md)). A tests root's file from before a column was added (`build`, then `failed_tests`, then `graph_run_id`) still
 reads (the cells empty); the next evaluation there rewrites it with the
 current header, its rows kept, and says so. A row recorded from such a
 file has no names: they are not read back out of the junit reports. A regression shows in the whole-run numbers; the run's
-junit report in the tests root has the individual tests.
+junit report in its directory has the individual tests.
 
 ## Environment variables
 
@@ -1752,7 +2090,7 @@ Harness-wide:
 | `ASSAY_SBATCH_ARGS`             | slurm runtime: sbatch options per driver job (`-A … -q … -p … -N 1 -n 1 -c …`) | empty |
 | `ASSAY_SRUN_ARGS`               | slurm runtime: options of the `srun` that launches the driver inside each job (the run config renders `--ntasks=<slurm.ntasks> <slurm.srun_args>`) | `--ntasks=1` |
 | `ASSAY_SLURM_QUEUE_WAIT_S`      | slurm runtime: seconds a driver job may wait in the queue before the harness cancels it (the run config's `slurm.queue_wait_s`) | `3600` |
-| `ASSAY_SLURM_POLL_S`            | slurm runtime: seconds between `squeue` polls while a driver job is queued or running (the run config's `slurm.poll_s`) | `30` |
+| `ASSAY_SLURM_POLL_S`            | slurm runtime: seconds between `squeue` polls while a driver job is queued or running (the run config's `slurm.poll_s`) | `15` |
 | `ASSAY_JOB_ENV`                 | slurm runtime: `NAME=VALUE` pairs exported inside each driver job; each name a shell variable name; values are written as given, so `$VAR` expands in the job | empty |
 | `ASSAY_RUN_TIMEOUT_S`           | caps the suite `timeout_s` when smaller        | `300`                            |
 | `ASSAY_LOG_LEVEL`               | runner log level (`DEBUG`, `INFO`, ...)        | `INFO`                           |
@@ -1760,7 +2098,7 @@ Harness-wide:
 | `ASSAY_BASELINE_ROOT_DIR`       | baselines live at `<root>/<ulid>/`; absent ones are synced there from the store at session start (and by `fetch`); unset means read-only from the cwd, nothing is synced. An entry pinning the all-zero placeholder ULID is "not published yet": never synced, the comparison test skips, `publish-baselines` fills it in | unset → current working directory |
 | `ASSAY_ENABLE_BASELINE_COMPARISONS` | global switch; `false` skips comparison tests | `true`                          |
 | `ASSAY_BASELINE_STORE`          | where `publish-baselines` writes `<store>/<ulid>/` (append-only): an `s3://bucket/prefix` (never a bucket root) or a local directory | `s3://ufs-chem/baselines` |
-| `ASSAY_OUTPUT_STORE`            | where `upload-output` / `--upload-output` copy a run's whole output root as `<store>/<run_id>/` (resumable): an `s3://bucket/prefix` or a local directory | `s3://ufs-chem/assay-output` |
+| `ASSAY_OUTPUT_STORE`            | where `upload-output` / `--upload-output` put a session's whole output root as one zip, `runs/<graph run id>/sessions/…/<run_id>.zip` or `sessions/<run_id>.zip`, where `transfer` (with `transfer.s3.enabled`) puts the run zip, `runs/<graph run id>/<name>.<digest>.zip`, and where `fetch-transfer` finds it: an `s3://bucket/prefix` or a local directory | `s3://ufs-chem/assay-output` |
 | `ASSAY_BASELINE_ATOL`           | absolute data tolerance over every comparison's own `atol` (`--baseline-atol` wins) | unset → the entries' values |
 | `ASSAY_BASELINE_RTOL`           | relative data tolerance (× \|baseline\|) over every comparison's own `rtol` (`--baseline-rtol` wins) | unset → the entries' values |
 | `ASSAY_INPUT_SEARCH_PATH`       | colon-separated dirs `fetch` searches recursively, by basename, to link source-less (`url: null`) inputs into the data directory | unset → absent ones fail |

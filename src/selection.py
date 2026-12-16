@@ -14,7 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, InstanceOf
+from pydantic import BaseModel, ConfigDict, Field, InstanceOf
 
 from applications.base import Application, ApplicationSettings
 from applications.registry import (
@@ -24,17 +24,32 @@ from applications.registry import (
     peek_application,
 )
 from logs import get_logger
+from models.base import StrictModel
 from models.suite_config import SuiteConfig
 from resolution import select_suites
 from settings import Settings
 
-logger = get_logger("selection")
 
-# Always the final --suite-config search root, so checked-in suites stay
-# selectable and the bare default needs no configuration: the whole config
-# tree, <application>/<configuration>/*-suite.yaml beside the configuration
-# files (discovery is by the -suite.yaml rule).
-BUILTIN_CONFIG_DIR = Path(__file__).resolve().parent / "tests" / "config"
+class SelectionConventions(StrictModel):
+    """Where suites are found."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    builtin_config_dir: Path = Field(
+        Path(__file__).resolve().parent / "tests" / "config",
+        description=(
+            "Always the final --suite-config search root, so checked-in suites stay "
+            "selectable and the bare default needs no configuration: the whole config "
+            "tree, <application>/<configuration>/*-suite.yaml beside the configuration"
+            " files (discovery is by the -suite.yaml rule)."
+        ),
+    )
+
+
+SELECTION_CONVENTIONS = SelectionConventions()
+
+
+logger = get_logger("selection")
 
 
 class ResolvedSuites(BaseModel):
@@ -105,7 +120,8 @@ def resolve_suites(settings: Settings, suite_option: str | None) -> ResolvedSuit
             f"(applications with a driver suite: {driver_application_names()})"
         )
     suite_paths = select_suites(
-        option, [*settings.suite_config_search_path, BUILTIN_CONFIG_DIR]
+        option,
+        [*settings.suite_config_search_path, SELECTION_CONVENTIONS.builtin_config_dir],
     )
     app, suite_paths = _resolve_application(settings, suite_paths)
     app_settings = app.settings_model()

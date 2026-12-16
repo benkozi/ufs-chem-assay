@@ -13,19 +13,14 @@ from applications.base import Application, NoDriverSuite, Stage
 from applications.catchem.cli import CatchemRunSection
 from applications.catchem.settings import CatchemSettings
 from applications.registry import get_application
-from cli.run_config import HARNESS_ROOT, RunConfig
-from cli.stages import (
-    BUILD_OK_MARKER,
-    HARNESS_VENV_OFF,
-    render_build_finish,
-    render_stage,
-)
+from cli.run_config import IDENTITY_CONVENTIONS, RunConfig
+from cli.stages import STAGE_CONVENTIONS, render_build_finish, render_stage
 from platforms import Runtime
 from tests.ufs_chem_assay.run_configs import load_run_config, run_config_file
 
 # The first body line of a build or test stage script: after the shebang, strict
 # mode, the banner and the lines that leave the harness venv.
-_BODY = 3 + len(HARNESS_VENV_OFF)
+_BODY = 3 + len(STAGE_CONVENTIONS.harness_venv_off)
 
 _ROOT = Path("/scratch/ursa-run")
 _CLONE = _ROOT / "CATChem"
@@ -178,7 +173,7 @@ def test_login_build_configures_gates_on_system_kokkos_and_builds(
     assert lines[_BODY] == "echo 'build node: login'"
     load = lines.index("module load ufs_ursa.oneapi")
     assert lines[load - 2 : load] == [
-        f"module use {HARNESS_ROOT}/modulefiles",
+        f"module use {IDENTITY_CONVENTIONS.harness_root}/modulefiles",
         "module use /envs/stack/modules/Core",
     ]
     configure = lines.index(
@@ -253,7 +248,7 @@ def test_a_compute_build_is_the_whole_build(app: Application, tmp_path: Path) ->
         f"cmake --build {_CLONE}/build --target all --parallel 8",
     ]
     assert "echo 'build node: compute'" in job
-    assert job[-1] == f"touch {_CLONE}/build/{BUILD_OK_MARKER}"
+    assert job[-1] == f"touch {_CLONE}/build/{STAGE_CONVENTIONS.build_ok_marker}"
     assert not any(line.startswith("srun ") for line in job)
     assert render_build_finish(config, app) is None
 
@@ -324,7 +319,7 @@ def test_test_stage_is_one_single_rank_ctest_job(
     assert script.name == "test-catchem"
     assert script.text.splitlines()[-1] == (
         f"uv run --no-sync ufs-chem-assay submit-tests --root-dir {_ROOT} "
-        "--application catchem"
+        "--application catchem --run-id RUN1"
     )
     job = script.attachments[".sbatch"].splitlines()
     assert "#SBATCH --job-name=ufs-chem-assay-tests-catchem" in job
@@ -333,7 +328,9 @@ def test_test_stage_is_one_single_rank_ctest_job(
     assert "#SBATCH -c 8" in job  # its OpenMP Kokkos tests
     assert (
         "ctest --test-dir build --output-on-failure --output-junit "
-        f'{_ROOT}/tests/catchem/tests-"$SLURM_JOB_ID".xml || status=$?'
+        f"{_ROOT}/runs/RUN1/tests/catchem/"
+        '"${ASSAY_TEST_RUN_ID:?set by submit-tests}"/tests-"$SLURM_JOB_ID".xml '
+        "|| status=$?"
     ) in job
     assert "module load ufs_ursa.oneapi" in job
 

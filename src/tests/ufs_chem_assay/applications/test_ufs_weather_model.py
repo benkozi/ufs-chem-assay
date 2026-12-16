@@ -10,7 +10,9 @@ from pydantic import ValidationError
 
 from applications.base import Stage
 from applications.registry import get_application
+from cli.layout import RunLayout
 from platforms import Runtime
+from tests.ufs_chem_assay.run_configs import load_run_config, write_effective
 
 SAMPLE_RT_CONF = """\
 # Sample rt.conf excerpt
@@ -173,6 +175,71 @@ def test_source_stage_renders_submodule_checks_and_fetch_deps(tmp_path: Path) ->
     assert "fetch_deps.sh" not in no_fetch_text
 
 
+def _source_text(tmp_path: Path, **fields: object) -> str:
+    from applications.ufs_weather_model.cli import (
+        UfsWeatherModelRunSection,
+        stage_lines,
+    )
+    from tests.ufs_chem_assay.run_configs import load_run_config, run_config_file
+
+    config = load_run_config(
+        run_config_file(tmp_path, template="local.yaml", root_dir=tmp_path)
+    )
+    section = UfsWeatherModelRunSection.model_validate(
+        {
+            "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+            "ref": "develop",
+            "fetch_deps": True,
+            **fields,
+        }
+    )
+    checkout = tmp_path / "ufs-weather-model"
+    return "\n".join(stage_lines(Stage.SOURCE, config, section, checkout))
+
+
+def test_required_submodules_default_to_cece_and_catchem() -> None:
+    from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+
+    section = UfsWeatherModelRunSection(
+        git_url="https://github.com/benkozi/ufs-weather-model.git", ref="develop"
+    )
+    assert section.required_submodules == [Path("CECE"), Path("CATChem")]
+
+
+def test_only_the_required_submodules_are_checked_and_fetched(
+    tmp_path: Path,
+) -> None:
+    # Upstream develop with CATChem develop and no CECE.
+    text = _source_text(tmp_path, required_submodules=["CATChem"])
+    assert "CATChem/CMakeLists.txt" in text
+    assert "util/fetch_deps.sh" in text
+    assert "CECE" not in text
+    assert "scripts/fetch_deps.sh" not in text
+    # A submodule the harness has no fetch script for is checked only.
+    other = _source_text(tmp_path, required_submodules=["CATChem", "extern/x"])
+    assert "extern/x/CMakeLists.txt" in other
+    assert "extern/x submodule not initialized" in other
+    # None at all: the checkout's own files only.
+    bare = _source_text(tmp_path, required_submodules=[])
+    assert "CMakeLists.txt" not in bare
+    assert "fetch_deps.sh" not in bare
+    assert "tests/rt.sh" in bare
+
+
+@pytest.mark.parametrize("path", ["/abs/CECE", "../CECE", "CECE/../..", "", "."])
+def test_a_required_submodule_must_stay_inside_the_checkout(path: str) -> None:
+    from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+
+    with pytest.raises(ValidationError, match="required_submodules"):
+        UfsWeatherModelRunSection.model_validate(
+            {
+                "git_url": "https://github.com/benkozi/ufs-weather-model.git",
+                "ref": "develop",
+                "required_submodules": [path],
+            }
+        )
+
+
 def test_test_plan_is_self_scheduled() -> None:
     app = get_application("ufs-weather-model")
     section = app.run_section_model.model_validate(
@@ -223,7 +290,6 @@ def _wm_run_config(tmp_path: Path, **wm_overrides: object) -> Path:
 def test_self_scheduled_test_stage_renders_local_rt_sh_under_slurm(
     tmp_path: Path,
 ) -> None:
-    from cli.run_config import RunConfig
     from cli.selectors import toolchain_configs
     from cli.stages import render_stage
 
@@ -236,7 +302,7 @@ def test_self_scheduled_test_stage_renders_local_rt_sh_under_slurm(
         test_vars={"THRD": "2"},
         rundir_root=str(tmp_path / "rundirs"),
     )
-    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    config = load_run_config(cfg_path)
     (oneapi,) = toolchain_configs(config, ["oneapi"])
     app = get_application("ufs-weather-model")
 
@@ -258,17 +324,35 @@ def test_self_scheduled_test_stage_renders_local_rt_sh_under_slurm(
     rm_idx = next(
         i
         for i, line in enumerate(lines)
-        if line.startswith("rm -f ")
-        and "wm-rundir.txt" in line
-        and "tests/run_dir" in line
+        if line.startswith("rm -f ") and line.endswith("tests/run_dir")
     )
     rt_idx = next(i for i, line in enumerate(lines) if "./rt.sh" in line)
     assert rm_idx < rt_idx
+    # Every file of the run is in the test run's own directory: rt.conf and
+    # wm-run-env.yaml from prepare-wm-rt (told which run), rt.sh's output and
+    # the RUNDIR_ROOT record.
+    (prepare,) = [line for line in lines if "prepare-wm-rt " in line]
+    assert prepare.endswith('--test-run-id "$TEST_RUN_ID"')
+    assert ' -l "$TEST_RUN_DIR"/rt.conf ' in lines[rt_idx]
+    assert any(
+        line.endswith('> "$TEST_RUN_DIR"/wm-rundir.txt 2>/dev/null || true')
+        for line in lines
+    )
+    assert not any("/tests/ufs-weather-model" in line for line in lines)
+    # The test run starts before rt.sh (begin-tests: its directory under the
+    # graph run), rt.sh's output is teed there, and evaluate-tests names it.
+    begin = next(i for i, line in enumerate(lines) if "begin-tests " in line)
+    assert lines[begin].startswith('TEST_RUN_DIR="$(uv run --no-sync ufs-chem-assay ')
+    assert begin < rt_idx
+    assert lines[rt_idx].endswith('| tee -a "$TEST_RUN_DIR"/tests.out || status=$?')
+    assert any(
+        "evaluate-tests " in line and '--test-run-id "$TEST_RUN_ID"' in line
+        for line in lines[rt_idx:]
+    )
 
 
 def test_prepare_wm_rt_subcommand_writes_rt_conf_and_wrappers(tmp_path: Path) -> None:
     from cli.main import main
-    from cli.run_config import RunConfig
 
     cfg_path = _wm_run_config(
         tmp_path,
@@ -279,30 +363,32 @@ def test_prepare_wm_rt_subcommand_writes_rt_conf_and_wrappers(tmp_path: Path) ->
             }
         },
     )
-    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
-    scripts_dir = tmp_path / "scripts"
-    scripts_dir.mkdir(parents=True, exist_ok=True)
-    config.to_yaml(scripts_dir / "run-config.yaml")
+    config = load_run_config(cfg_path)
+    write_effective(tmp_path, config)
 
     checkout = tmp_path / "oneapi" / "ufs-weather-model"
     (checkout / "tests" / "tests").mkdir(parents=True)
     (checkout / "tests" / "rt.conf").write_text(SAMPLE_RT_CONF)
 
-    rc = main(
-        [
-            "prepare-wm-rt",
-            "--root-dir",
-            str(tmp_path),
-            "--application",
-            "ufs-weather-model",
-            "--toolchain",
-            "oneapi",
-            "--build",
-            "threaded",
-        ]
+    args = [
+        "prepare-wm-rt",
+        "--root-dir",
+        str(tmp_path),
+        "--application",
+        "ufs-weather-model",
+        "--toolchain",
+        "oneapi",
+        "--build",
+        "threaded",
+    ]
+    # Without a test run named, nor one on the lane's test node: refused.
+    assert main(args) == 1
+    assert main([*args, "--test-run-id=01JPREPARED"]) == 0
+    # The files are the test run's, in its directory under the graph run.
+    tests_root = RunLayout(root_dir=tmp_path, run_id="RUN1").test_run_dir(
+        "oneapi", "ufs-weather-model", "threaded", "01JPREPARED"
     )
-    assert rc == 0
-    tests_root = tmp_path / "oneapi" / "tests" / "ufs-weather-model" / "threaded"
+    assert not (tmp_path / "oneapi" / "tests").exists()
     rt_conf = (tests_root / "rt.conf").read_text()
     assert "COMPILE | catchem | oneapi |" in rt_conf
     assert "-DOPENMP=ON" in rt_conf
@@ -317,7 +403,6 @@ def test_graph_marks_self_scheduled_test_local_and_chains_variants(
     tmp_path: Path,
 ) -> None:
     from cli.graph import NodeKind, build_task_graph
-    from cli.run_config import RunConfig
     from cli.selectors import toolchain_configs
 
     cfg_path = _wm_run_config(
@@ -330,7 +415,7 @@ def test_graph_marks_self_scheduled_test_local_and_chains_variants(
             },
         },
     )
-    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    config = load_run_config(cfg_path)
     builds = toolchain_configs(config, ["oneapi"])
     app = get_application("ufs-weather-model")
 
@@ -362,7 +447,6 @@ def test_graph_marks_self_scheduled_test_local_and_chains_variants(
 
 def test_baseline_and_keep_rundir_flags_validate_and_render(tmp_path: Path) -> None:
     from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
-    from cli.run_config import RunConfig
     from cli.selectors import toolchain_configs
     from cli.stages import render_stage
 
@@ -396,9 +480,8 @@ def test_baseline_and_keep_rundir_flags_validate_and_render(tmp_path: Path) -> N
     app = get_application("ufs-weather-model")
 
     # -c (create_baseline) with -k (keep_rundir)
-    cfg_c = RunConfig.from_yaml(
-        _wm_run_config(tmp_path, create_baseline=True, keep_rundir=True),
-        resolve_application=get_application,
+    cfg_c = load_run_config(
+        _wm_run_config(tmp_path, create_baseline=True, keep_rundir=True)
     )
     (tc_c,) = toolchain_configs(cfg_c, ["oneapi"])
     text_c = render_stage(Stage.TEST, tc_c, app).text
@@ -407,9 +490,8 @@ def test_baseline_and_keep_rundir_flags_validate_and_render(tmp_path: Path) -> N
     assert " -m" not in text_c
 
     # -m (compare_new_baseline) with keep_rundir=False
-    cfg_m = RunConfig.from_yaml(
-        _wm_run_config(tmp_path, compare_new_baseline=True, keep_rundir=False),
-        resolve_application=get_application,
+    cfg_m = load_run_config(
+        _wm_run_config(tmp_path, compare_new_baseline=True, keep_rundir=False)
     )
     (tc_m,) = toolchain_configs(cfg_m, ["oneapi"])
     text_m = render_stage(Stage.TEST, tc_m, app).text
@@ -437,14 +519,13 @@ def test_self_scheduled_test_stage_trap_quotes_paths_with_spaces(
 ) -> None:
     import subprocess
 
-    from cli.run_config import RunConfig
     from cli.selectors import toolchain_configs
     from cli.stages import render_stage
 
     run_root = tmp_path / "run root"
     run_root.mkdir()
     cfg_path = _wm_run_config(run_root)
-    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
+    config = load_run_config(cfg_path)
     (oneapi,) = toolchain_configs(config, ["oneapi"])
     app = get_application("ufs-weather-model")
 
@@ -477,7 +558,6 @@ def test_prepare_wm_rt_rejects_unrecognized_toolchain_compiler(
     import yaml
 
     from cli.main import main
-    from cli.run_config import RunConfig
 
     data: dict[str, object] = {
         "platform": "ursa",
@@ -495,9 +575,8 @@ def test_prepare_wm_rt_rejects_unrecognized_toolchain_compiler(
     }
     cfg_path = tmp_path / "wm-custom-tc.yaml"
     cfg_path.write_text(yaml.safe_dump(data, sort_keys=False))
-    config = RunConfig.from_yaml(cfg_path, resolve_application=get_application)
-    (tmp_path / "scripts").mkdir(parents=True, exist_ok=True)
-    config.to_yaml(tmp_path / "scripts" / "run-config.yaml")
+    config = load_run_config(cfg_path)
+    write_effective(tmp_path, config)
 
     checkout = tmp_path / "oneapi-dev" / "ufs-weather-model"
     (checkout / "tests" / "tests").mkdir(parents=True)
@@ -517,3 +596,156 @@ def test_prepare_wm_rt_rejects_unrecognized_toolchain_compiler(
         )
     assert rc == 1
     assert "applications.ufs-weather-model.compiler" in caplog.text
+
+
+# ── the adapter's refusals and rarely taken branches ─────────────────────────
+
+
+def test_a_target_name_that_is_not_a_test_name_is_refused() -> None:
+    from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
+
+    with pytest.raises(ValidationError, match="not a valid WM test target name"):
+        UfsWeatherModelRunSection(
+            git_url="https://github.com/benkozi/ufs-weather-model.git",
+            ref="feature/cece-nuopc",
+            targets=["../escape"],
+        )
+
+
+def test_only_the_source_stage_is_the_adapters(tmp_path: Path) -> None:
+    from applications.ufs_weather_model.cli import (
+        UfsWeatherModelRunSection,
+        stage_lines,
+    )
+
+    section = UfsWeatherModelRunSection(
+        git_url="https://github.com/benkozi/ufs-weather-model.git",
+        ref="feature/cece-nuopc",
+    )
+    with pytest.raises(ValueError, match="the build stage is not the adapter's"):
+        stage_lines(Stage.BUILD, None, section, tmp_path)  # type: ignore[arg-type]
+
+
+def test_compile_only_passes_o_to_rt_sh(tmp_path: Path) -> None:
+    from cli.selectors import toolchain_configs
+    from cli.stages import render_stage
+
+    cfg_path = _wm_run_config(tmp_path, compile_only=True)
+    config = load_run_config(cfg_path)
+    (oneapi,) = toolchain_configs(config, ["oneapi"])
+    script = render_stage(Stage.TEST, oneapi, get_application("ufs-weather-model"))
+    (rt_line,) = [line for line in script.text.splitlines() if "./rt.sh" in line]
+    assert " -o" in rt_line
+
+
+def test_short_rt_conf_lines_are_kept_as_they_are() -> None:
+    from applications.ufs_weather_model.rt_conf import (
+        _append_compile_args,
+        _rewrite_run_name,
+    )
+
+    # Too few fields to know where the flags or the name are: untouched.
+    assert _append_compile_args("COMPILE | x | oneapi", ["-DA=1"]) == (
+        "COMPILE | x | oneapi"
+    )
+    assert _rewrite_run_name("RUN | x", "__assay_default_x") == "RUN | x"
+
+
+def test_applications_without_their_own_test_stage_render_no_self_scheduled_lines(
+    tmp_path: Path,
+) -> None:
+    from cli.run_config import RunConfig
+    from tests.ufs_chem_assay.run_configs import run_config_file
+
+    config = RunConfig.from_yaml(
+        run_config_file(tmp_path), resolve_application=get_application
+    )
+    app = get_application("cece")
+    lines = app.self_scheduled_test_lines(
+        config,
+        config.applications["cece"],
+        run_dir='"$TEST_RUN_DIR"',
+        out='"$TEST_RUN_DIR"/tests.out',
+        selection="--application cece",
+        test_run='--test-run-id "$TEST_RUN_ID"',
+        account=None,
+        harness_command=lambda args: [args],
+    )
+    assert lines == []
+
+
+# ── prepare-wm-rt's refusals ─────────────────────────────────────────────────
+
+
+def _prepared_root(tmp_path: Path, **wm_overrides: object) -> Path:
+    """A root whose effective config is a ufs-weather-model run, with the
+    checkout's tests/rt.conf in place."""
+    from cli.run_config import RunConfig
+
+    config = RunConfig.from_yaml(
+        _wm_run_config(tmp_path, **wm_overrides), resolve_application=get_application
+    )
+    write_effective(tmp_path, config)
+    checkout = tmp_path / "oneapi" / "ufs-weather-model"
+    (checkout / "tests" / "tests").mkdir(parents=True)
+    (checkout / "tests" / "rt.conf").write_text(SAMPLE_RT_CONF)
+    return checkout
+
+
+def _prepare(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, app: str, *extra: str
+) -> int:
+    from cli.main import main
+
+    with caplog.at_level("ERROR"):
+        return main(
+            [
+                "prepare-wm-rt",
+                "--root-dir",
+                str(tmp_path),
+                "--application",
+                app,
+                "--toolchain",
+                "oneapi",
+                *extra,
+            ]
+        )
+
+
+def test_prepare_wm_rt_needs_a_run_in_the_root(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert _prepare(tmp_path, caplog, "ufs-weather-model") == 1
+    assert "graph.json does not exist" in caplog.text
+
+
+def test_prepare_wm_rt_refuses_another_application(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from cli.run_config import RunConfig
+    from tests.ufs_chem_assay.run_configs import run_config_file
+
+    config = RunConfig.from_yaml(
+        run_config_file(tmp_path, "gaea-c7.yaml", root_dir=tmp_path),
+        resolve_application=get_application,
+    )
+    write_effective(tmp_path, config)
+    assert _prepare(tmp_path, caplog, "catchem", "--build", "compute") == 1
+    assert "catchem is not a ufs-weather-model application" in caplog.text
+
+
+def test_prepare_wm_rt_needs_the_checkouts_rt_conf(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    checkout = _prepared_root(tmp_path)
+    (checkout / "tests" / "rt.conf").unlink()
+    assert _prepare(tmp_path, caplog, "ufs-weather-model") == 1
+    assert f"{checkout / 'tests' / 'rt.conf'} not found" in caplog.text
+
+
+def test_prepare_wm_rt_reports_a_target_rt_conf_lacks(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _prepared_root(tmp_path, targets=["not_a_real_test"])
+    assert _prepare(tmp_path, caplog, "ufs-weather-model") == 1
+    assert "not_a_real_test" in caplog.text

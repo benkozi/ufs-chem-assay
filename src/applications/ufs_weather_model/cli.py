@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable
 from enum import StrEnum, unique
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
@@ -21,6 +21,7 @@ from applications.base import (
 )
 from cli.stages import fetch_deps_lines, q, source_lines
 from models.base import StrictModel
+from models.suite_config import BiasColorScale
 from platforms import Runtime
 
 
@@ -63,6 +64,91 @@ class WmCliConventions(StrictModel):
 WM_CLI_CONVENTIONS = WmCliConventions()
 
 
+class WmComparisonSection(StrictModel):
+    """`applications.ufs-weather-model.comparison`: the harness's own
+    comparison of a kept rt.sh run directory against the baseline directory
+    rt.sh used, reported beside rt.sh's verdict and never changing it."""
+
+    enabled: bool = Field(
+        default=True,
+        description="Compare when rt.sh kept its run directories (keep_rundir) and compared (not skip_baseline)",
+    )
+    atol: float = Field(
+        default=0.0,
+        ge=0,
+        description="Absolute tolerance of the within_tolerance answer reported beside the exact verdict",
+    )
+    rtol: float = Field(
+        default=0.0,
+        ge=0,
+        description="Relative tolerance (x |baseline|) of the within_tolerance answer",
+    )
+    baseline_dir: Path | None = Field(
+        default=None,
+        description=(
+            "A baseline root to compare against instead of rt.sh's RTPWD, laid out "
+            "like it (<baseline_dir>/<CNTL_DIR>_<compiler>/); `~` is expanded. "
+            "Kind `override`; rt.sh's own directory is still recorded"
+        ),
+    )
+    against_staged_when_creating: bool = Field(
+        default=False,
+        description=(
+            "With create_baseline (-c), where rt.sh compares nothing, compare "
+            "against the staged baseline rt.sh's log names"
+        ),
+    )
+    report_top_variables: int = Field(
+        default=5, ge=1, description="Variables per differing file that `report` prints"
+    )
+    plot: Literal["off", "differing"] = Field(
+        default="off",
+        description="differing: a bias plot per differing variable over the plot threshold",
+    )
+    plot_atol: float = Field(
+        default=0.0,
+        ge=0,
+        description="Plot when max_abs_diff > plot_atol + plot_rtol * baseline_abs_max",
+    )
+    plot_rtol: float = Field(
+        default=0.0, ge=0, description="The relative part of the plot threshold"
+    )
+    plot_scale: BiasColorScale = Field(
+        default=BiasColorScale.symlog,
+        description=(
+            "Bias-map color scale: symlog (the default; differences down to "
+            "max |diff| / 10**plot_decades stay visible beside a few hotspot "
+            "cells) or linear (symmetric at the exact max |diff|)"
+        ),
+    )
+    plot_decades: int = Field(
+        default=4,
+        ge=1,
+        description="symlog: the linear core is max |diff| / 10**plot_decades",
+    )
+    plot_max_variables: int = Field(
+        default=20,
+        ge=1,
+        description="Plots per member at most, the largest max_abs_diff first",
+    )
+
+    @field_validator("baseline_dir", mode="before")
+    @classmethod
+    def _expand_home(cls, value: object) -> object:
+        if isinstance(value, str | Path):
+            return Path(value).expanduser()
+        return value
+
+    @model_validator(mode="after")
+    def _override_or_staged(self) -> Self:
+        if self.baseline_dir is not None and self.against_staged_when_creating:
+            raise ValueError(
+                "comparison: baseline_dir and against_staged_when_creating together "
+                "are a mistake (the override wins); choose one"
+            )
+        return self
+
+
 class UfsWeatherModelRunSection(ApplicationRunSection):
     """Run-config section for `applications.ufs-weather-model`."""
 
@@ -70,8 +156,22 @@ class UfsWeatherModelRunSection(ApplicationRunSection):
         default=False,
         description=(
             "true: the source stage runs CECE/scripts/fetch_deps.sh and "
-            "CATChem/util/fetch_deps.sh on the login node so rt.sh's offline "
-            "compute-node compile succeeds against spack-stack 2.1.1"
+            "CATChem/util/fetch_deps.sh (of those in required_submodules) on "
+            "the login node so rt.sh's offline compute-node compile succeeds "
+            "against spack-stack 2.1.1"
+        ),
+    )
+    required_submodules: list[Path] = Field(
+        default_factory=lambda: [
+            WM_CLI_CONVENTIONS.cece_submodule,
+            WM_CLI_CONVENTIONS.catchem_submodule,
+        ],
+        description=(
+            "Checkout-relative paths of the git submodules the source stage "
+            "requires (each must hold a CMakeLists.txt); fetch_deps runs CECE's "
+            "and CATChem's fetch scripts only when they are listed. [] requires "
+            "none, e.g. for upstream develop with CATChem and without CECE: "
+            "[CATChem]"
         ),
     )
     targets: list[str] = Field(
@@ -152,6 +252,10 @@ class UfsWeatherModelRunSection(ApplicationRunSection):
         default_factory=list,
         description="Additional verbatim CLI flags forwarded to tests/rt.sh (e.g. ['-v'])",
     )
+    comparison: WmComparisonSection = Field(
+        default_factory=WmComparisonSection,
+        description="The harness's comparison of kept run directories against rt.sh's baseline directory",
+    )
     rundir_root: Path | None = Field(
         default=None,
         description=(
@@ -160,6 +264,17 @@ class UfsWeatherModelRunSection(ApplicationRunSection):
             "rt.sh use its platform default (PTMP/USER/FV3_RT/rt_<pid>)"
         ),
     )
+
+    @field_validator("required_submodules")
+    @classmethod
+    def _inside_the_checkout(cls, paths: list[Path]) -> list[Path]:
+        for path in paths:
+            if path.is_absolute() or not path.parts or ".." in path.parts:
+                raise ValueError(
+                    f"{str(path)!r} is not a path inside the checkout: give it "
+                    "relative to the checkout, without `..`"
+                )
+        return paths
 
     @field_validator("targets")
     @classmethod
@@ -226,7 +341,8 @@ def stage_lines(
     checkout: Path,
 ) -> list[str]:
     """Shell lines for `Stage.SOURCE` (recursive clone/update, submodule
-    verification, and optional CECE/CATChem `fetch_deps.sh`)."""
+    verification of required_submodules, and their optional CECE/CATChem
+    `fetch_deps.sh`)."""
     _ = config
     wm = _as_wm(section)
     if stage is not Stage.SOURCE:
@@ -234,13 +350,13 @@ def stage_lines(
     extra_checks = [
         *_required_file_check(checkout / "tests" / "rt.sh", "UFS WM rt.sh script"),
         *_required_file_check(checkout / "tests" / "rt.conf", "UFS WM rt.conf"),
-        *_required_file_check(
-            checkout / WM_CLI_CONVENTIONS.cece_submodule / "CMakeLists.txt",
-            "CECE submodule not initialized",
-        ),
-        *_required_file_check(
-            checkout / WM_CLI_CONVENTIONS.catchem_submodule / "CMakeLists.txt",
-            "CATChem submodule not initialized",
+        *(
+            line
+            for submodule in wm.required_submodules
+            for line in _required_file_check(
+                checkout / submodule / "CMakeLists.txt",
+                f"{submodule} submodule not initialized",
+            )
         ),
         f"git -C {q(checkout)} submodule status",
     ]
@@ -248,18 +364,14 @@ def stage_lines(
         checkout, wm, recurse_submodules=True, extra_checks=extra_checks
     )
     if wm.fetch_deps:
-        lines.extend(
-            fetch_deps_lines(
-                checkout / WM_CLI_CONVENTIONS.cece_submodule,
-                WM_CLI_CONVENTIONS.cece_fetch_script,
-            )
-        )
-        lines.extend(
-            fetch_deps_lines(
-                checkout / WM_CLI_CONVENTIONS.catchem_submodule,
-                WM_CLI_CONVENTIONS.catchem_fetch_script,
-            )
-        )
+        # The fetch scripts the harness knows, for the submodules required.
+        scripts = {
+            WM_CLI_CONVENTIONS.cece_submodule: WM_CLI_CONVENTIONS.cece_fetch_script,
+            WM_CLI_CONVENTIONS.catchem_submodule: WM_CLI_CONVENTIONS.catchem_fetch_script,
+        }
+        for submodule in wm.required_submodules:
+            if submodule in scripts:
+                lines.extend(fetch_deps_lines(checkout / submodule, scripts[submodule]))
     return lines
 
 
@@ -278,17 +390,21 @@ def self_scheduled_test_lines(
     section: ApplicationRunSection,
     checkout: Path,
     *,
-    tests_root: Path,
-    out: Path,
+    run_dir: str,
+    out: str,
     selection: str,
+    test_run: str,
     account: str | None,
     harness_command: Callable[[str], list[str]],
 ) -> list[str]:
-    """Login-node shell lines for running `tests/rt.sh` and evaluating its results."""
+    """Login-node shell lines for running `tests/rt.sh` and evaluating its
+    results, every file of the run in its own directory `run_dir` (a shell
+    word): prepare-wm-rt's rt.conf and wm-run-env.yaml, rt.sh's output and
+    the RUNDIR_ROOT record wm-rundir.txt."""
     wm = _as_wm(section)
     clock = "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    rt_conf = tests_root / "rt.conf"
-    rundir_record = tests_root / "wm-rundir.txt"
+    rt_conf = f"{run_dir}/rt.conf"
+    rundir_record = f"{run_dir}/wm-rundir.txt"
     variant_tag = wm.build_name if wm.build_name is not None else "default"
 
     rt_cmd: list[str] = ["./rt.sh"]
@@ -296,7 +412,7 @@ def self_scheduled_test_lines(
         rt_cmd.extend(["-a", q(account)])
     if wm.keep_rundir:
         rt_cmd.append("-k")
-    rt_cmd.extend(["-l", q(rt_conf)])
+    rt_cmd.extend(["-l", rt_conf])
     if wm.create_baseline:
         rt_cmd.append("-c")
     if wm.compare_new_baseline:
@@ -316,20 +432,21 @@ def self_scheduled_test_lines(
         f"rm -f {q(checkout / 'tests' / 'tests')}/__assay_{q(variant_tag)}_*"
     )
     return [
-        f"mkdir -p {q(tests_root)}",
         f"trap {q(wrapper_cleanup)} EXIT",
-        *harness_command(f"prepare-wm-rt {selection}"),
+        *harness_command(f"prepare-wm-rt {selection} {test_run}"),
         *export_lines,
         f"cd {q(checkout / 'tests')}",
-        f"rm -f {q(rundir_record)} {q(checkout / 'tests' / 'run_dir')}",
+        # The checkout's run_dir link is rt.sh's last run's: never this one's.
+        f"rm -f {q(checkout / 'tests' / 'run_dir')}",
         "status=0",
-        f'echo "tic: {clock}" | tee {q(out)}',
-        f"{' '.join(rt_cmd)} 2>&1 | tee -a {q(out)} || status=$?",
-        f'echo "toc: {clock}" | tee -a {q(out)}',
-        f"readlink -f {q(checkout / 'tests' / 'run_dir')} > {q(rundir_record)} 2>/dev/null || true",
+        f'echo "tic: {clock}" | tee {out}',
+        f"{' '.join(rt_cmd)} 2>&1 | tee -a {out} || status=$?",
+        f'echo "toc: {clock}" | tee -a {out}',
+        f"readlink -f {q(checkout / 'tests' / 'run_dir')} > {rundir_record} 2>/dev/null || true",
         "eval_status=0",
         *harness_command(
-            f'evaluate-tests {selection} --exit-status "$status" || eval_status=$?'
+            f"evaluate-tests {selection} {test_run} "
+            '--exit-status "$status" || eval_status=$?'
         ),
         'if [ "$status" -ne 0 ]; then exit "$status"; fi',
         'exit "$eval_status"',

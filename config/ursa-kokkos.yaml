@@ -8,7 +8,7 @@
 #   ufs-chem-assay watch --only tests  # drives the task graph and evaluates each test job
 #   ufs-chem-assay report --only tests
 # Each toolchain is its own build under <root_dir>/<toolchain>/ (checkouts, build directories, tests roots); its
-# scripts are <root_dir>/scripts/<NN>-<stage>-<application>-<toolchain>.sh (plus 02-build-*.sbatch and
+# scripts are <root_dir>/runs/<run id>/scripts/<NN>-<stage>-<application>-<toolchain>.sh (plus 02-build-*.sbatch and
 # 02-build-finish-cece-<toolchain>.sh). The CECE driver sessions are not part
 # of the standard run — the build here is Debug — and run against one toolchain's build when asked for:
 #   ufs-chem-assay run --config-file=config/ursa-kokkos.yaml --application cece --toolchain oneapi \
@@ -147,8 +147,6 @@ outputs:
   store: s3://ufs-chem/assay-output
 harness:  # the opt-in driver session (see the header); as config/ursa.yaml except where noted
   suite_config: simple-maccity-suite.yaml
-  output_root: ufs-chem-assay-output  # relative: under the toolchain's CECE checkout, then /<toolchain>/<session>
-  clean_root: true
   record_benchmarks: false  # a Debug-build row has build_type Debug; not appended to the committed files by default
   submit_only: true  # submit every driver job, write jobs.yaml, stop; `watch` evaluates
   env:  # exported inside every driver job
@@ -161,7 +159,7 @@ slurm:  # the account, QOS and partition of the compute build jobs, the test job
   qos: debug  # 30 min cap per job; compute builds take build_minutes, test jobs tests.minutes
   partition: u1-compute
   queue_wait_s: 3600  # queue allowance per test or driver job before the harness cancels it
-  poll_s: 30
+  poll_s: 15
   ntasks: 1  # the driver jobs' geometry (the test jobs take theirs from tests.ntasks / tests.cpus)
   cpus: 8
   srun_args: ''

@@ -9,6 +9,8 @@ from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pydantic import ConfigDict, Field
+
 from applications.registry import get_application
 from cli.commands import Subparsers
 from cli.graph import (
@@ -18,7 +20,7 @@ from cli.graph import (
     read_graph,
     target_closure,
 )
-from cli.run_config import HARNESS_ROOT, RunConfig
+from cli.run_config import IDENTITY_CONVENTIONS, RunConfig
 from cli.run_report import (
     RunReport,
     SessionSummary,
@@ -38,17 +40,41 @@ from cli.sessions import (
     all_nodes,
     harness_node,
     lane_outcomes,
+    lane_test_run_dir,
     load_effective,
+    session_log,
     session_root,
     stage_summaries,
 )
 from logs import as_command, get_logger
+from models.base import StrictModel
+
+
+class WatchCommandConventions(StrictModel):
+    """How often `watch` looks."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    local_poll_s: float = Field(
+        0.5,
+        description="Seconds between looks at a local run's workers",
+    )
+    default_local_interval_s: int = Field(
+        5,
+        description=(
+            "Seconds between status reports of a local run, unless told otherwise"
+        ),
+    )
+    active_states: frozenset[NodeState] = Field(
+        frozenset({NodeState.PENDING, NodeState.RUNNING}),
+        description="The node states of a run still going",
+    )
+
+
+WATCH_COMMAND_CONVENTIONS = WatchCommandConventions()
+
 
 logger = get_logger("cli")
-
-_LOCAL_POLL_S = 0.5
-_DEFAULT_LOCAL_INTERVAL_S = 5
-_ACTIVE_STATES = frozenset({NodeState.PENDING, NodeState.RUNNING})
 
 
 def register(subparsers: Subparsers, name: str) -> None:
@@ -119,7 +145,7 @@ def register(subparsers: Subparsers, name: str) -> None:
         metavar="S",
         help=(
             "seconds between polls (default: the config's slurm.poll_s, "
-            f"else {_DEFAULT_LOCAL_INTERVAL_S})"
+            f"else {WATCH_COMMAND_CONVENTIONS.default_local_interval_s})"
         ),
     )
     watch_parser.add_argument(
@@ -223,7 +249,7 @@ def _wait_tick(interval: int, graph: TaskGraph) -> None:
     while remaining > 0:
         if _any_local_exit_ready(graph):
             return
-        step = min(_LOCAL_POLL_S, remaining)
+        step = min(WATCH_COMMAND_CONVENTIONS.local_poll_s, remaining)
         time.sleep(step)
         remaining -= step
 
@@ -231,7 +257,6 @@ def _wait_tick(interval: int, graph: TaskGraph) -> None:
 def _build_report(
     root_dir: Path, config: RunConfig, graph: TaskGraph, targets: set[str]
 ) -> RunReport:
-    logs_dir = root_dir / "logs"
     nodes = all_nodes(graph)
     target_nodes = [node for node_id, node in graph.nodes.items() if node_id in targets]
 
@@ -263,14 +288,16 @@ def _build_report(
                 resolved = next(
                     s for s in tc_config.resolved_sessions() if s.name == node.session
                 )
-                sroot = session_root(tc_config, app, resolved)
+                sroot = session_root(tc_config, app, resolved, graph)
                 session_summaries.append(
                     summarize_session(
                         sroot,
                         application=node.application,
                         session=node.session,
                         toolchain=node.toolchain,
-                        logs_dir=logs_dir,
+                        log=session_log(
+                            graph, node.toolchain, node.application, node.session
+                        ),
                         node=harness_node(
                             graph, node.toolchain, node.application, node.session
                         ),
@@ -282,15 +309,23 @@ def _build_report(
             if test_key not in seen_tests:
                 seen_tests.add(test_key)
                 variant = tc_config.for_build(app.name, node.build)
+                lane = lane_outcomes(
+                    graph, node.toolchain, node.application, node.build
+                )
                 test_summaries.append(
                     summarize_tests(
                         variant.tests_root(app),
+                        run_dir=lane_test_run_dir(
+                            root_dir,
+                            graph,
+                            node.toolchain,
+                            node.application,
+                            node.build,
+                        ),
                         application=node.application,
                         toolchain=node.toolchain,
                         build=node.build,
-                        lane=lane_outcomes(
-                            graph, node.toolchain, node.application, node.build
-                        ),
+                        lane=lane,
                         all_nodes=nodes,
                     )
                 )
@@ -307,15 +342,15 @@ def _build_report(
 def handler(args: argparse.Namespace) -> int:
     """Drive the task graph under `--root-dir` until every targeted node reaches
     a terminal state, then render the run report."""
-    root_dir = args.root_dir or HARNESS_ROOT.parent
+    root_dir = args.root_dir or IDENTITY_CONVENTIONS.harness_root.parent
     try:
-        config = load_effective(root_dir)
         graph = read_graph(root_dir)
         if graph is None:
             raise ValueError(
                 f"{root_dir}: no task graph (graph.json); "
                 "run `ufs-chem-assay run` first"
             )
+        config = load_effective(root_dir)
         if graph.dry_run:
             raise ValueError(
                 f"{root_dir}: task graph was written with --dry-run; "
@@ -331,7 +366,7 @@ def handler(args: argparse.Namespace) -> int:
         interval = (
             config.slurm.poll_s
             if config.slurm is not None
-            else _DEFAULT_LOCAL_INTERVAL_S
+            else WATCH_COMMAND_CONVENTIONS.default_local_interval_s
         )
     elif interval <= 0:
         logger.error(
@@ -349,7 +384,8 @@ def handler(args: argparse.Namespace) -> int:
             if args.once:
                 return 0
             if not any(
-                graph.nodes[node_id].state in _ACTIVE_STATES for node_id in targets
+                graph.nodes[node_id].state in WATCH_COMMAND_CONVENTIONS.active_states
+                for node_id in targets
             ):
                 break
             _wait_tick(interval, graph)

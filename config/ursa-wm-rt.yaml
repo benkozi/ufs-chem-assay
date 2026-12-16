@@ -12,11 +12,18 @@
 #   ufs-chem-assay report --only tests
 #
 # Command-line overrides adjust any key without editing this file:
-#   --override applications:ufs-weather-model:skip_baseline=true transfer_max_mb=50
+#   --override applications:ufs-weather-model:skip_baseline=true transfer:git:max_mb=50
 platform: ursa
 # root_dir is derived: the parent of this harness checkout. Per-person keys (root_dir,
-# transfer_dir, selected_stages) belong in a gitignored config/*.local.yaml extending this file.
-transfer_max_mb: 25.0  # compressed zip guard in MiB (null disables); protects the transfer git repo
+# transfer.git.dir, selected_stages) belong in a gitignored config/*.local.yaml extending this file.
+transfer:  # where `ufs-chem-assay transfer` delivers the payload; transfer.git.dir goes in your *.local.yaml
+  # s3: the run zip, wm-plots/ included, in the output store (outputs.store) under runs/<graph run id>/;
+  # uncomment (here or in your *.local.yaml) to deliver there too
+  # s3:
+  #   enabled: true
+  #   max_mb: 1024.0  # compressed run zip guard in MiB (null disables)
+  git:
+    max_mb: 25.0  # compressed payload guard in MiB (null disables); protects the transfer git repo
 toolchains:
   oneapi:
     modulefile: ufs_ursa.oneapi  # loaded by tests/rt.sh from the ufs-weather-model checkout
@@ -28,6 +35,8 @@ applications:
     ref: feature/cece-nuopc
     update_source: false  # true: fetch, checkout ref, pull --ff-only, submodule update --init --recursive
     fetch_deps: true  # runs CECE/scripts/fetch_deps.sh and CATChem/util/fetch_deps.sh on login node
+    # required_submodules: [CECE, CATChem]  # default: the source stage checks each and fetches its deps;
+    #   [CATChem] for a checkout without CECE, [] for none
     targets:
       - catchem_control
     keep_rundir: true  # true passes -k to rt.sh (keeps RUNDIR_ROOT for wm-artifacts/ staging)
@@ -36,6 +45,23 @@ applications:
     skip_baseline: false  # true passes -w to rt.sh (skips RTPWD baseline comparison)
     compile_only: false  # true passes -o to rt.sh
     rt_args: []
+    # The harness's own comparison of each kept run directory against the baseline directory
+    # rt.sh used, beside rt.sh's verdict and never changing it (docs/wm-runbook.md, section 8).
+    # Writes wm-artifacts/<test>/baseline-comparison.csv, metadata-changes.csv and nccmp/;
+    # `report` prints the differing members. The values below are the defaults.
+    comparison:
+      enabled: true  # needs keep_rundir and not skip_baseline
+      atol: 0.0  # with rtol: a within-tolerance answer beside the exact verdict
+      rtol: 0.0
+      baseline_dir:  # a baseline root laid out like RTPWD, instead of rt.sh's (kind `override`)
+      against_staged_when_creating: false  # with create_baseline: compare against the staged baseline
+      report_top_variables: 5  # variables per differing member in `report`
+      # plot: differing  # bias maps in wm-plots/<test>/, never in a transfer payload (default: off)
+      plot_atol: 0.0  # plot when max_abs_diff > plot_atol + plot_rtol * baseline_abs_max
+      plot_rtol: 0.0
+      plot_scale: symlog  # or linear; symmetric at the exact max |diff| either way
+      plot_decades: 4  # symlog: the linear core is max |diff| / 10**plot_decades
+      plot_max_variables: 20  # per member, largest difference first
     # Sweepable variants (uncomment to run both sequentially via --build all):
     # builds:
     #   threaded:
@@ -58,4 +84,4 @@ slurm:
   qos: batch
   partition: u1-compute
   queue_wait_s: 3600
-  poll_s: 30
+  poll_s: 15

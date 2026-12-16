@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from applications.base import (
     ApplicationRunSection,
@@ -30,51 +30,107 @@ from applications.base import (
     Stage,
     TestPlan,
 )
-from applications.catchem.cli import KOKKOS_GATE, system_yaml_cpp_lines
-from applications.cece.cli import ESMF_GATE
+from applications.catchem.cli import CATCHEM_CLI_CONVENTIONS, system_yaml_cpp_lines
+from applications.cece.cli import CECE_CLI_CONVENTIONS
 from cli.stages import (
-    HARNESS_VENV_OFF,
+    STAGE_CONVENTIONS,
     cmake_stage,
     ctest_plan,
     gate_lines,
     q,
     source_lines,
 )
+from models.base import StrictModel
 from platforms import Runtime
 
-_NAME = "ufs-chem-coupling-protos"
-# The superbuild in the checkout, and the names of its three projects: each
-# one's configure output is <build>/logs/<project>-configure.log.
-_SUPERBUILD = "superbuild"
-_PROJECTS = ("cece", "catchem", "protos")
-# The two models: the name the prototypes' configure prints, the submodule,
-# and the superbuild's project. The tree of each is <build>/<project>/build.
-_MODELS = (("CECE", "extern/CECE", "cece"), ("CATChem", "extern/CATChem", "catchem"))
-# The superbuild's two roots: inside its own build directory, never elsewhere.
-_ROOTS = ("CECE_ROOT", "CATCHEM_ROOT")
-# What must exist once the submodules are initialized, nested ones included.
-_SUBMODULE_FILES = (
-    "extern/CECE/CMakeLists.txt",
-    "extern/CECE/extern/helm/libs",
-    "extern/CATChem/CMakeLists.txt",
-)
-# uv is installed per user; the prototypes' configure requires it, and their
-# build and a third of their tests run Python through it.
-_UV_ON_PATH = 'export PATH="$HOME/.local/bin:$PATH"'
-# The mock-data fixtures of the CTest tests, by their own arguments: each
-# downloads the fix files into its own <out>/fix unless they are there.
-_FIXTURES = (
-    "--resolution C48 --out data/C48",
-    "--resolution C96 --out data/C96",
-    "--resolution C48 --out data/C48_realistic --profile realistic --grid-factor 10",
-    "--resolution C96 --out data/C96_realistic --profile realistic --grid-factor 5",
-)
-# The three real files the Python suite's one downloading fixture wants, by
-# the names they have in the C48 fix set.
-_PYTEST_FIXTURE_DIR = "data/fixtures/C48"
-_PYTEST_FIXTURE_FILES = ("C48_mosaic.nc", "C48_grid.tile1.nc", "C48_grid_spec.tile1.nc")
-# The Python suite's report, beside the CTest one (TestPlan.junit_parts).
-_PYTEST_PART = "pytest"
+
+class ProtosCliConventions(StrictModel):
+    """The superbuild layout, submodules and fixtures the ufs-chem-coupling-protos adapter relies on."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(
+        "ufs-chem-coupling-protos",
+        description="The application's name",
+    )
+    superbuild: str = Field(
+        "superbuild",
+        description="The superbuild's directory in the checkout",
+    )
+    projects: tuple[str, ...] = Field(
+        ("cece", "catchem", "protos"),
+        description=(
+            "The superbuild's three projects: each one's configure output is "
+            "<build>/logs/<project>-configure.log"
+        ),
+    )
+    models: tuple[tuple[str, ...], ...] = Field(
+        (("CECE", "extern/CECE", "cece"), ("CATChem", "extern/CATChem", "catchem")),
+        description=(
+            "The two models: the name the prototypes' configure prints, the submodule,"
+            " and the superbuild's project; the tree of each is "
+            "<build>/<project>/build"
+        ),
+    )
+    roots: tuple[str, ...] = Field(
+        ("CECE_ROOT", "CATCHEM_ROOT"),
+        description=(
+            "The superbuild's two roots: inside its own build directory, never "
+            "elsewhere."
+        ),
+    )
+    submodule_files: tuple[str, ...] = Field(
+        (
+            "extern/CECE/CMakeLists.txt",
+            "extern/CECE/extern/helm/libs",
+            "extern/CATChem/CMakeLists.txt",
+        ),
+        description=(
+            "What must exist once the submodules are initialized, nested ones included."
+        ),
+    )
+    uv_on_path: str = Field(
+        'export PATH="$HOME/.local/bin:$PATH"',
+        description=(
+            "uv is installed per user; the prototypes' configure requires it, and "
+            "their build and a third of their tests run Python through it."
+        ),
+    )
+    fixtures: tuple[str, ...] = Field(
+        (
+            "--resolution C48 --out data/C48",
+            "--resolution C96 --out data/C96",
+            "--resolution C48 --out data/C48_realistic --profile realistic --grid-factor 10",
+            "--resolution C96 --out data/C96_realistic --profile realistic --grid-factor 5",
+        ),
+        description=(
+            "The mock-data fixtures of the CTest tests, by their own arguments: each "
+            "downloads the fix files into its own <out>/fix unless they are there."
+        ),
+    )
+    pytest_fixture_dir: str = Field(
+        "data/fixtures/C48",
+        description=(
+            "Where the Python suite's one downloading fixture wants its files, "
+            "checkout-relative"
+        ),
+    )
+    pytest_fixture_files: tuple[str, ...] = Field(
+        ("C48_mosaic.nc", "C48_grid.tile1.nc", "C48_grid_spec.tile1.nc"),
+        description=(
+            "The three real files that fixture wants, by the names they have in the "
+            "C48 fix set"
+        ),
+    )
+    pytest_part: str = Field(
+        "pytest",
+        description=(
+            "The Python suite's report, beside the CTest one (TestPlan.junit_parts)."
+        ),
+    )
+
+
+PROTOS_CLI_CONVENTIONS = ProtosCliConventions()
 
 
 class UfsChemCouplingProtosRunSection(CMakeRunSection):
@@ -104,7 +160,7 @@ class UfsChemCouplingProtosRunSection(CMakeRunSection):
                 "environment (the native or slurm runtime), not the docker "
                 "runtime: the harness has no container build for them"
             )
-        for root in _ROOTS:
+        for root in PROTOS_CLI_CONVENTIONS.roots:
             if self.cmake_value(root) is not None:
                 problems.append(
                     f"-D{root} is not this section's to set: the superbuild "
@@ -127,14 +183,16 @@ def _as_protos(section: ApplicationRunSection) -> UfsChemCouplingProtosRunSectio
 
 def _source(checkout: Path, section: UfsChemCouplingProtosRunSection) -> list[str]:
     guards: list[str] = []
-    for path in _SUBMODULE_FILES:
+    for path in PROTOS_CLI_CONVENTIONS.submodule_files:
         missing = f"{path}: submodule not initialized in {checkout}"
         guards += [
             f"if [ ! -e {q(checkout / path)} ]; then",
             f"  echo {q(missing)} >&2; exit 1",
             "fi",
         ]
-    fixture_files = " ".join(f"data/C48/fix/{name}" for name in _PYTEST_FIXTURE_FILES)
+    fixture_files = " ".join(
+        f"data/C48/fix/{name}" for name in PROTOS_CLI_CONVENTIONS.pytest_fixture_files
+    )
     return [
         *source_lines(checkout, section, recurse_submodules=True, extra_checks=guards),
         # The commits of the two models this run builds, for the log.
@@ -142,16 +200,16 @@ def _source(checkout: Path, section: UfsChemCouplingProtosRunSection) -> list[st
         # Everything else the tests would download, here where there is a
         # network. Each step is skipped by its own tool when already done.
         # uv must not take the harness's venv for the active one.
-        *HARNESS_VENV_OFF,
-        _UV_ON_PATH,
+        *STAGE_CONVENTIONS.harness_venv_off,
+        PROTOS_CLI_CONVENTIONS.uv_on_path,
         f"cd {q(checkout)}",
         "uv sync --frozen",
         *(
             f"uv run --no-sync python -m tools.make_mock_data {fixture} --fetch-only"
-            for fixture in _FIXTURES
+            for fixture in PROTOS_CLI_CONVENTIONS.fixtures
         ),
-        f"mkdir -p {_PYTEST_FIXTURE_DIR}",
-        f"cp -p {fixture_files} {_PYTEST_FIXTURE_DIR}/",
+        f"mkdir -p {PROTOS_CLI_CONVENTIONS.pytest_fixture_dir}",
+        f"cp -p {fixture_files} {PROTOS_CLI_CONVENTIONS.pytest_fixture_dir}/",
     ]
 
 
@@ -160,14 +218,14 @@ def _pins(checkout: Path) -> list[str]:
     checkout records for it: the build is of what the prototypes pin, not of
     whatever a hand-moved checkout holds."""
     lines: list[str] = []
-    for _, path, project in _MODELS:
+    for _, path, project in PROTOS_CLI_CONVENTIONS.models:
         pin, at = f"pin_{project}", f"at_{project}"
         lines += [
             f'{pin}="$(git -C {q(checkout)} rev-parse HEAD:{path})"',
             f'{at}="$(git -C {q(checkout / path)} rev-parse HEAD)"',
             (
                 f'if [ "${at}" = "${pin}" ]; then echo "{path} at its pin ${pin}"; '
-                f'else echo "{path} is at ${at}; {_NAME} pins ${pin}: run git '
+                f'else echo "{path} is at ${at}; {PROTOS_CLI_CONVENTIONS.name} pins ${pin}: run git '
                 'submodule update --init --recursive in the checkout" >&2; exit 1; fi'
             ),
         ]
@@ -177,7 +235,10 @@ def _pins(checkout: Path) -> list[str]:
 def _gates(build: Path, section: UfsChemCouplingProtosRunSection) -> list[str]:
     """What the three sub-configures must have said, checked after the build:
     they run inside it, so their logs do not exist before."""
-    logs = {name: build / "logs" / f"{name}-configure.log" for name in _PROJECTS}
+    logs = {
+        name: build / "logs" / f"{name}-configure.log"
+        for name in PROTOS_CLI_CONVENTIONS.projects
+    }
     together = build / "configure-projects.log"
     lines = [
         # Into the stage log too, as every other build's configure output is:
@@ -185,14 +246,21 @@ def _gates(build: Path, section: UfsChemCouplingProtosRunSection) -> list[str]:
         f"cat {' '.join(q(log) for log in logs.values())} | tee {q(together)}",
         # The adapter's own: ESMF and Kokkos from the environment, never
         # fetched. Then the run config's: what this environment claims.
-        *gate_lines(together, [ESMF_GATE, KOKKOS_GATE, *section.configure_gates]),
+        *gate_lines(
+            together,
+            [
+                CECE_CLI_CONVENTIONS.esmf_gate,
+                CATCHEM_CLI_CONVENTIONS.kokkos_gate,
+                *section.configure_gates,
+            ],
+        ),
         # CATChem took an installed yaml-cpp, as its recipe asks.
         *system_yaml_cpp_lines(
             logs["catchem"], build / "catchem" / "build" / "CMakeCache.txt"
         ),
     ]
     # The prototypes linked the two trees this build made, and no other.
-    for name, _, project in _MODELS:
+    for name, _, project in PROTOS_CLI_CONVENTIONS.models:
         tree = f"{name} build tree: {build / project / 'build'} ("
         failed = f"the prototypes did not link {tree.removesuffix(' (')}"
         lines.append(
@@ -212,7 +280,7 @@ def _build(
             config,
             section,
             module_dir=checkout,
-            source=checkout / _SUPERBUILD,
+            source=checkout / PROTOS_CLI_CONVENTIONS.superbuild,
             build=build,
             cmake_args=section.cmake_args,
             targets=section.targets,
@@ -220,12 +288,12 @@ def _build(
             gates=[],
             default_probe="which cmake ${CC:-} ${CXX:-} ${FC:-}",
             prepare=[
-                _UV_ON_PATH,
+                PROTOS_CLI_CONVENTIONS.uv_on_path,
                 # The venv's Python must not see the module environment's
                 # packages (spack-stack's PYTHONPATH shadows the venv's numpy),
                 # and no model root may come from the environment: the
                 # prototypes' CMake defaults its roots from it.
-                f"unset PYTHONPATH {' '.join(_ROOTS)} KOKKOS_ROOT",
+                f"unset PYTHONPATH {' '.join(PROTOS_CLI_CONVENTIONS.roots)} KOKKOS_ROOT",
             ],
             # Nothing is fetched: the models' test stacks and MUSICA are off in
             # the superbuild's recipe, and the source stage synced the venv. A
@@ -247,11 +315,11 @@ def test_plan(section: ApplicationRunSection, junit: str) -> TestPlan:
     script = "; ".join(
         [
             "rc=0",
-            _UV_ON_PATH,
+            PROTOS_CLI_CONVENTIONS.uv_on_path,
             "unset PYTHONPATH",  # as in the build: the venv's Python, alone
             (
                 "uv run --no-sync pytest tools/tests --cov --cov-report=term "
-                f'--junitxml="${{1%.xml}}.{_PYTEST_PART}.xml" || rc=$?'
+                f'--junitxml="${{1%.xml}}.{PROTOS_CLI_CONVENTIONS.pytest_part}.xml" || rc=$?'
             ),
             f"{ctest.command} || rc=$?",
             'exit "$rc"',
@@ -260,7 +328,7 @@ def test_plan(section: ApplicationRunSection, junit: str) -> TestPlan:
     return TestPlan(
         requires=ctest.requires,
         command=f"bash -c {q(script)} assay-tests {junit}",
-        junit_parts=[_PYTEST_PART],
+        junit_parts=[PROTOS_CLI_CONVENTIONS.pytest_part],
     )
 
 
