@@ -32,24 +32,26 @@ A difference report gets read by people deciding whether a model change is right
    ```
 
    The report's comparison block names the baseline directory and its kind, how many members differ, and each differing member's five largest variables. Then establish both sides, in a table, before reading a number:
+
    - **The run:** application commit and harness commit (the report's `ran:` line), and its submodules (`git submodule status` at the end of the source stage's log, `unzip -p <zip> '*/runs/*/logs/01-source*'`).
    - **The baseline:** whatever run created it (`rt.sh -c`), with its own commits from that run's payload. Check that run's source log too: a reused checkout can build something other than the branch's tip (a submodule URL, a pin), and the baseline is then not what its branch says.
    - Everything else that differs between the two: build options, the test's input configuration, the emission or physics options. "Same test name" says nothing about the same inputs.
 
-2. **Size the differences from the table** (see [The comparison table](#the-comparison-table)): per variable, the largest absolute difference over every differing member divided by the baseline's largest absolute value, and per member the share of points that differ. Sort the variables into:
+1. **Size the differences from the table** (see [The comparison table](#the-comparison-table)): per variable, the largest absolute difference over every differing member divided by the baseline's largest absolute value, and per member the share of points that differ. Sort the variables into:
+
    - **identical** (no differing points anywhere);
    - **round-off size** (relative difference about 10⁻⁵ or less, both signs, mean about zero);
    - **substantive**: everything else, which needs a cause.
 
    Say in the report what each number is relative to. A variable whose baseline peak is set by something else (PM2.5 by dust, say) looks small relative to its peak and can still be large in absolute terms: give the absolute value too, with its units.
 
-3. **Look at the maps of every substantive variable, at the first output and at the end.** Open the PNGs from `wm-plots/<test>/` (extract into a new empty directory outside every repository). Read [Reading the maps](#reading-the-maps) first. If a variable you need has no map, the per-member limit left it out: see [More maps](#more-maps).
+1. **Look at the maps of every substantive variable, at the first output and at the end.** Open the PNGs from `wm-plots/<test>/` (extract into a new empty directory outside every repository). Read [Reading the maps](#reading-the-maps) first. If a variable you need has no map, the per-member limit left it out: see [More maps](#more-maps).
 
-4. **Explain each pattern, using the traps below.** For each substantive variable: where it differs, with which sign, at which time, and what in the two sides' inputs or code would produce that. Read the two sides' configurations at their commits, read-only, from checkouts of the applications (`git show <commit>:<path>`): the payload holds no application input configuration beyond `ufs.configure` and `fd_ufs.yaml`. Compare them key by key, including keys present on one side only, which mean the reader's default on the other.
+1. **Explain each pattern, using the traps below.** For each substantive variable: where it differs, with which sign, at which time, and what in the two sides' inputs or code would produce that. Read the two sides' configurations at their commits, read-only, from checkouts of the applications (`git show <commit>:<path>`): the payload holds no application input configuration beyond `ufs.configure` and `fd_ufs.yaml`. Compare them key by key, including keys present on one side only, which mean the reader's default on the other.
 
-5. **Check what you are about to claim.** Each number in the write-up against the table, each "where" against a map, each cause against a configuration or code line, and each claim about an input file against the file the run actually read.
+1. **Check what you are about to claim.** Each number in the write-up against the table, each "where" against a map, each cause against a configuration or code line, and each claim about an input file against the file the run actually read.
 
-6. **Write it up** ([The report](#the-report)), and say what it does not show.
+1. **Write it up** ([The report](#the-report)), and say what it does not show.
 
 ## The comparison table
 
@@ -95,7 +97,8 @@ for v in sorted({r["variable"] for r in rows if r["data_match"] == "False"}):
 The evaluation draws at most `plot_max_variables` (20 by default) maps per member, the largest **absolute** difference first. Variables with small values (trace gases next to dust) lose to large ones even when they differ more relative to their peaks. A run evaluated with a lower limit can be evaluated again, while `rt.sh`'s run directory for it still exists (the test run's `wm-rundir.txt` names it; the next run on that machine may delete it):
 
 1. In the run's saved configuration, `runs/<graph run id>/scripts/run-config.yaml`, set `plot_max_variables` higher. The evaluation reads that file, not the run config the run started from.
-2. Evaluate it again and upload it again, on the machine:
+
+1. Evaluate it again and upload it again, on the machine:
 
    ```bash
    ops/assay evaluate-tests --root-dir <root> --run-id <graph run id> --application ufs-weather-model --toolchain <toolchain> --test-run-id <test run id> --exit-status <the ledger's exit_status>
@@ -123,11 +126,11 @@ Each of these cost a wrong conclusion once.
 A report is about the runs it compares, not the history of how they came to be (fixes made on the way belong in the task's own log, unless the user asks for them). It has:
 
 1. **Summary:** what was compared, the one-line answer, then identical, round-off, and substantive with its cause or "not known yet".
-2. **What was compared:** a table of the two sides (graph runs, `rt.sh` mode, application and submodule commits, what differs in configuration), the model's own time and memory from each side's `out`, and the counts (members and variables compared and differing).
-3. **How large the differences are:** a chart of the relative largest difference per variable (log axis; keep the axis the same across reports of one series so they compare), a chart of the share of points differing at the first and last output, and the table behind both. Follow the `dataviz` skill for the charts where it is available.
-4. **Where the differences are:** one section per family (sulfur, carbon, dust, ...), with only the maps it discusses, each read in the text.
-5. **What this does not show:** levels not mapped, causes not established, a single start date.
-6. **Files:** the charts, the maps (copied from `wm-plots/`), the comparison table, and the zip they came from (its full store key: a re-evaluated run has two).
+1. **What was compared:** a table of the two sides (graph runs, `rt.sh` mode, application and submodule commits, what differs in configuration), the model's own time and memory from each side's `out`, and the counts (members and variables compared and differing).
+1. **How large the differences are:** a chart of the relative largest difference per variable (log axis; keep the axis the same across reports of one series so they compare), a chart of the share of points differing at the first and last output, and the table behind both. Follow the `dataviz` skill for the charts where it is available.
+1. **Where the differences are:** one section per family (sulfur, carbon, dust, ...), with only the maps it discusses, each read in the text.
+1. **What this does not show:** levels not mapped, causes not established, a single start date.
+1. **Files:** the charts, the maps (copied from `wm-plots/`), the comparison table, and the zip they came from (its full store key: a re-evaluated run has two).
 
 An issue comment is at most five bullets, as markdown the user can paste, pointing at the report rather than repeating it: setup, the main answer, what remains and its likely cause, what is unchanged, and next.
 
