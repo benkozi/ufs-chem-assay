@@ -67,46 +67,34 @@ def test_species_attributes_exact_match_passes(tmp_path: Path) -> None:
 def test_species_attributes_exact_fails_on_unexpected_attribute(tmp_path: Path) -> None:
     _write_species_nc(tmp_path / "a.nc", attrs={**_FULL_ATTRS, "comment": "surprise"})
     with pytest.raises(AssertionError, match="comment: unexpected"):
-        assert_species_attributes(
-            tmp_path, "co", expected=dict(_FULL_ATTRS), exact=True
-        )
+        assert_species_attributes(tmp_path, "co", expected=dict(_FULL_ATTRS), exact=True)
 
 
 def test_species_attributes_exact_fails_on_missing_key(tmp_path: Path) -> None:
     _write_species_nc(tmp_path / "a.nc", attrs={"units": "kg m-2 s-1"})
     with pytest.raises(AssertionError, match="long_name: missing"):
-        assert_species_attributes(
-            tmp_path, "co", expected=dict(_FULL_ATTRS), exact=True
-        )
+        assert_species_attributes(tmp_path, "co", expected=dict(_FULL_ATTRS), exact=True)
 
 
 def test_species_attributes_wrong_value_fails_naming_files(tmp_path: Path) -> None:
     _write_species_nc(tmp_path / "a.nc", attrs=_FULL_ATTRS)
     _write_species_nc(tmp_path / "b.nc", attrs={**_FULL_ATTRS, "units": "mol mol-1"})
     with pytest.raises(AssertionError) as excinfo:
-        assert_species_attributes(
-            tmp_path, "co", expected=dict(_FULL_ATTRS), exact=True
-        )
+        assert_species_attributes(tmp_path, "co", expected=dict(_FULL_ATTRS), exact=True)
     message = str(excinfo.value)
     assert "b.nc: units: expected 'kg m-2 s-1', found 'mol mol-1'" in message
     assert "a.nc" not in message  # the matching file is not reported
 
 
 def test_species_attributes_subset_allows_extras(tmp_path: Path) -> None:
-    _write_species_nc(
-        tmp_path / "a.nc", attrs={**_FULL_ATTRS, "comment": "extra is fine"}
-    )
-    assert_species_attributes(
-        tmp_path, "co", expected={"units": "kg m-2 s-1"}, exact=False
-    )
+    _write_species_nc(tmp_path / "a.nc", attrs={**_FULL_ATTRS, "comment": "extra is fine"})
+    assert_species_attributes(tmp_path, "co", expected={"units": "kg m-2 s-1"}, exact=False)
 
 
 def test_species_attributes_subset_still_checks_values(tmp_path: Path) -> None:
     _write_species_nc(tmp_path / "a.nc", attrs={"units": "mol mol-1"})
     with pytest.raises(AssertionError, match="units: expected"):
-        assert_species_attributes(
-            tmp_path, "co", expected={"units": "kg m-2 s-1"}, exact=False
-        )
+        assert_species_attributes(tmp_path, "co", expected={"units": "kg m-2 s-1"}, exact=False)
 
 
 def test_species_attributes_null_asserts_absence(tmp_path: Path) -> None:
@@ -114,9 +102,7 @@ def test_species_attributes_null_asserts_absence(tmp_path: Path) -> None:
     assert_species_attributes(
         tmp_path, "co", expected={"units": None, "long_name": "x"}, exact=True
     )
-    _write_species_nc(
-        tmp_path / "b.nc", attrs={"units": "", "long_name": "x"}
-    )  # empty = present
+    _write_species_nc(tmp_path / "b.nc", attrs={"units": "", "long_name": "x"})  # empty = present
     with pytest.raises(AssertionError, match="units: expected absent, found ''"):
         assert_species_attributes(
             tmp_path, "co", expected={"units": None, "long_name": "x"}, exact=True
@@ -135,9 +121,7 @@ def test_species_attributes_ignore_permits_any_value_in_exact_mode(
 def test_species_attributes_missing_variable_fails(tmp_path: Path) -> None:
     _write_species_nc(tmp_path / "a.nc", variable="nox", attrs=_FULL_ATTRS)
     with pytest.raises(AssertionError, match="variable 'co' not present"):
-        assert_species_attributes(
-            tmp_path, "co", expected=dict(_FULL_ATTRS), exact=True
-        )
+        assert_species_attributes(tmp_path, "co", expected=dict(_FULL_ATTRS), exact=True)
 
 
 def test_assert_filenames_passes_with_expected_files(
@@ -158,9 +142,7 @@ def test_assert_filenames_fails_on_hour_zero_stamps(
         (tmp_path / f"cece_20100101_{hour:02d}0000.nc").touch()
     with pytest.raises(AssertionError) as excinfo:
         assert_nc_filenames(tmp_path, maccity_expected_filenames)
-    assert f"missing ['cece_20100101_{maccity_n_timesteps:02d}0000.nc']" in str(
-        excinfo.value
-    )
+    assert f"missing ['cece_20100101_{maccity_n_timesteps:02d}0000.nc']" in str(excinfo.value)
     assert "unexpected ['cece_20100101_000000.nc']" in str(excinfo.value)
 
 

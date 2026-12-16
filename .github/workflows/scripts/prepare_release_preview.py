@@ -71,16 +71,12 @@ def prepare_preview(target: str, pr_title: str, strategy: str = "merge") -> None
     run_git(["clean", "-fd"])
 
     if (
-        run_git(
-            ["rev-parse", "-q", "--verify", "refs/tags/pr-merge-ref"], check=False
-        ).returncode
+        run_git(["rev-parse", "-q", "--verify", "refs/tags/pr-merge-ref"], check=False).returncode
         != 0
     ):
         run_git(["tag", "-f", "pr-merge-ref", "HEAD"])
         source_sha = (
-            run_git(
-                ["rev-parse", "-q", "--verify", "HEAD^2"], check=False
-            ).stdout.strip()
+            run_git(["rev-parse", "-q", "--verify", "HEAD^2"], check=False).stdout.strip()
             or run_git(["rev-parse", "HEAD"]).stdout.strip()
         )
         run_git(["tag", "-f", "pr-source-ref", source_sha])
@@ -107,9 +103,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = parse_args()
     try:
-        prepare_preview(
-            args.target.strip(), args.pr_title.strip(), args.strategy.strip()
-        )
+        prepare_preview(args.target.strip(), args.pr_title.strip(), args.strategy.strip())
     except subprocess.CalledProcessError as exc:
         logger.error(
             "Git command failed (exit %d): %s\nStderr: %s",

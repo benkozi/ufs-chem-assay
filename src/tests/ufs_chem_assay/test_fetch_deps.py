@@ -114,8 +114,7 @@ def test_only_the_two_models_with_a_script_take_the_key(tmp_path: Path) -> None:
 
 def test_fetch_deps_lines_run_the_script_and_print_the_manifest() -> None:
     missing = (
-        "scripts/fetch_deps.sh is not in /clone: fetch_deps needs a commit that "
-        "has the script"
+        "scripts/fetch_deps.sh is not in /clone: fetch_deps needs a commit that has the script"
     )
     assert fetch_deps_lines(Path("/clone"), "scripts/fetch_deps.sh") == [
         "if [ ! -f /clone/scripts/fetch_deps.sh ]; then",
@@ -128,9 +127,7 @@ def test_fetch_deps_lines_run_the_script_and_print_the_manifest() -> None:
 
 def test_fetch_deps_lines_run(tmp_path: Path) -> None:
     checkout = tmp_path / "my clone"
-    script = "\n".join(
-        ["set -euo pipefail", *fetch_deps_lines(checkout, "util/fetch_deps.sh")]
-    )
+    script = "\n".join(["set -euo pipefail", *fetch_deps_lines(checkout, "util/fetch_deps.sh")])
 
     def run() -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -179,8 +176,7 @@ def test_cece_login_build_gates_on_the_fetched_sources(tmp_path: Path) -> None:
     # No argument names the sources. The one argument says this node has a
     # network, whatever an earlier compute-node configure left in the cache.
     configure = lines.index(
-        f"cmake -S {clone} -B {clone}/build -DCMAKE_BUILD_TYPE=Release {_OFF} "
-        f"2>&1 | tee {log}"
+        f"cmake -S {clone} -B {clone}/build -DCMAKE_BUILD_TYPE=Release {_OFF} 2>&1 | tee {log}"
     )
     gate = lines.index(_gate("CECE dependency fetched sources:", log))
     assert configure < gate < _starting(lines, "cmake --build")[0]
@@ -190,9 +186,7 @@ def test_cece_login_build_gates_on_the_fetched_sources(tmp_path: Path) -> None:
 def test_cece_compute_build_is_disconnected_and_the_finish_is_not(
     tmp_path: Path,
 ) -> None:
-    config = _cece(
-        tmp_path, **{"applications.cece.build_node": "compute", **_CECE_TESTED}
-    )
+    config = _cece(tmp_path, **{"applications.cece.build_node": "compute", **_CECE_TESTED})
     clone = config.checkout_dir(_CECE)
     log = f"{clone}/build/configure.log"
     finish_log = f"{clone}/build/configure-finish.log"
@@ -217,9 +211,7 @@ def test_cece_compute_build_is_disconnected_and_the_finish_is_not(
     # The gate after each configure, against its own log.
     fetched_probe = _gate("CECE dependency fetched sources:", log)
     assert probe_configure < job.index(fetched_probe) < probe_build
-    assert job.index(_gate("CECE dependency ESMF: system", log)) < job.index(
-        fetched_probe
-    )
+    assert job.index(_gate("CECE dependency ESMF: system", log)) < job.index(fetched_probe)
     fetched_finish = _gate("CECE dependency fetched sources:", finish_log)
     assert finish_configure < finish.index(fetched_finish) < finish_build
 
@@ -246,15 +238,11 @@ def test_cece_configures_get_no_option_of_a_dependency(tmp_path: Path) -> None:
     """The harness configures CECE as the weather model will: what a fetched
     dependency needs in order to build (and to be configured a second time,
     which the login-node finish is) is CECE's own CMake to state."""
-    config = _cece(
-        tmp_path, **{"applications.cece.build_node": "compute", **_CECE_TESTED}
-    )
+    config = _cece(tmp_path, **{"applications.cece.build_node": "compute", **_CECE_TESTED})
     job = render_stage(Stage.BUILD, config, _CECE).attachments[".sbatch"].splitlines()
     finish = render_build_finish(config, _CECE)
     assert finish is not None
-    configures = [
-        line for line in [*job, *finish.text.splitlines()] if "cmake -S " in line
-    ]
+    configures = [line for line in [*job, *finish.text.splitlines()] if "cmake -S " in line]
     assert len(configures) == 2
     assert not any("KokkosKernels" in line for line in configures)
 
@@ -318,13 +306,9 @@ def test_catchem_musica_builds_on_a_compute_node_with_fetched_sources(
     config = _catchem(tmp_path, build_node="compute", tests={"enabled": True})
     clone = config.checkout_dir(_CATCHEM)
     log = f"{clone}/build/configure.log"
-    job = (
-        render_stage(Stage.BUILD, config, _CATCHEM).attachments[".sbatch"].splitlines()
-    )
+    job = render_stage(Stage.BUILD, config, _CATCHEM).attachments[".sbatch"].splitlines()
     # The whole build, MUSICA and the test stack included: no login-node finish.
-    configure = (
-        f"cmake -S {clone} -B {clone}/build {_CATCHEM_ARGS} {_ON} 2>&1 | tee {log}"
-    )
+    configure = f"cmake -S {clone} -B {clone}/build {_CATCHEM_ARGS} {_ON} 2>&1 | tee {log}"
     assert [line for line in job if line.startswith("cmake ")] == [
         configure,
         f"cmake --build {clone}/build --target all --parallel 8",

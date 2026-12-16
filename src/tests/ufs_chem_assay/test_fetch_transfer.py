@@ -71,8 +71,7 @@ class _Bucket:
 
     def __init__(self, mocker: MockerFixture) -> None:
         self.objects: dict[str, tuple[bytes, int]] = {
-            key: (_zip(Path(key).name.split(".")[0]), minute)
-            for key, minute in _OBJECTS.items()
+            key: (_zip(Path(key).name.split(".")[0]), minute) for key, minute in _OBJECTS.items()
         }
         self.listed: list[S3ListConfig] = []
         self.synced: list[S3SyncConfig] = []
@@ -103,9 +102,7 @@ class _Bucket:
         for key, (data, _minute) in self.objects.items():
             relative = key.removeprefix(under)
             if key.startswith(under) and fnmatch.fnmatchcase(relative, pattern):
-                (config.destination / relative).parent.mkdir(
-                    parents=True, exist_ok=True
-                )
+                (config.destination / relative).parent.mkdir(parents=True, exist_ok=True)
                 (config.destination / relative).write_bytes(data)
         return S3SyncResult(argv=config.argv, returncode=0, output="", dry_run=False)
 
@@ -235,9 +232,7 @@ def test_a_run_is_found_by_its_id_or_its_payload_name() -> None:
     by_name = find_run(_URI, runs, PayloadName.parse(f"assay-gaea-c7-{_GAEA}.zip"))
     assert by_id == by_name
     assert by_id.digest == "cccccccccccc"
-    with pytest.raises(
-        FetchError, match=f"no run zip of nope under {_URI}/runs"
-    ) as caught:
+    with pytest.raises(FetchError, match=f"no run zip of nope under {_URI}/runs") as caught:
         find_run(_URI, runs, PayloadName.parse("nope"))
     assert f"newest: assay-ursa-{_URSA_NEW}, assay-gaea-c7-{_GAEA}" in str(caught.value)
     with pytest.raises(FetchError, match=f"{_URI}/runs holds none"):
@@ -247,9 +242,7 @@ def test_a_run_is_found_by_its_id_or_its_payload_name() -> None:
 # ── fetching ─────────────────────────────────────────────────────────────────
 
 
-def test_fetch_downloads_the_run_zip_without_its_digest(
-    bucket: _Bucket, tmp_path: Path
-) -> None:
+def test_fetch_downloads_the_run_zip_without_its_digest(bucket: _Bucket, tmp_path: Path) -> None:
     (newest, *_) = list_runs(_URI, profile=None)
     dest = tmp_path / "fetched"
     path = fetch_run(_URI, newest, dest, profile="assay")
@@ -269,9 +262,7 @@ def test_a_directory_store_is_fetched_by_copying(tmp_path: Path) -> None:
     assert path.read_bytes() == (tmp_path / "store" / newest.key).read_bytes()
 
 
-def test_an_existing_zip_is_refused_unless_forced(
-    bucket: _Bucket, tmp_path: Path
-) -> None:
+def test_an_existing_zip_is_refused_unless_forced(bucket: _Bucket, tmp_path: Path) -> None:
     (newest, *_) = list_runs(_URI, profile=None)
     (tmp_path / f"assay-ursa-{_URSA_NEW}.zip").write_bytes(b"old")
     with pytest.raises(FetchError, match=r"\.zip exists: pass --force"):
@@ -294,9 +285,7 @@ def test_a_dry_run_writes_nothing(bucket: _Bucket, tmp_path: Path) -> None:
 def test_a_key_that_went_away_is_not_fetched(bucket: _Bucket, tmp_path: Path) -> None:
     (newest, *_) = list_runs(_URI, profile=None)
     del bucket.objects[newest.key]
-    with pytest.raises(
-        FetchError, match=f"cannot fetch {_URI}/{newest.key}: .*is not there"
-    ):
+    with pytest.raises(FetchError, match=f"cannot fetch {_URI}/{newest.key}: .*is not there"):
         fetch_run(_URI, newest, tmp_path, profile=None)
     assert list(tmp_path.iterdir()) == []
     with pytest.raises(FileNotFoundError):
@@ -348,12 +337,8 @@ def test_unzip_extracts_beside_the_zip_and_refuses_what_is_there(
     assert sorted(p.name for p in tmp_path.iterdir()) == ["assay-x", "assay-x.zip"]
 
 
-@pytest.mark.parametrize(
-    "member", ["other/report.txt", "assay-x/../../escape.txt", "/abs.txt"]
-)
-def test_unzip_refuses_members_outside_the_payloads_directory(
-    tmp_path: Path, member: str
-) -> None:
+@pytest.mark.parametrize("member", ["other/report.txt", "assay-x/../../escape.txt", "/abs.txt"])
+def test_unzip_refuses_members_outside_the_payloads_directory(tmp_path: Path, member: str) -> None:
     archive = tmp_path / "assay-x.zip"
     with zipfile.ZipFile(archive, "w") as zf:
         zf.writestr("assay-x/report.txt", "ok")
@@ -452,8 +437,7 @@ def test_runs_are_fetched_by_id_or_name_and_unzipped(
     assert (tmp_path / f"assay-ursa-{_URSA_NEW}" / "report.txt").is_file()
     assert (tmp_path / "by-hand" / "report.txt").is_file()
     assert any(
-        m.startswith(f"fetch-transfer: fetched {tmp_path / 'by-hand.zip'} (")
-        for m in messages
+        m.startswith(f"fetch-transfer: fetched {tmp_path / 'by-hand.zip'} (") for m in messages
     )
     assert f"fetch-transfer: unzipped {tmp_path / 'by-hand'}" in messages
     assert len(bucket.listed) == 1  # one listing for every run named
@@ -524,9 +508,7 @@ def test_the_store_comes_from_the_config_file_then_the_setting(
     config.write_text(
         yaml.safe_dump(
             {
-                "extends": str(
-                    Path(__file__).resolve().parents[3] / "config" / "gaea-c7.yaml"
-                ),
+                "extends": str(Path(__file__).resolve().parents[3] / "config" / "gaea-c7.yaml"),
                 "root_dir": str(tmp_path / "root"),
                 "outputs": {"store": _URI},
                 "transfer": {"s3": {"profile": "assay"}},
@@ -571,9 +553,7 @@ def test_arguments_that_do_not_fit_are_refused(
 def test_a_config_file_that_does_not_load_is_an_error(
     caplog: pytest.LogCaptureFixture, tmp_path: Path
 ) -> None:
-    code, messages = _fetch(
-        caplog, "--list", f"--config-file={tmp_path / 'missing.yaml'}"
-    )
+    code, messages = _fetch(caplog, "--list", f"--config-file={tmp_path / 'missing.yaml'}")
     assert code == 1
     assert "missing.yaml" in messages[-1]
 
@@ -601,26 +581,18 @@ def test_each_run_is_tried_and_any_failure_fails_the_command(
     )
     assert code == 1
     assert (tmp_path / f"assay-gaea-c7-{_GAEA}.zip").is_file()
-    assert any(
-        m.startswith("fetch-transfer: no run zip of nope under") for m in messages
-    )
-    assert any(
-        m.endswith("by-hand.zip exists: pass --force to replace it") for m in messages
-    )
+    assert any(m.startswith("fetch-transfer: no run zip of nope under") for m in messages)
+    assert any(m.endswith("by-hand.zip exists: pass --force to replace it") for m in messages)
 
 
 @pytest.mark.usefixtures("bucket")
 def test_a_listing_that_fails_is_an_error(
     mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    mocker.patch(
-        "transfer.store.ls", side_effect=FileNotFoundError("'aws' not found on PATH")
-    )
+    mocker.patch("transfer.store.ls", side_effect=FileNotFoundError("'aws' not found on PATH"))
     code, messages = _fetch(caplog, "--latest", f"--store={_URI}")
     assert code == 1
-    assert messages[-1] == (
-        f"fetch-transfer: cannot list {_URI}/runs: 'aws' not found on PATH"
-    )
+    assert messages[-1] == (f"fetch-transfer: cannot list {_URI}/runs: 'aws' not found on PATH")
 
 
 @pytest.mark.usefixtures("bucket")
@@ -665,12 +637,8 @@ def test_list_says_why_no_manifest_could_be_read(
     bucket: _Bucket, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     _ = bucket
-    mocker.patch(
-        "transfer.store.sync", side_effect=FileNotFoundError("'aws' not found on PATH")
-    )
+    mocker.patch("transfer.store.sync", side_effect=FileNotFoundError("'aws' not found on PATH"))
     code, messages = _fetch(caplog, "--list", f"--store={_URI}")
     assert code == 0
     assert messages
-    assert all(
-        m.endswith(": manifest unreadable: 'aws' not found on PATH") for m in messages
-    )
+    assert all(m.endswith(": manifest unreadable: 'aws' not found on PATH") for m in messages)

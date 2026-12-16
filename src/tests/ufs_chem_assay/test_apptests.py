@@ -69,9 +69,7 @@ _JUNIT = """<?xml version="1.0" encoding="UTF-8"?>
   <testcase name="CeceIo.Write" classname="CeceIo.Write" time="2" status="run"/>
 </testsuite>
 """
-_PASSING = _JUNIT.replace('<failure message=""/>', "").replace(
-    'status="fail"', 'status="run"'
-)
+_PASSING = _JUNIT.replace('<failure message=""/>', "").replace('status="fail"', 'status="run"')
 
 
 def _accounting(
@@ -147,15 +145,11 @@ def test_parse_junit_counts_and_names_the_failures(tmp_path: Path) -> None:
     path = tmp_path / "tests.xml"
     path.write_text(_JUNIT)
     report = parse_junit(path)
-    assert report.counts == TestCounts(
-        total=4, passed=2, failed=1, skipped=1, ctest_s=3.75
-    )
+    assert report.counts == TestCounts(total=4, passed=2, failed=1, skipped=1, ctest_s=3.75)
     # A failed test keeps what says why: ctest's message is empty or the bare
     # word, the reason is in the captured output. A skipped one keeps its name.
     assert report.failed == [
-        JunitFailure(
-            name="CeceAxis.Decode", message="", output=["expected 1.0, got 0.99"]
-        )
+        JunitFailure(name="CeceAxis.Decode", message="", output=["expected 1.0, got 0.99"])
     ]
     assert report.skipped == ["CeceMpi.Four"]
     # Every test, for comparing two runs: ctest's class is the name, so the
@@ -194,9 +188,7 @@ def test_parse_junit_reads_errors_and_disabled_tests(tmp_path: Path) -> None:
         "</testsuite></testsuites>"
     )
     report = parse_junit(path)
-    assert report.counts == TestCounts(
-        total=3, passed=1, failed=1, skipped=1, ctest_s=1.0
-    )
+    assert report.counts == TestCounts(total=3, passed=1, failed=1, skipped=1, ctest_s=1.0)
     assert report.failed == [JunitFailure(name="a", message="segv", output=[])]
     assert report.skipped == ["b"]
 
@@ -221,9 +213,7 @@ def test_parse_junit_keeps_a_failures_message_text_and_output(tmp_path: Path) ->
         message="AssertionError: 1 != 2",
         output=["def test_b():", ">   assert 1 == 2", "printed", "warned"],
     )
-    assert second == JunitFailure(
-        name="unnamed_error", message="", output=["segv", "at 0x0"]
-    )
+    assert second == JunitFailure(name="unnamed_error", message="", output=["segv", "at 0x0"])
 
 
 # ── the ledger ───────────────────────────────────────────────────────────────
@@ -275,10 +265,7 @@ def test_submit_creates_the_root_submits_and_records_the_job(tmp_path: Path) -> 
         tmp_path / "tests/04-test-cece.sbatch",
         [
             f"--output={root / 'tests-%j.out'}",
-            (
-                f"--export=ALL,ASSAY_TEST_RUN_ID={ledger.run_id},"
-                f"ASSAY_GRAPH_RUN_ID={_GRAPH_RUN}"
-            ),
+            (f"--export=ALL,ASSAY_TEST_RUN_ID={ledger.run_id},ASSAY_GRAPH_RUN_ID={_GRAPH_RUN}"),
         ],
     )
     assert read_test_ledger(root) == ledger
@@ -339,9 +326,7 @@ def test_each_test_run_keeps_its_own_directory_and_row(tmp_path: Path) -> None:
     assert not path_of_test_ledger(tests_root).exists()
 
 
-def test_submit_refuses_while_a_job_is_queued(
-    tmp_path: Path, slurm: MockerFixture
-) -> None:
+def test_submit_refuses_while_a_job_is_queued(tmp_path: Path, slurm: MockerFixture) -> None:
     first = _submit(tmp_path)
     slurm.patch("apptests.queue_states", return_value={"4242": "PENDING"})
     apptests.submit_job.reset_mock()  # type: ignore[attr-defined]
@@ -355,9 +340,7 @@ def test_submit_refuses_while_a_job_is_queued(
     assert read_test_ledger(tmp_path) == first
 
 
-def test_resubmit_cancels_the_queued_job_first(
-    tmp_path: Path, slurm: MockerFixture
-) -> None:
+def test_resubmit_cancels_the_queued_job_first(tmp_path: Path, slurm: MockerFixture) -> None:
     first = _submit(tmp_path)
     slurm.patch("apptests.queue_states", return_value={"4242": "RUNNING"})
     slurm.patch("apptests.submit_job", return_value=JobRef("4300", None))
@@ -397,9 +380,7 @@ def test_submit_replaces_an_evaluated_run(tmp_path: Path) -> None:
     assert len(read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)) == 1
 
 
-def test_a_refused_sbatch_leaves_no_ledger(
-    tmp_path: Path, slurm: MockerFixture
-) -> None:
+def test_a_refused_sbatch_leaves_no_ledger(tmp_path: Path, slurm: MockerFixture) -> None:
     slurm.patch(
         "apptests.submit_job",
         side_effect=SlurmSubmissionError(1, ["sbatch"], output="", stderr="bad QOS"),
@@ -421,9 +402,7 @@ def test_evaluate_records_the_verdict_and_one_benchmark_row(tmp_path: Path) -> N
     assert ledger == read_test_ledger(tmp_path)
     assert ledger.evaluated_at == later
     assert ledger.exit_status == 0
-    assert ledger.tests == TestCounts(
-        total=4, passed=3, failed=0, skipped=1, ctest_s=3.75
-    )
+    assert ledger.tests == TestCounts(total=4, passed=3, failed=0, skipped=1, ctest_s=3.75)
     (row,) = read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)
     assert row.model_dump() == {
         "recorded_at": later,
@@ -456,9 +435,7 @@ def test_evaluate_records_the_verdict_and_one_benchmark_row(tmp_path: Path) -> N
         "tests_root": tmp_path,
     }
     # Evaluating again changes nothing: one run, one row.
-    assert (
-        evaluate(tmp_path, tmp_path, now=lambda: later + timedelta(hours=1)) == ledger
-    )
+    assert evaluate(tmp_path, tmp_path, now=lambda: later + timedelta(hours=1)) == ledger
     assert len(read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)) == 1
 
 
@@ -507,9 +484,7 @@ def test_evaluate_without_accounting_judges_by_the_report(
     _submit(tmp_path)
     _finish(tmp_path, junit)
     slurm.patch("apptests.slurm_accounting", return_value=None)
-    with caplog.at_level(
-        logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"
-    ):
+    with caplog.at_level(logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"):
         ledger = evaluate(tmp_path, tmp_path)
     assert ledger.exit_status == expected
     assert "no accounting for job 4242" in caplog.text
@@ -518,9 +493,7 @@ def test_evaluate_without_accounting_judges_by_the_report(
     assert row.slurm_job_id == "4242"
 
 
-def test_evaluate_refuses_a_job_still_in_the_queue(
-    tmp_path: Path, slurm: MockerFixture
-) -> None:
+def test_evaluate_refuses_a_job_still_in_the_queue(tmp_path: Path, slurm: MockerFixture) -> None:
     _submit(tmp_path)
     slurm.patch("apptests.queue_states", return_value={"4242": "RUNNING"})
     with pytest.raises(TestsStillQueued, match="job 4242 is still in the queue"):
@@ -534,9 +507,7 @@ def test_evaluate_survives_an_unreadable_report(
 ) -> None:
     _submit(tmp_path)
     _finish(tmp_path, "<testsuite><testcase")
-    with caplog.at_level(
-        logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"
-    ):
+    with caplog.at_level(logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"):
         ledger = evaluate(tmp_path, tmp_path)
     assert ledger.tests is None
     assert ledger.exit_status == 0  # sacct: COMPLETED 0
@@ -565,9 +536,7 @@ def test_a_run_in_place_is_recorded_with_its_exit_status(tmp_path: Path) -> None
             "modulefile": None,
         }
     )
-    started = record_local(
-        _run(root), application="cece", toolchain=None, provenance=local
-    )
+    started = record_local(_run(root), application="cece", toolchain=None, provenance=local)
     assert started.job is None
     assert (started.out_path, started.junit_path) == (
         root / "tests.out",
@@ -586,9 +555,7 @@ def test_a_run_in_place_is_recorded_with_its_exit_status(tmp_path: Path) -> None
     assert row.runtime is Runtime.DOCKER
     assert (row.slurm_job_id, row.slurm_state, row.queue_s) == (None, None, None)
     # The next run in place starts a new record; the rows accumulate.
-    again = record_local(
-        _run(root), application="cece", toolchain=None, provenance=local
-    )
+    again = record_local(_run(root), application="cece", toolchain=None, provenance=local)
     assert again.run_id != started.run_id
     evaluate(root, root, exit_status=0)
     assert len(read_test_benchmarks_csv(root / CONVENTIONS.benchmarks)) == 2
@@ -609,9 +576,7 @@ def test_a_run_in_place_is_recorded_with_its_exit_status(tmp_path: Path) -> None
 # ── cancelling ───────────────────────────────────────────────────────────────
 
 
-def test_cancel_scancels_a_queued_test_job(
-    tmp_path: Path, slurm: MockerFixture
-) -> None:
+def test_cancel_scancels_a_queued_test_job(tmp_path: Path, slurm: MockerFixture) -> None:
     assert apptests.cancel(tmp_path) == []  # no ledger: nothing to cancel
     _submit(tmp_path)
     assert apptests.cancel(tmp_path) == []  # nothing queued
@@ -706,9 +671,7 @@ def test_a_run_in_place_without_its_marker_is_not_a_pass(tmp_path: Path) -> None
 # ── a test job on a named cluster ────────────────────────────────────────────
 
 
-def test_a_test_job_is_followed_on_its_own_cluster(
-    tmp_path: Path, slurm: MockerFixture
-) -> None:
+def test_a_test_job_is_followed_on_its_own_cluster(tmp_path: Path, slurm: MockerFixture) -> None:
     # sbatch said where the job went; every later question goes there.
     slurm.patch("apptests.submit_job", return_value=JobRef("4242", "c7"))
     ledger = _submit(tmp_path)
@@ -754,9 +717,7 @@ def test_a_variants_run_records_the_variant(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("time", ["NaN", "inf", "-0.5", "soon"])
-def test_a_test_without_a_usable_duration_is_still_counted(
-    tmp_path: Path, time: str
-) -> None:
+def test_a_test_without_a_usable_duration_is_still_counted(tmp_path: Path, time: str) -> None:
     # float() takes NaN, inf and a negative number: none is a duration, and
     # one of them must not cost the run its counts.
     report = tmp_path / "junit.xml"
@@ -803,9 +764,7 @@ def test_evaluate_sums_the_counts_of_every_declared_report(tmp_path: Path) -> No
     _finish(tmp_path, _JUNIT)
     (tmp_path / "tests-4242.pytest.xml").write_text(_PYTEST)
     evaluated = evaluate(tmp_path, tmp_path, now=lambda: _T0)
-    assert evaluated.tests == TestCounts(
-        total=7, passed=3, failed=2, skipped=2, ctest_s=4.5
-    )
+    assert evaluated.tests == TestCounts(total=7, passed=3, failed=2, skipped=2, ctest_s=4.5)
     # sacct says COMPLETED 0, the reports say two tests failed.
     assert evaluated.exit_status == 1
     details = junit_details(evaluated)
@@ -827,9 +786,7 @@ def test_a_missing_part_leaves_the_run_without_counts(
     # counts alone would read as "nothing failed".
     _submit(tmp_path, junit_parts=["pytest"])
     _finish(tmp_path, _PASSING)
-    with caplog.at_level(
-        logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"
-    ):
+    with caplog.at_level(logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"):
         ledger = evaluate(tmp_path, tmp_path)
     assert ledger.tests is None
     assert ledger.exit_status == 0  # sacct: COMPLETED 0, as without a report
@@ -845,18 +802,14 @@ def test_an_unreadable_part_leaves_the_run_without_counts(
     _submit(tmp_path, junit_parts=["pytest"])
     _finish(tmp_path, _PASSING)
     (tmp_path / "tests-4242.pytest.xml").write_text("<testsuites><testsuite")
-    with caplog.at_level(
-        logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"
-    ):
+    with caplog.at_level(logging.WARNING, logger=f"{LOG_CONVENTIONS.logger_name}.apptests"):
         ledger = evaluate(tmp_path, tmp_path)
     assert ledger.tests is None
     assert "tests-4242.pytest.xml: not a junit report" in caplog.text
 
 
 def test_a_run_in_place_records_and_sums_its_parts(tmp_path: Path) -> None:
-    (tmp_path / "tests.out").write_text(
-        "tic: 2026-11-16T12:00:00Z\ntoc: 2026-11-16T12:00:30Z\n"
-    )
+    (tmp_path / "tests.out").write_text("tic: 2026-11-16T12:00:00Z\ntoc: 2026-11-16T12:00:30Z\n")
     (tmp_path / "tests.xml").write_text(_PASSING)
     (tmp_path / "tests.pytest.xml").write_text(_PYTEST)
     started = record_local(
@@ -879,9 +832,7 @@ def test_a_run_in_place_records_and_sums_its_parts(tmp_path: Path) -> None:
 
 def test_a_ledger_from_before_the_parts_has_one_report(tmp_path: Path) -> None:
     (tmp_path / "tests.xml").write_text(_PASSING)
-    record_local(
-        _run(tmp_path), application="cece", toolchain=None, provenance=_PROVENANCE
-    )
+    record_local(_run(tmp_path), application="cece", toolchain=None, provenance=_PROVENANCE)
     path = path_of_test_ledger(tmp_path)
     kept = [line for line in path.read_text().splitlines() if "junit_parts" not in line]
     assert len(kept) < len(path.read_text().splitlines())  # the key was written
@@ -954,9 +905,7 @@ def test_a_run_without_capture_patterns_captures_nothing(tmp_path: Path) -> None
     assert _submit(tmp_path / "other", capture=["x"]).capture == ["x"]
 
 
-def test_the_rows_failed_names_are_one_bounded_cell(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_the_rows_failed_names_are_one_bounded_cell(tmp_path: Path, mocker: MockerFixture) -> None:
     # Names are joined by ';' (one inside a name is written ','), and a run
     # where everything failed does not write a cell of a thousand names.
     mocker.patch(
@@ -971,9 +920,7 @@ def test_the_rows_failed_names_are_one_bounded_cell(
         '<testcase name="e"><failure/></testcase>'
         "</testsuite>"
     )
-    record_local(
-        _run(tmp_path), application="cece", toolchain=None, provenance=_PROVENANCE
-    )
+    record_local(_run(tmp_path), application="cece", toolchain=None, provenance=_PROVENANCE)
     evaluate(tmp_path, tmp_path, exit_status=8, now=lambda: _T0)
     (row,) = read_test_benchmarks_csv(tmp_path / CONVENTIONS.benchmarks)
     assert row.failed_tests == "a,b;c;(+2 more)"

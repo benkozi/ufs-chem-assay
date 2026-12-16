@@ -50,15 +50,11 @@ _LOGGERS = {"logger", "_logger"}
 
 
 def _allowed(module: str) -> set[str]:
-    return set().union(
-        *(table.get(module, set()) for table in (_TYPE_ALIASES, _STATE, _OBJECTS))
-    )
+    return set().union(*(table.get(module, set()) for table in (_TYPE_ALIASES, _STATE, _OBJECTS)))
 
 
 def _modules() -> list[Path]:
-    return sorted(
-        path for path in SRC.rglob("*.py") if "tests" not in path.relative_to(SRC).parts
-    )
+    return sorted(path for path in SRC.rglob("*.py") if "tests" not in path.relative_to(SRC).parts)
 
 
 def _bound(tree: ast.Module) -> list[tuple[str, ast.expr]]:
@@ -66,9 +62,7 @@ def _bound(tree: ast.Module) -> list[tuple[str, ast.expr]]:
     for node in tree.body:
         if isinstance(node, ast.Assign):
             bound += [
-                (target.id, node.value)
-                for target in node.targets
-                if isinstance(target, ast.Name)
+                (target.id, node.value) for target in node.targets if isinstance(target, ast.Name)
             ]
         elif (
             isinstance(node, ast.AnnAssign)

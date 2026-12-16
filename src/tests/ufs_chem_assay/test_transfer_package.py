@@ -123,9 +123,7 @@ def test_git_plans_the_write_and_the_four_commands(tmp_path: Path) -> None:
     ]
 
 
-def test_git_delivers_a_copy_and_leaves_the_source(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_git_delivers_a_copy_and_leaves_the_source(tmp_path: Path, mocker: MockerFixture) -> None:
     run = mocker.patch("transfer.git.subprocess.run", side_effect=_ok)
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -140,9 +138,7 @@ def test_git_delivers_a_copy_and_leaves_the_source(
     assert not list(repo.glob(".*partial"))
 
 
-def test_git_cannot_write_into_a_missing_directory(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_git_cannot_write_into_a_missing_directory(tmp_path: Path, mocker: MockerFixture) -> None:
     run = mocker.patch("transfer.git.subprocess.run", side_effect=_ok)
     git = GitDestination(GitDestinationConfig(dir=tmp_path / "missing"))
     with pytest.raises(DeliveryError, match=r"cannot write .*missing/assay-x\.zip"):
@@ -151,9 +147,7 @@ def test_git_cannot_write_into_a_missing_directory(
 
 
 def test_an_outcome_says_whether_it_was_delivered() -> None:
-    assert DeliveryOutcome(
-        kind="git", status="delivered", location="/r/a.zip"
-    ).delivered
+    assert DeliveryOutcome(kind="git", status="delivered", location="/r/a.zip").delivered
     assert not DeliveryOutcome(kind="git", status="over_limit").delivered
 
 
@@ -187,9 +181,7 @@ def _s3(profile: str | None = None, store: str = _URI) -> S3Destination:
 
 def _listing(*keys: str) -> list[S3Object]:
     return [
-        S3Object(
-            uri=f"{_URI}/{key}", size=3, modified=datetime(2026, 12, 14, tzinfo=UTC)
-        )
+        S3Object(uri=f"{_URI}/{key}", size=3, modified=datetime(2026, 12, 14, tzinfo=UTC))
         for key in keys
     ]
 
@@ -198,9 +190,7 @@ def _result(config: S3SyncConfig) -> S3SyncResult:
     return S3SyncResult(argv=config.argv, returncode=0, output="", dry_run=False)
 
 
-def test_s3_is_prepared_by_reaching_the_bucket(
-    mocker: MockerFixture, tmp_path: Path
-) -> None:
+def test_s3_is_prepared_by_reaching_the_bucket(mocker: MockerFixture, tmp_path: Path) -> None:
     reach = mocker.patch("transfer.store.check_reachable")
     _s3().prepare()
     reach.assert_called_once_with(_URI)
@@ -218,9 +208,7 @@ def test_a_run_zip_is_told_apart_by_its_digest_not_its_name() -> None:
     assert _s3().taken("assay-x") is None
 
 
-def test_s3_lists_the_run_once_for_its_digest(
-    mocker: MockerFixture, tmp_path: Path
-) -> None:
+def test_s3_lists_the_run_once_for_its_digest(mocker: MockerFixture, tmp_path: Path) -> None:
     ls = mocker.patch(
         "transfer.store.ls",
         return_value=_listing(
@@ -259,9 +247,7 @@ def test_s3_failures_are_delivery_errors(
     mocker: MockerFixture, tmp_path: Path, error: Exception, detail: str
 ) -> None:
     mocker.patch("transfer.store.ls", side_effect=error)
-    with pytest.raises(
-        DeliveryError, match=f"cannot list {_URI}/runs/{_RUN}: {detail}"
-    ):
+    with pytest.raises(DeliveryError, match=f"cannot list {_URI}/runs/{_RUN}: {detail}"):
         _s3().held(_payload(tmp_path))
 
 
@@ -330,9 +316,7 @@ def test_s3_uploads_the_zip_under_its_digest_and_the_shared_files_raw(
     assert shared_files == {"oneapi/tests/a/benchmarks.csv": b"rows\n"}
 
 
-def test_a_held_run_sends_only_the_shared_files(
-    mocker: MockerFixture, tmp_path: Path
-) -> None:
+def test_a_held_run_sends_only_the_shared_files(mocker: MockerFixture, tmp_path: Path) -> None:
     mocker.patch("transfer.store.ls", return_value=_listing(_KEY))
     sync = mocker.patch("transfer.store.sync")
     delivered = _s3().deliver(_payload(tmp_path))
@@ -340,9 +324,7 @@ def test_a_held_run_sends_only_the_shared_files(
     sync.assert_not_called()  # no shared files either
 
 
-def test_a_failed_upload_is_a_delivery_error(
-    mocker: MockerFixture, tmp_path: Path
-) -> None:
+def test_a_failed_upload_is_a_delivery_error(mocker: MockerFixture, tmp_path: Path) -> None:
     mocker.patch("transfer.store.ls", return_value=[])
     mocker.patch(
         "transfer.store.sync",
@@ -417,9 +399,7 @@ def test_a_payload_takes_only_what_the_graph_names_and_the_root_holds(
         run_id="01JGONE",
         created_at=datetime.now(UTC),
         previous_nodes={
-            "build": _carried(
-                "build", NodeRole.BUILD, log=earlier.logs_dir / "build.log"
-            ),
+            "build": _carried("build", NodeRole.BUILD, log=earlier.logs_dir / "build.log"),
             "elsewhere": _carried("elsewhere", NodeRole.BUILD, log=outside),
             "silent": _carried("silent", NodeRole.BUILD, log=None),
             "never": _carried("never", NodeRole.TEST, log=None),
@@ -432,13 +412,9 @@ def test_a_payload_takes_only_what_the_graph_names_and_the_root_holds(
     ]
 
 
-def test_git_cannot_write_a_copy_it_cannot_finish(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_git_cannot_write_a_copy_it_cannot_finish(tmp_path: Path, mocker: MockerFixture) -> None:
     run = mocker.patch("transfer.git.subprocess.run", side_effect=_ok)
-    mocker.patch(
-        "transfer.git.atomic_copy", side_effect=OSError(28, "No space left on device")
-    )
+    mocker.patch("transfer.git.atomic_copy", side_effect=OSError(28, "No space left on device"))
     repo = tmp_path / "repo"
     repo.mkdir()
     git = GitDestination(GitDestinationConfig(dir=repo))
@@ -449,9 +425,7 @@ def test_git_cannot_write_a_copy_it_cannot_finish(
     run.assert_not_called()
 
 
-def test_git_failing_to_start_is_a_delivery_error(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_git_failing_to_start_is_a_delivery_error(tmp_path: Path, mocker: MockerFixture) -> None:
     mocker.patch(
         "transfer.git.subprocess.run",
         side_effect=FileNotFoundError(2, "No such file or directory"),
@@ -464,9 +438,7 @@ def test_git_failing_to_start_is_a_delivery_error(
         git.prepare()
 
 
-def test_s3_plans_only_when_the_bucket_is_reachable(
-    mocker: MockerFixture, tmp_path: Path
-) -> None:
+def test_s3_plans_only_when_the_bucket_is_reachable(mocker: MockerFixture, tmp_path: Path) -> None:
     mocker.patch(
         "transfer.store.check_reachable",
         side_effect=ConnectionError("cannot reach ufs-chem.s3.amazonaws.com:443"),
@@ -477,9 +449,7 @@ def test_s3_plans_only_when_the_bucket_is_reachable(
     ls.assert_not_called()
 
 
-def test_an_atomic_copy_replaces_the_target_whole(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_an_atomic_copy_replaces_the_target_whole(tmp_path: Path, mocker: MockerFixture) -> None:
     source, target = tmp_path / "new.csv", tmp_path / "store" / "benchmarks.csv"
     source.write_text("new\n")
     target.parent.mkdir()

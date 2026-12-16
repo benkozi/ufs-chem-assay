@@ -43,9 +43,7 @@ def test_maccity_pipeline_runs_all_combos_mocked(
                 combo,
                 app.effective_parameters(
                     combo,
-                    app.build_config(
-                        combo, output_directory=".", config_path=suite.config_path
-                    ),
+                    app.build_config(combo, output_directory=".", config_path=suite.config_path),
                 ),
             )
             for combo in combos
@@ -113,9 +111,7 @@ def test_maccity_pipeline_runs_all_combos_mocked(
         assert call.kwargs["timeout"] == effective_timeout
 
 
-def test_write_config_default_writes_the_single_yaml(
-    tmp_path: Path, suite_path: Path
-) -> None:
+def test_write_config_default_writes_the_single_yaml(tmp_path: Path, suite_path: Path) -> None:
     """The base-class default: one <combo_id>.yaml in the combo directory,
     the driver's argument being that file name. A directory-configuration
     adapter overrides it."""
@@ -123,9 +119,7 @@ def test_write_config_default_writes_the_single_yaml(
     suite = load_suite(suite_path)
     base_config = CeceConfig.from_yaml(suite.config_path)
     (combo,) = enumerate_combos(app.dimensions(suite.sweep, base_config))[:1]
-    config = app.build_config(
-        combo, output_directory="/out", config_path=suite.config_path
-    )
+    config = app.build_config(combo, output_directory="/out", config_path=suite.config_path)
     combo_dir = tmp_path / "01ABC"
     combo_dir.mkdir()
 

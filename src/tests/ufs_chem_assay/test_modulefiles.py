@@ -127,9 +127,7 @@ def test_the_gaea_c7_file_loads_the_environments_yaml_cpp() -> None:
     assert 'local yaml_cpp_ver = pin("yaml_cpp_ver")' in text
     assert _loads(text, 'load(pathJoin("yaml-cpp", yaml_cpp_ver))')
     assert _loads(text, 'load("yaml-cpp")')
-    assert text.index('load("yaml-cpp")') > text.index(
-        'load(pathJoin("stack-cray-mpich"'
-    )
+    assert text.index('load("yaml-cpp")') > text.index('load(pathJoin("stack-cray-mpich"')
 
 
 _PIN_HELPER = """local function pin(name)

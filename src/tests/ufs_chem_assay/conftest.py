@@ -78,6 +78,4 @@ def maccity_n_timesteps() -> int:
 def maccity_expected_filenames(maccity_n_timesteps: int) -> set[str]:
     """Correct output names: hours 1..N (first write at the end of the first
     timestep, not t=0)."""
-    return {
-        f"cece_20100101_{hour:02d}0000.nc" for hour in range(1, maccity_n_timesteps + 1)
-    }
+    return {f"cece_20100101_{hour:02d}0000.nc" for hour in range(1, maccity_n_timesteps + 1)}

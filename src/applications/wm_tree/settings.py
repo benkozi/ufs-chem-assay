@@ -13,12 +13,8 @@ class WmTreeSettings(ApplicationSettings):
 
     model_config = SettingsConfigDict(env_prefix=env_prefix)
 
-    docker_image: str = Field(
-        "", description="Unused: the tree builds natively; there is no image"
-    )
-    driver_path: str = Field(
-        "", description="Unused: the tree is built and nothing of it is run"
-    )
+    docker_image: str = Field("", description="Unused: the tree builds natively; there is no image")
+    driver_path: str = Field("", description="Unused: the tree is built and nothing of it is run")
 
     def commit_sha(self) -> str | None:
         """None: the project ships with the harness, so its version is the

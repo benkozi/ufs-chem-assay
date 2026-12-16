@@ -21,9 +21,7 @@ class OverrideConventions(StrictModel):
 
     key_separator: str = Field(
         ":",
-        description=(
-            "What separates the parts of an override's key path (`a:b:c=value`)"
-        ),
+        description=("What separates the parts of an override's key path (`a:b:c=value`)"),
     )
 
 

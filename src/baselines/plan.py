@@ -36,9 +36,7 @@ def publishable(rows: Sequence[TestReportRow]) -> tuple[bool, str]:
     against the old baseline failed. Skips are allowed (a suite with stats
     off, a dry run) — a dry run publishes nothing because its driver test
     skipped, with no special case."""
-    driver = [
-        row for row in rows if _test_name(row) == BASELINE_CONVENTIONS.driver_test
-    ]
+    driver = [row for row in rows if _test_name(row) == BASELINE_CONVENTIONS.driver_test]
     if not driver:
         return False, f"{BASELINE_CONVENTIONS.driver_test} did not run"
     if driver[0].result != "passed":
@@ -47,8 +45,7 @@ def publishable(rows: Sequence[TestReportRow]) -> tuple[bool, str]:
         {
             _test_name(row)
             for row in rows
-            if row.result == "failed"
-            and _test_name(row) != BASELINE_CONVENTIONS.comparison_test
+            if row.result == "failed" and _test_name(row) != BASELINE_CONVENTIONS.comparison_test
         }
     )
     if failed:
@@ -158,10 +155,7 @@ def _entries_as_run(run: RunManifest, path: Path, suite: SuiteConfig) -> SuiteCo
             f"(recorded suites: {sorted(recorded)})"
         )
     mine = [e.model_dump(exclude={"ulid"}) for e in suite.baseline_comparisons]
-    theirs = [
-        e.model_dump(exclude={"ulid"})
-        for e in recorded[suite.name].baseline_comparisons
-    ]
+    theirs = [e.model_dump(exclude={"ulid"}) for e in recorded[suite.name].baseline_comparisons]
     if mine != theirs:
         raise ValueError(
             f"suite {suite.name!r} ({path}): baseline_comparisons differ from the ones "
@@ -189,9 +183,7 @@ def load_run(
         _entries_as_run(run, path, suite)
         base = app.config_model.from_yaml(suite.config_path)
         combos = enumerate_combos(app.dimensions(suite.sweep, base))
-        baselines = resolve_baseline_comparisons(
-            app, suite.baseline_comparisons, combos
-        )
+        baselines = resolve_baseline_comparisons(app, suite.baseline_comparisons, combos)
         mine = combos_csv[combos_csv["suite"] == suite.name]
         ids = dict(zip(mine["name"], mine["combo_id"], strict=False))
         missing = sorted(set(baselines) - set(ids))

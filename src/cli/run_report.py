@@ -100,8 +100,7 @@ class RunReportConventions(StrictModel):
     default_tail: int = Field(
         15,
         description=(
-            "How many lines of a failed job's output the report shows, unless told "
-            "otherwise"
+            "How many lines of a failed job's output the report shows, unless told otherwise"
         ),
     )
     no_out: str = Field(
@@ -109,9 +108,7 @@ class RunReportConventions(StrictModel):
         description="What the report says of a job with no .out",
     )
     failed_line: re.Pattern[str] = Field(
-        re.compile(
-            r"^FAILED \S*::(?P<test>\w+)\[(?P<id>[^\]]*)\](?: - (?P<message>.*))?$"
-        ),
+        re.compile(r"^FAILED \S*::(?P<test>\w+)\[(?P<id>[^\]]*)\](?: - (?P<message>.*))?$"),
         description=(
             "pytest's short-summary FAILED line: the test, its id and message "
             "(Decision 4 of the design)"
@@ -130,9 +127,7 @@ class RunReportConventions(StrictModel):
             "publishing baselines failed:",
             "uploading output failed:",
         ),
-        description=(
-            "The session-end pipeline's ERROR messages the report names as issues"
-        ),
+        description=("The session-end pipeline's ERROR messages the report names as issues"),
     )
     errorish: re.Pattern[str] = Field(
         re.compile(r"\bERROR\b|\bError\b|\berror:|Traceback"),
@@ -173,8 +168,7 @@ class RunReportConventions(StrictModel):
             NodeRole.TEST,
         ),
         description=(
-            "The lane roles a test run stands on, in the order a missing run's cause "
-            "is sought."
+            "The lane roles a test run stands on, in the order a missing run's cause is sought."
         ),
     )
     stamp: str = Field(
@@ -182,18 +176,12 @@ class RunReportConventions(StrictModel):
         description="The format of the report's times",
     )
     reason: re.Pattern[str] = Field(
-        re.compile(
-            r"(?i)error|fatal|exceed|abort|srun:|assert|not found|timeout|killed"
-        ),
-        description=(
-            "What a line of a failed test's output looks like when it says why."
-        ),
+        re.compile(r"(?i)error|fatal|exceed|abort|srun:|assert|not found|timeout|killed"),
+        description=("What a line of a failed test's output looks like when it says why."),
     )
     reason_width: int = Field(
         240,
-        description=(
-            "A reason line's width in the report; a longer one is cut, and marked."
-        ),
+        description=("A reason line's width in the report; a longer one is cut, and marked."),
     )
 
 
@@ -247,9 +235,7 @@ class Issue(StrictModel):
             "the Slurm state and exit, or what is missing"
         )
     )
-    job_id: str | None = Field(
-        default=None, description="The Slurm job id, when there was a job"
-    )
+    job_id: str | None = Field(default=None, description="The Slurm job id, when there was a job")
     slurm_state: str | None = Field(
         default=None, description="Slurm's State as the benchmark row recorded it"
     )
@@ -352,9 +338,7 @@ class EarlierRun(StrictModel):
     run_id: str = Field(description="The earlier run's ULID")
     job_id: str | None = Field(description="Its Slurm job; None for a run in place")
     exit_code: int | None = Field(description="Its verdict (0: every test passed)")
-    tests_passed: int | None = Field(
-        description="Its passed tests; None without a report"
-    )
+    tests_passed: int | None = Field(description="Its passed tests; None without a report")
     tests_total: int | None = Field(description="Its tests; None without a report")
     failed_tests: str | None = Field(
         default=None,
@@ -388,23 +372,15 @@ class TestsSummary(StrictModel):
     exit_status: int | None = Field(
         description="The run's verdict (0: every test passed); None until evaluated"
     )
-    evaluated_at: datetime | None = Field(
-        description="When the run was evaluated; None until then"
-    )
+    evaluated_at: datetime | None = Field(description="When the run was evaluated; None until then")
     submitted_by: str | None = Field(description="user@host that launched the run")
-    job_id: str | None = Field(
-        description="The run's Slurm job; None for a run in place"
-    )
-    tests: TestCounts | None = Field(
-        description="The junit report's counts; None without a report"
-    )
+    job_id: str | None = Field(description="The run's Slurm job; None for a run in place")
+    tests: TestCounts | None = Field(description="The junit report's counts; None without a report")
     wall_s: float | None = Field(
         description="toc - tic around the tests, from the run's benchmark row"
     )
     out: Path | None = Field(description="The run's output; None before a run")
-    junit: Path | None = Field(
-        description="The run's junit report path; None before a run"
-    )
+    junit: Path | None = Field(description="The run's junit report path; None before a run")
     skipped_tests: list[str] = Field(
         default_factory=list,
         description=(
@@ -420,9 +396,7 @@ class TestsSummary(StrictModel):
             "many as the report's tail"
         ),
     )
-    captured_total: int = Field(
-        default=0, description="How many lines the ledger has captured"
-    )
+    captured_total: int = Field(default=0, description="How many lines the ledger has captured")
     earlier_runs: int = Field(
         default=0,
         description=(
@@ -457,11 +431,7 @@ class TestsSummary(StrictModel):
 
     @property
     def ok(self) -> bool:
-        return (
-            self.state is SessionState.EVALUATED
-            and self.exit_status == 0
-            and not self.issues
-        )
+        return self.state is SessionState.EVALUATED and self.exit_status == 0 and not self.issues
 
 
 class StageSummary(StrictModel):
@@ -476,11 +446,7 @@ class StageSummary(StrictModel):
     def label(self) -> str:
         n = self.node
         if n.role is NodeRole.MODULEFILES:
-            return (
-                f"modulefiles {n.toolchain}"
-                if n.toolchain is not None
-                else "modulefiles"
-            )
+            return f"modulefiles {n.toolchain}" if n.toolchain is not None else "modulefiles"
         parts = [n.application, n.toolchain, n.build]
         joined = "/".join(part for part in parts if part)
         if n.role is NodeRole.BUILD_FINISH:
@@ -629,9 +595,7 @@ def _messages(
     if exact:
         return exact
     return [
-        m
-        for t, i, m in log.failed
-        if t == test and i not in known and i.rsplit("-", 1)[0] in parts
+        m for t, i, m in log.failed if t == test and i not in known and i.rsplit("-", 1)[0] in parts
     ]
 
 
@@ -640,8 +604,7 @@ def _driver_detail(
 ) -> str:
     if missing:
         return (
-            f"driver failed; sacct has no record of job {job_id} "
-            f"(check by hand: sacct -j {job_id})"
+            f"driver failed; sacct has no record of job {job_id} (check by hand: sacct -j {job_id})"
         )
     parts: list[str] = []
     if bench is not None and bench.slurm_state is not None:
@@ -714,9 +677,7 @@ def _combination_issue(
         bench is not None and bench.comparison_result == "failed"
     ):
         kind = IssueKind.COMPARISON_FAILED
-        messages = _messages(
-            log, BASELINE_CONVENTIONS.comparison_test, suite, combo, known
-        )
+        messages = _messages(log, BASELINE_CONVENTIONS.comparison_test, suite, combo, known)
         decorated = bool(messages)
         if messages:
             detail = f"{BASELINE_CONVENTIONS.comparison_test}: {'; '.join(messages)}"
@@ -765,9 +726,7 @@ def _comparison_bucket(bench: BenchmarkRow) -> str:
 # ── one session ──────────────────────────────────────────────────────────────
 
 
-def _summary(
-    root: Path, application: str, session: str | None, **values: object
-) -> SessionSummary:
+def _summary(root: Path, application: str, session: str | None, **values: object) -> SessionSummary:
     """A summary with the fields a stopped-early classification leaves
     empty filled in."""
     defaults: dict[str, object] = {
@@ -820,6 +779,70 @@ def summarize_session(
     return summary
 
 
+def _missing_manifest_issue(
+    root: Path,
+    node: GraphNode | None,
+    all_nodes: Mapping[str, GraphNode] | None,
+) -> Issue:
+    if node is not None and node.state is not NodeState.PASSED:
+        if node.state is NodeState.BLOCKED and node.blocked_by:
+            cause = _cause_text(node.blocked_by, all_nodes)
+            why = f"{node.script} blocked by {node.blocked_by} ({cause})"
+        else:
+            why = f"{node.script} {outcome_text(node)}"
+        detail = f"no {CONVENTIONS.run_manifest} at {root}; {why}"
+    else:
+        detail = f"no {CONVENTIONS.run_manifest} at {root}; the harness stage has not run"
+    return Issue(kind=IssueKind.NOT_SUBMITTED, detail=detail)
+
+
+def _tally_combinations(
+    root: Path,
+    combinations: list[tuple[str, str, str]],
+    rows: list[TestReportRow],
+    by_combo_id: dict[str, BenchmarkRow],
+    job_ids: dict[str, str],
+    log: _LogLines,
+    log_path: Path | None,
+    tail: int,
+) -> tuple[int, int, dict[str, int], list[Issue]]:
+    known = frozenset(
+        form for _combo_id, suite, name in combinations for form in (name, f"{suite}/{name}")
+    )
+    clean = not_run = 0
+    comparisons: Counter[str] = Counter()
+    combo_issues: list[Issue] = []
+    for combo_id, suite, name in combinations:
+        mine = [row for row in rows if row.combo_id == combo_id]
+        if not mine:
+            not_run += 1
+            continue
+        bench = by_combo_id.get(combo_id)
+        issue = _combination_issue(
+            root,
+            combo_id,
+            suite,
+            name,
+            mine,
+            bench,
+            job_ids.get(combo_id),
+            log,
+            log_path,
+            tail,
+            known,
+        )
+        if issue is None:
+            clean += 1
+        else:
+            combo_issues.append(issue)
+        # The comparison ran whenever the driver passed: count it then.
+        if bench is not None and (
+            issue is None or issue.kind not in RUN_REPORT_CONVENTIONS.driver_kinds
+        ):
+            comparisons[_comparison_bucket(bench)] += 1
+    return clean, not_run, dict(comparisons), combo_issues
+
+
 def _classify_session(
     root: Path,
     *,
@@ -833,21 +856,7 @@ def _classify_session(
     log = _parse_log(log_path)
     issues: list[Issue] = []
     if not (root / CONVENTIONS.run_manifest).is_file():
-        if node is not None and node.state is not NodeState.PASSED:
-            if node.state is NodeState.BLOCKED and node.blocked_by:
-                cause = _cause_text(node.blocked_by, all_nodes)
-                why = f"{node.script} blocked by {node.blocked_by} ({cause})"
-            else:
-                why = f"{node.script} {outcome_text(node)}"
-            detail = f"no {CONVENTIONS.run_manifest} at {root}; {why}"
-        else:
-            detail = f"no {CONVENTIONS.run_manifest} at {root}; the harness stage has not run"
-        issues.append(
-            Issue(
-                kind=IssueKind.NOT_SUBMITTED,
-                detail=detail,
-            )
-        )
+        issues.append(_missing_manifest_issue(root, node, all_nodes))
         return _summary(root, application, session, log=log_path, issues=issues)
     run = read_run(root)
     combinations = _combinations(root)
@@ -881,9 +890,7 @@ def _classify_session(
         )
         recorded = {job.combo_id for job in ledger.jobs}
         missing = [
-            f"{suite}/{name}"
-            for combo_id, suite, name in combinations
-            if combo_id not in recorded
+            f"{suite}/{name}" for combo_id, suite, name in combinations if combo_id not in recorded
         ]
         if missing:
             state = SessionState.SUBMISSION_INCOMPLETE
@@ -891,8 +898,7 @@ def _classify_session(
                 Issue(
                     kind=IssueKind.SUBMISSION_INCOMPLETE,
                     detail=(
-                        f"{len(missing)} combination(s) have no recorded job: "
-                        f"{', '.join(missing)}"
+                        f"{len(missing)} combination(s) have no recorded job: {', '.join(missing)}"
                     ),
                 )
             )
@@ -911,9 +917,7 @@ def _classify_session(
                 root,
                 application,
                 session,
-                state=SessionState.NOT_EVALUATED
-                if state is SessionState.EVALUATED
-                else state,
+                state=SessionState.NOT_EVALUATED if state is SessionState.EVALUATED else state,
                 issues=issues,
                 **common,
             )
@@ -957,9 +961,7 @@ def _classify_session(
     by_combo_id = {row.combo_id: row for row in benchmarks}
     job_ids = {job.combo_id: job.job_id for job in ledger.jobs} if ledger else {}
     counts = Counter(row.result for row in rows)
-    tests = {
-        result: counts.get(result, 0) for result in RUN_REPORT_CONVENTIONS.test_results
-    }
+    tests = {result: counts.get(result, 0) for result in RUN_REPORT_CONVENTIONS.test_results}
     issues.extend(
         Issue(
             kind=IssueKind.PIPELINE_ERROR,
@@ -968,41 +970,10 @@ def _classify_session(
         )
         for message in log.pipeline
     )
-    known = frozenset(
-        form
-        for _combo_id, suite, name in combinations
-        for form in (name, f"{suite}/{name}")
+    clean, not_run, comparisons, combo_issues = _tally_combinations(
+        root, combinations, rows, by_combo_id, job_ids, log, log_path, tail
     )
-    clean = not_run = 0
-    comparisons: Counter[str] = Counter()
-    for combo_id, suite, name in combinations:
-        mine = [row for row in rows if row.combo_id == combo_id]
-        if not mine:
-            not_run += 1
-            continue
-        bench = by_combo_id.get(combo_id)
-        issue = _combination_issue(
-            root,
-            combo_id,
-            suite,
-            name,
-            mine,
-            bench,
-            job_ids.get(combo_id),
-            log,
-            log_path,
-            tail,
-            known,
-        )
-        if issue is None:
-            clean += 1
-        else:
-            issues.append(issue)
-        # The comparison ran whenever the driver passed: count it then.
-        if bench is not None and (
-            issue is None or issue.kind not in RUN_REPORT_CONVENTIONS.driver_kinds
-        ):
-            comparisons[_comparison_bucket(bench)] += 1
+    issues.extend(combo_issues)
     return _summary(
         root,
         application,
@@ -1011,7 +982,7 @@ def _classify_session(
         tests=tests,
         clean=clean,
         not_run=not_run,
-        comparisons=dict(comparisons),
+        comparisons=comparisons,
         issues=issues,
         **common,
     )
@@ -1035,11 +1006,7 @@ def _test_rows(root: Path) -> list[TestBenchmarkRow]:
 def outcome_text(node: GraphNode) -> str:
     """failed (exit N), failed, blocked (by <id>), blocked, passed, pending, or running."""
     if node.state is NodeState.FAILED:
-        return (
-            f"failed (exit {node.exit_status})"
-            if node.exit_status is not None
-            else "failed"
-        )
+        return f"failed (exit {node.exit_status})" if node.exit_status is not None else "failed"
     if node.state is NodeState.BLOCKED:
         return f"blocked (by {node.blocked_by})" if node.blocked_by else "blocked"
     return node.state.value
@@ -1113,9 +1080,7 @@ def reason_lines(failure: JunitFailure, limit: int) -> list[str]:
         keep: list[int] = []
         for index, line in enumerate(output):
             if RUN_REPORT_CONVENTIONS.reason.search(line):
-                keep += [
-                    i for i in (index, index + 1) if i < len(output) and i not in keep
-                ]
+                keep += [i for i in (index, index + 1) if i < len(output) and i not in keep]
         body = [output[i] for i in keep[:limit]] or output[-limit:]
         body.append(f"({len(output)} lines of output in the junit report)")
     return [_cut(line) for line in [*head, *body]]
@@ -1146,11 +1111,7 @@ def _stale(test_run_id: str, lane: Mapping[NodeRole, GraphNode]) -> Issue | None
         (NodeRole.BUILD_FINISH, "build finish"),
     ):
         node = lane.get(role)
-        if (
-            node is not None
-            and node.started_at is not None
-            and node.started_at > created
-        ):
+        if node is not None and node.started_at is not None and node.started_at > created:
             later = (node, what)
             break
     if later is None:
@@ -1177,6 +1138,98 @@ def _stale(test_run_id: str, lane: Mapping[NodeRole, GraphNode]) -> Issue | None
             f"{outcome_text(node)} at {node.started_at.strftime(RUN_REPORT_CONVENTIONS.stamp)}); the "
             f"result is from {created.strftime(RUN_REPORT_CONVENTIONS.stamp)}"
         ),
+    )
+
+
+def _missing_test_ledger_summary(
+    root: Path,
+    run_dir: Path | None,
+    application: str,
+    toolchain: str | None,
+    build: str | None,
+    lane: Mapping[NodeRole, GraphNode],
+    all_nodes: Mapping[str, GraphNode] | None,
+) -> TestsSummary:
+    test_node = lane.get(NodeRole.TEST)
+    if test_node is not None and test_node.state is NodeState.BLOCKED and test_node.blocked_by:
+        cause_text = _cause_text(test_node.blocked_by, all_nodes, lane)
+        detail = f"no test run: blocked by {test_node.blocked_by} ({cause_text})"
+    else:
+        cause = next(
+            (
+                node
+                for role in RUN_REPORT_CONVENTIONS.test_lane
+                if (node := lane.get(role)) is not None and node.state is not NodeState.PASSED
+            ),
+            None,
+        )
+        detail = (
+            (
+                "no test run recorded (the lane's test node names none): the test stage has not run"
+                if run_dir is None
+                else f"no test run recorded ({run_dir} has no "
+                f"{CONVENTIONS.test_ledger}): the test stage has not run"
+            )
+            if cause is None
+            else f"no test run: {cause.script} {outcome_text(cause)}"
+        )
+    return TestsSummary(
+        application=application,
+        toolchain=toolchain,
+        build=build,
+        root=root,
+        run_dir=run_dir,
+        run_id=None,
+        state=SessionState.NOT_SUBMITTED,
+        exit_status=None,
+        evaluated_at=None,
+        submitted_by=None,
+        job_id=None,
+        tests=None,
+        wall_s=None,
+        out=None,
+        junit=None,
+        issues=[Issue(kind=IssueKind.NOT_SUBMITTED, detail=detail)],
+    )
+
+
+def _failed_test_issue(
+    exit_status: int | None,
+    out_path: Path,
+    counts: TestCounts | None,
+    row: TestBenchmarkRow | None,
+    failed: Sequence[JunitFailure],
+    job_id: str | None,
+    existing: list[Path],
+    tail: int,
+) -> Issue:
+    slurm_state = row.slurm_state if row else None
+    if counts is not None and counts.failed:
+        kind = IssueKind.TESTS_FAILED
+        detail = f"{counts.failed} of {counts.total} tests failed"
+    else:
+        kind = IssueKind.TESTS_JOB_FAILED
+        subject = (
+            f"the test job ended {slurm_state or 'in an unknown state'}"
+            if job_id is not None
+            else "the test command failed"
+        )
+        reason = "with no junit report" if counts is None else "without a failed test in its report"
+        detail = f"{subject} (exit {exit_status}) {reason}"
+    return Issue(
+        kind=kind,
+        detail=detail,
+        job_id=job_id,
+        slurm_state=slurm_state,
+        exit_code=exit_status,
+        failed_tests=[failure.name for failure in failed],
+        reasons=[
+            FailureReason(name=failure.name, lines=lines)
+            for failure in failed
+            if (lines := reason_lines(failure, tail))
+        ],
+        out_tail=tail_lines(out_path, tail) or [],
+        paths=existing,
     )
 
 
@@ -1212,52 +1265,8 @@ def summarize_tests(
     regular expression)."""
     lane = lane or {}
     if run_dir is None or not path_of_test_ledger(run_dir).is_file():
-        test_node = lane.get(NodeRole.TEST)
-        if (
-            test_node is not None
-            and test_node.state is NodeState.BLOCKED
-            and test_node.blocked_by
-        ):
-            cause_text = _cause_text(test_node.blocked_by, all_nodes, lane)
-            detail = f"no test run: blocked by {test_node.blocked_by} ({cause_text})"
-        else:
-            cause = next(
-                (
-                    node
-                    for role in RUN_REPORT_CONVENTIONS.test_lane
-                    if (node := lane.get(role)) is not None
-                    and node.state is not NodeState.PASSED
-                ),
-                None,
-            )
-            detail = (
-                (
-                    "no test run recorded (the lane's test node names none): "
-                    "the test stage has not run"
-                    if run_dir is None
-                    else f"no test run recorded ({run_dir} has no "
-                    f"{CONVENTIONS.test_ledger}): the test stage has not run"
-                )
-                if cause is None
-                else f"no test run: {cause.script} {outcome_text(cause)}"
-            )
-        return TestsSummary(
-            application=application,
-            toolchain=toolchain,
-            build=build,
-            root=root,
-            run_dir=run_dir,
-            run_id=None,
-            state=SessionState.NOT_SUBMITTED,
-            exit_status=None,
-            evaluated_at=None,
-            submitted_by=None,
-            job_id=None,
-            tests=None,
-            wall_s=None,
-            out=None,
-            junit=None,
-            issues=[Issue(kind=IssueKind.NOT_SUBMITTED, detail=detail)],
+        return _missing_test_ledger_summary(
+            root, run_dir, application, toolchain, build, lane, all_nodes
         )
     try:
         ledger = read_test_ledger(run_dir)
@@ -1300,9 +1309,7 @@ def summarize_tests(
             ledger.model_copy(update={"capture": [*ledger.capture, *capture]})
         )
     job_id = ledger.job.job_id if ledger.job else None
-    existing = [
-        path for path in (ledger.out_path, *junit_reports(ledger)) if path.is_file()
-    ]
+    existing = [path for path in (ledger.out_path, *junit_reports(ledger)) if path.is_file()]
     rows = _test_rows(root)
     row = next((r for r in rows if r.run_id == ledger.run_id), None)
     # Earlier: evaluated before this run was, so the report of an earlier
@@ -1310,16 +1317,13 @@ def summarize_tests(
     earlier = [
         r
         for r in rows
-        if r.run_id != ledger.run_id
-        and (row is None or r.recorded_at < row.recorded_at)
+        if r.run_id != ledger.run_id and (row is None or r.recorded_at < row.recorded_at)
     ]
     # A report gone or rewritten since the evaluation is passed over: the
     # counts stand, without the names.
     counts = ledger.tests
     details = (
-        junit_details(ledger)
-        if counts is not None and (counts.failed or counts.skipped)
-        else None
+        junit_details(ledger) if counts is not None and (counts.failed or counts.skipped) else None
     )
     issues: list[Issue] = []
     state = SessionState.EVALUATED
@@ -1338,38 +1342,9 @@ def summarize_tests(
         )
     elif ledger.exit_status != 0:
         failed = details.failed[:tail] if details is not None and tail > 0 else []
-        slurm_state = row.slurm_state if row else None
-        if counts is not None and counts.failed:
-            kind = IssueKind.TESTS_FAILED
-            detail = f"{counts.failed} of {counts.total} tests failed"
-        else:
-            kind = IssueKind.TESTS_JOB_FAILED
-            subject = (
-                f"the test job ended {slurm_state or 'in an unknown state'}"
-                if job_id is not None
-                else "the test command failed"
-            )
-            reason = (
-                "with no junit report"
-                if counts is None
-                else "without a failed test in its report"
-            )
-            detail = f"{subject} (exit {ledger.exit_status}) {reason}"
         issues.append(
-            Issue(
-                kind=kind,
-                detail=detail,
-                job_id=job_id,
-                slurm_state=slurm_state,
-                exit_code=ledger.exit_status,
-                failed_tests=[failure.name for failure in failed],
-                reasons=[
-                    FailureReason(name=failure.name, lines=lines)
-                    for failure in failed
-                    if (lines := reason_lines(failure, tail))
-                ],
-                out_tail=tail_lines(ledger.out_path, tail) or [],
-                paths=existing,
+            _failed_test_issue(
+                ledger.exit_status, ledger.out_path, counts, row, failed, job_id, existing, tail
             )
         )
     comparisons = read_comparisons(run_dir)
@@ -1404,9 +1379,7 @@ def summarize_tests(
         wall_s=row.wall_s if row else None,
         out=ledger.out_path,
         junit=ledger.junit_path,
-        skipped_tests=(
-            details.skipped[:tail] if details is not None and tail > 0 else []
-        ),
+        skipped_tests=(details.skipped[:tail] if details is not None and tail > 0 else []),
         captured=captured[:tail] if tail > 0 else [],
         captured_total=len(captured),
         provenance=ledger.provenance if relocated else None,
@@ -1442,8 +1415,7 @@ def _tests_line(summary: TestsSummary, label: str) -> str:
         parts.append(
             "no junit report"
             if counts is None
-            else f"{counts.passed} passed / {counts.failed} failed / "
-            f"{counts.skipped} skipped"
+            else f"{counts.passed} passed / {counts.failed} failed / {counts.skipped} skipped"
         )
         if summary.wall_s is not None:
             parts.append(f"{summary.wall_s:.0f} s")
@@ -1464,11 +1436,7 @@ def _skipped_lines(summary: TestsSummary, tail: int | None) -> list[str]:
         return []
     total = max(summary.tests.skipped if summary.tests else 0, len(names))
     more = total - len(shown)
-    return [
-        f"  skipped ({total}): "
-        + ", ".join(shown)
-        + (f", and {more} more" if more else "")
-    ]
+    return [f"  skipped ({total}): " + ", ".join(shown) + (f", and {more} more" if more else "")]
 
 
 def _provenance_lines(summary: TestsSummary) -> list[str]:
@@ -1511,9 +1479,7 @@ def _captured_lines(summary: TestsSummary, tail: int | None) -> list[str]:
     if not shown:
         return []
     total = max(summary.captured_total, len(kept))
-    head = f"  captured ({total})" + (
-        f", the first {len(shown)}:" if len(shown) < total else ":"
-    )
+    head = f"  captured ({total})" + (f", the first {len(shown)}:" if len(shown) < total else ":")
     return [head, *(f"    {c.test}: {_cut(c.line)}" for c in shown)]
 
 
@@ -1553,20 +1519,15 @@ def _comparison_lines(summary: TestsSummary) -> list[str]:
         ]
         if comparison.within_tolerance is not None:
             parts.append(
-                "within tolerance"
-                if comparison.within_tolerance
-                else "not within tolerance"
+                "within tolerance" if comparison.within_tolerance else "not within tolerance"
             )
         if comparison.reason is not None:
             parts.append(comparison.reason)
         lines.append(head + "; ".join(parts))
         for member in comparison.members_differing:
-            verdict = (
-                "" if member.rt_verdict is None else f" (rt.sh {member.rt_verdict})"
-            )
+            verdict = "" if member.rt_verdict is None else f" (rt.sh {member.rt_verdict})"
             variables = ", ".join(
-                f"{v.variable} "
-                + ("n/a" if v.max_abs_diff is None else f"{v.max_abs_diff:.6g}")
+                f"{v.variable} " + ("n/a" if v.max_abs_diff is None else f"{v.max_abs_diff:.6g}")
                 for v in member.top_variables
             )
             what = variables or member.status
@@ -1578,8 +1539,7 @@ def _comparison_lines(summary: TestsSummary) -> list[str]:
             shown = comparison.metadata_examples
             more = ", ..." if comparison.metadata_changes > len(shown) else ""
             lines.append(
-                f"    metadata changed: {comparison.metadata_changes} "
-                f"({', '.join(shown)}{more})"
+                f"    metadata changed: {comparison.metadata_changes} ({', '.join(shown)}{more})"
             )
     return lines
 
@@ -1622,9 +1582,7 @@ def _session_line(summary: SessionSummary, label: str) -> str:
     if summary.run_id is not None:
         parts.append(f"run {summary.run_id}")
     if summary.state is SessionState.EVALUATED or summary.tests:
-        exit_text = (
-            "unknown" if summary.exit_status is None else str(summary.exit_status)
-        )
+        exit_text = "unknown" if summary.exit_status is None else str(summary.exit_status)
         parts.append(
             f"evaluated (exit {exit_text})"
             if summary.state is SessionState.EVALUATED
@@ -1649,9 +1607,7 @@ def _session_line(summary: SessionSummary, label: str) -> str:
                     if key in summary.comparisons
                 )
             )
-        parts.append(
-            f"uploaded {summary.uploaded_to}" if summary.uploaded_to else "not uploaded"
-        )
+        parts.append(f"uploaded {summary.uploaded_to}" if summary.uploaded_to else "not uploaded")
     else:
         parts.append(summary.state.value)
     return "  ".join(parts)
@@ -1677,9 +1633,7 @@ def _issue_lines(issue: Issue, tail: int | None) -> list[str]:
     shown: list[str]
     if issue.kind in RUN_REPORT_CONVENTIONS.stage_kinds:
         lines = [f"  [{issue.kind}] {issue.detail}"]
-        shown = (
-            issue.out_tail if tail is None else issue.out_tail[-tail:] if tail else []
-        )
+        shown = issue.out_tail if tail is None else issue.out_tail[-tail:] if tail else []
         if shown:
             lines.append(f"    log tail ({len(shown)}):")
             lines.extend(f"      | {line}" for line in shown)
@@ -1688,15 +1642,12 @@ def _issue_lines(issue: Issue, tail: int | None) -> list[str]:
         lines = [f"  [{issue.kind}] {issue.detail}" + (f"  {job}" if job else "")]
         if issue.failed_tests:
             lines.append(
-                f"    failed ({len(issue.failed_tests)}): "
-                + ", ".join(issue.failed_tests)
+                f"    failed ({len(issue.failed_tests)}): " + ", ".join(issue.failed_tests)
             )
         for reason in issue.reasons:
             lines.append(f"      {reason.name}:")
             lines.extend(f"        | {line}" for line in reason.lines)
-        shown = (
-            issue.out_tail if tail is None else issue.out_tail[-tail:] if tail else []
-        )
+        shown = issue.out_tail if tail is None else issue.out_tail[-tail:] if tail else []
         if shown:
             lines.append(f"    .out tail ({len(shown)}):")
             lines.extend(f"      | {line}" for line in shown)
@@ -1712,9 +1663,7 @@ def _issue_lines(issue: Issue, tail: int | None) -> list[str]:
                 " from submission" if issue.job_id is not None else ""
             )
         lines = [head, f"    {issue.detail}"]
-        shown = (
-            issue.out_tail if tail is None else issue.out_tail[-tail:] if tail else []
-        )
+        shown = issue.out_tail if tail is None else issue.out_tail[-tail:] if tail else []
         if shown:
             lines.append(f"    .out tail ({len(shown)}):")
             lines.extend(f"      | {line}" for line in shown)
@@ -1723,9 +1672,7 @@ def _issue_lines(issue: Issue, tail: int | None) -> list[str]:
     return lines
 
 
-def render(
-    report: RunReport, *, quiet: bool = False, tail: int | None = None
-) -> list[str]:
+def render(report: RunReport, *, quiet: bool = False, tail: int | None = None) -> list[str]:
     """The report as lines: a header, one line per session and then per
     test run (its issues indented beneath it unless `quiet`), and the
     verdict line with the exit code the caller returns. `tail` caps the
@@ -1736,10 +1683,7 @@ def render(
     runs = f", {len(report.tests)} test run(s)" if report.tests else ""
     staged = f", {len(report.stages)} stage(s)" if report.stages else ""
     lines = [
-        (
-            f"report: {len(report.sessions)} session(s){runs}{staged}{where} "
-            f"(generated {stamp})"
-        )
+        (f"report: {len(report.sessions)} session(s){runs}{staged}{where} (generated {stamp})")
     ]
     # The stages first: the builds the sessions and the test runs stand on.
     stage_width = max((len(s.label) for s in report.stages), default=0)
@@ -1750,8 +1694,7 @@ def render(
                 lines.extend(_issue_lines(issue, tail))
     several = len({s.application for s in report.sessions}) > 1
     labels = [
-        f"{s.application}/{s.label}" if several and s.session else s.label
-        for s in report.sessions
+        f"{s.application}/{s.label}" if several and s.session else s.label for s in report.sessions
     ]
     width = max((len(label) for label in labels), default=0)
     for summary, label in zip(report.sessions, labels, strict=True):

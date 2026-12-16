@@ -21,15 +21,13 @@ class LogConventions(StrictModel):
     logger_name: str = Field(
         IDENTITY_CONVENTIONS.harness_name,
         description=(
-            "The namespace logger's name: the harness's own name, every module's "
-            "logger under it"
+            "The namespace logger's name: the harness's own name, every module's logger under it"
         ),
     )
     line_format: str = Field(
         "%(asctime)s %(levelname)s %(name)s [%(command)s]: %(message)s",
         description=(
-            "The format of every log line: time, level, logger, the command logging, "
-            "message"
+            "The format of every log line: time, level, logger, the command logging, message"
         ),
     )
 

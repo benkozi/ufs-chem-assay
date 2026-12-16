@@ -47,9 +47,7 @@ def get_application(name: object) -> Application:
     """The registered adapter, or ValueError naming the registered ones."""
     if isinstance(name, str) and name in REGISTRY:
         return REGISTRY[name]
-    raise ValueError(
-        f"unknown application {name!r}; registered applications: {sorted(REGISTRY)}"
-    )
+    raise ValueError(f"unknown application {name!r}; registered applications: {sorted(REGISTRY)}")
 
 
 def driver_application(name: object) -> Application:

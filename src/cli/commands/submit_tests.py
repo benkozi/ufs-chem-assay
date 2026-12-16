@@ -89,15 +89,11 @@ def handler(args: argparse.Namespace) -> int:
     exit 1; nothing is submitted then."""
     root_dir = args.root_dir or IDENTITY_CONVENTIONS.harness_root.parent
     try:
-        config = one_toolchain_config(
-            load_effective(root_dir, args.run_id), args.toolchain
-        )
+        config = one_toolchain_config(load_effective(root_dir, args.run_id), args.toolchain)
         (app,) = selected_applications(config, [args.application])
         config = one_build_config(config, app, args.build)
         if not tests_enabled(config, app):
-            raise ValueError(
-                f"applications.{app.name}.tests.enabled is false: no tests to submit"
-            )
+            raise ValueError(f"applications.{app.name}.tests.enabled is false: no tests to submit")
         if config.runtime is not Runtime.SLURM or config.slurm is None:
             raise ValueError(
                 f"submit-tests is the slurm runtime's; {config.platform.value} runs "

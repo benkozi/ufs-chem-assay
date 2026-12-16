@@ -195,9 +195,7 @@ class SlurmSection(StrictModel):
     submitted from the login node where pytest runs and waited for by
     polling. The time limit is the suite timeout, not configured here."""
 
-    account: str = Field(
-        default="epic", description="sbatch -A (the Slurm project to charge)"
-    )
+    account: str = Field(default="epic", description="sbatch -A (the Slurm project to charge)")
     qos: str = Field(default="batch", description="sbatch -q")
     partition: str = Field(default="u1-compute", description="sbatch -p")
     ntasks: int = Field(
@@ -208,18 +206,14 @@ class SlurmSection(StrictModel):
             "decomposes latitude bands across them)"
         ),
     )
-    cpus: int = Field(
-        default=8, gt=0, description="sbatch -c for each driver job (cores per task)"
-    )
+    cpus: int = Field(default=8, gt=0, description="sbatch -c for each driver job (cores per task)")
     srun_args: str = Field(
         default="",
         description="Extra srun options for the driver launch, e.g. --cpu-bind=cores",
     )
     extra_args: str = Field(
         default="",
-        description=(
-            "Extra sbatch directives appended verbatim, e.g. --mem=0 or --exclusive"
-        ),
+        description=("Extra sbatch directives appended verbatim, e.g. --mem=0 or --exclusive"),
     )
     queue_wait_s: int = Field(
         default=3600,
@@ -245,10 +239,7 @@ class SlurmSection(StrictModel):
         """The sbatch options of one single-node job: the account, QOS and
         partition, `ntasks` tasks of `cpus` cores, then the extra directives
         verbatim."""
-        base = (
-            f"-A {self.account} -q {self.qos} -p {self.partition} "
-            f"-N 1 -n {ntasks} -c {cpus}"
-        )
+        base = f"-A {self.account} -q {self.qos} -p {self.partition} -N 1 -n {ntasks} -c {cpus}"
         return f"{base} {self.extra_args}".strip()
 
     @property
@@ -284,8 +275,7 @@ class ConcurrencySection(StrictModel):
     qos: dict[str, int] = Field(
         default_factory=dict,
         description=(
-            "Per-Slurm-QOS cap on concurrently submitted or running jobs "
-            "(e.g. {'debug': 2})"
+            "Per-Slurm-QOS cap on concurrently submitted or running jobs (e.g. {'debug': 2})"
         ),
     )
 

@@ -130,9 +130,7 @@ def handler(args: argparse.Namespace) -> int:
             logger.error("%s; publish from a node with network", exc)
             return 1
     try:
-        manifest, inputs, rows = load_run(
-            output_root, resolved.application, resolved.suites
-        )
+        manifest, inputs, rows = load_run(output_root, resolved.application, resolved.suites)
     except (ValueError, OSError) as exc:
         logger.error("%s", exc)
         return 1

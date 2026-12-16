@@ -45,18 +45,14 @@ def _as_monetio(section: ApplicationRunSection) -> MonetioRunSection:
     return section
 
 
-def _build(
-    config: RunConfigView, checkout: Path, section: MonetioRunSection
-) -> list[str]:
+def _build(config: RunConfigView, checkout: Path, section: MonetioRunSection) -> list[str]:
     if config.runtime is Runtime.DOCKER:
         image = section.docker_image or MonetioSettings().docker_image
         return [f"docker image inspect {q(image)} >/dev/null"]
     venv = checkout / ".venv"
     python_bin = venv / "bin" / "python"
     monetio_bin = venv / "bin" / "monetio"
-    target = (
-        f"{checkout}[{','.join(section.extras)}]" if section.extras else str(checkout)
-    )
+    target = f"{checkout}[{','.join(section.extras)}]" if section.extras else str(checkout)
     modules = module_block(config, checkout, section)
     return [
         *modules,

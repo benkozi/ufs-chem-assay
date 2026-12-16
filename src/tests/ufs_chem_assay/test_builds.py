@@ -116,13 +116,8 @@ def test_a_variant_overlays_the_section_then_the_toolchain_overlays_it(
 def test_paths_follow_the_variant(tmp_path: Path) -> None:
     oneapi = _oneapi(_kokkos(tmp_path))
     compute, musica = build_configs(oneapi, _CATCHEM, None)
-    assert (
-        compute.tests_root(_CATCHEM)
-        == _ROOT / "oneapi" / "tests" / "catchem" / "compute"
-    )
-    assert (
-        musica.tests_root(_CATCHEM) == _ROOT / "oneapi" / "tests" / "catchem" / "musica"
-    )
+    assert compute.tests_root(_CATCHEM) == _ROOT / "oneapi" / "tests" / "catchem" / "compute"
+    assert musica.tests_root(_CATCHEM) == _ROOT / "oneapi" / "tests" / "catchem" / "musica"
     # An application without variants: one unnamed build, today's paths.
     (cece,) = build_configs(oneapi, _CECE, None)
     assert cece is oneapi
@@ -318,10 +313,7 @@ def test_run_renders_one_source_and_a_build_and_test_per_variant(
     test = (scripts / "04-test-catchem-oneapi-musica.sh").read_text()
     assert f"[ -f {clone}/build-musica/CTestTestfile.cmake ]" in test
     run_id = current_layout(root).run_id
-    assert (
-        f"--application catchem --run-id {run_id} --toolchain oneapi --build musica"
-        in test
-    )
+    assert f"--application catchem --run-id {run_id} --toolchain oneapi --build musica" in test
     job = (scripts / "04-test-catchem-oneapi-musica.sbatch").read_text()
     assert "ctest --test-dir build-musica " in job
     lane = current_layout(root).run_dir / "tests/oneapi/catchem/musica"
@@ -338,9 +330,7 @@ def test_run_renders_one_source_and_a_build_and_test_per_variant(
     }
 
 
-def test_build_narrows_the_variants_run_renders(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_build_narrows_the_variants_run_renders(tmp_path: Path, mocker: MockerFixture) -> None:
     mocker.patch("cli.commands.run.tick_graph")
     path = _kokkos_file(tmp_path)
     root = tmp_path / "root"
@@ -401,9 +391,7 @@ def test_driver_stages_refuse_an_application_with_variants(
         tmp_path,
         "ursa.yaml",
         overrides={
-            "applications.cece.builds": {
-                "release": {"cmake_args": ["-DCMAKE_BUILD_TYPE=Release"]}
-            }
+            "applications.cece.builds": {"release": {"cmake_args": ["-DCMAKE_BUILD_TYPE=Release"]}}
         },
         root_dir=_ROOT,
     )
@@ -455,9 +443,7 @@ def test_the_job_script_and_the_provenance_follow_the_variant(tmp_path: Path) ->
     assert provenance_for_tests(oneapi, _CATCHEM).build_type is None  # build/ is absent
 
 
-def test_submit_tests_finds_the_variants_job(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_submit_tests_finds_the_variants_job(tmp_path: Path, mocker: MockerFixture) -> None:
     mocker.patch("cli.commands.run.tick_graph")
     path = _kokkos_file(tmp_path)
     root = tmp_path / "root"
@@ -530,9 +516,7 @@ def test_a_per_build_command_finds_its_one_variant(tmp_path: Path) -> None:
     assert only.applications["catchem"].build_name == "only"
     # No variants: the config itself, and naming one is an error.
     assert one_build_config(oneapi, _CECE, None) is oneapi
-    with pytest.raises(
-        ValueError, match=r"--build 'x' is no build of cece \(it has no builds:\)"
-    ):
+    with pytest.raises(ValueError, match=r"--build 'x' is no build of cece \(it has no builds:\)"):
         one_build_config(oneapi, _CECE, "x")
 
 
@@ -623,9 +607,7 @@ def _build_lane_graph(tmp_path: Path, mocker: MockerFixture, *stages: str) -> Pa
     return root
 
 
-def test_a_failed_build_blocks_only_its_own_tests(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_a_failed_build_blocks_only_its_own_tests(tmp_path: Path, mocker: MockerFixture) -> None:
     from cli.graph import NodeState, read_graph, write_graph
     from cli.scheduler import reconcile_graph
     from cli.sessions import load_effective
@@ -639,8 +621,7 @@ def test_a_failed_build_blocks_only_its_own_tests(
     reconcile_graph(root, load_effective(root), graph)
     assert graph.nodes["04-test-catchem-oneapi-musica"].state is NodeState.BLOCKED
     assert (
-        graph.nodes["04-test-catchem-oneapi-musica"].blocked_by
-        == "02-build-catchem-oneapi-musica"
+        graph.nodes["04-test-catchem-oneapi-musica"].blocked_by == "02-build-catchem-oneapi-musica"
     )
     assert graph.nodes["04-test-cece-oneapi"].state is NodeState.PENDING
     assert graph.nodes["04-test-catchem-oneapi-compute"].state is NodeState.PENDING

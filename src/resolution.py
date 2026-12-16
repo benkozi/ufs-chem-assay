@@ -82,9 +82,7 @@ def resolve_output_roots(
     resolved, checkout = host.resolve(), root_dir.resolve()
     if resolved.is_relative_to(checkout):
         relative = PurePosixPath(resolved.relative_to(checkout).as_posix())
-        return ComboRoots(
-            host=host, driver=container_workdir / relative, needs_mount=False
-        )
+        return ComboRoots(host=host, driver=container_workdir / relative, needs_mount=False)
     return ComboRoots(
         host=host, driver=RESOLUTION_CONVENTIONS.container_output_root, needs_mount=True
     )
@@ -110,8 +108,7 @@ def select_suites(option: str, search_paths: list[Path]) -> list[Path]:
         pattern = re.compile(option)
     except re.error as exc:
         raise ValueError(
-            f"--suite-config {option!r} is neither an existing file nor a "
-            f"valid regex: {exc}"
+            f"--suite-config {option!r} is neither an existing file nor a valid regex: {exc}"
         ) from exc
 
     seen: set[Path] = set()

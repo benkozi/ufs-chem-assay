@@ -224,8 +224,7 @@ class RunConfig(StrictModel):
         unknown = [n for n in self.selected_toolchains if n not in self.toolchains]
         if unknown:
             raise ValueError(
-                f"selected_toolchains: {unknown} not in toolchains "
-                f"({list(self.toolchains)})"
+                f"selected_toolchains: {unknown} not in toolchains ({list(self.toolchains)})"
             )
         if not self.toolchains:
             return self
@@ -281,8 +280,7 @@ class RunConfig(StrictModel):
         unknown = [n for n in self.selected_applications if n not in self.applications]
         if unknown:
             raise ValueError(
-                f"selected_applications: {unknown} not in applications "
-                f"({list(self.applications)})"
+                f"selected_applications: {unknown} not in applications ({list(self.applications)})"
             )
         return self
 
@@ -294,8 +292,7 @@ class RunConfig(StrictModel):
         unknown = [n for n in self.selected_builds if n not in known]
         if unknown:
             raise ValueError(
-                f"selected_builds: {unknown} not among the applications' builds "
-                f"({sorted(known)})"
+                f"selected_builds: {unknown} not among the applications' builds ({sorted(known)})"
             )
         for name, section in self.applications.items():
             for variant in section.builds:
@@ -316,9 +313,7 @@ class RunConfig(StrictModel):
             built += [
                 (f"applications.{name}.builds.{variant}", variant_section)
                 for variant in section.builds
-                for variant_section in [
-                    self.for_build(name, variant).applications[name]
-                ]
+                for variant_section in [self.for_build(name, variant).applications[name]]
             ]
         return built
 
@@ -353,8 +348,7 @@ class RunConfig(StrictModel):
         builds: list[tuple[str, RunConfig]] = [("", self)]
         if self.toolchains:
             builds = [
-                (f"toolchains.{name}: ", self.for_toolchain(name))
-                for name in self.toolchains
+                (f"toolchains.{name}: ", self.for_toolchain(name)) for name in self.toolchains
             ]
         for prefix, config in builds:
             for where, section in config._sections_as_built():
@@ -401,9 +395,7 @@ class RunConfig(StrictModel):
         if not isinstance(value, dict):
             return value
         if not value:
-            raise ValueError(
-                "applications: at least one application section is required"
-            )
+            raise ValueError("applications: at least one application section is required")
         resolve = (info.context or {}).get("resolve_application")
         sections: dict[str, ApplicationRunSection] = {}
         resolved: list[Application] = []
@@ -457,12 +449,8 @@ class RunConfig(StrictModel):
             loaded["root_dir"] = root_dir
         apply_overrides(overrides, loaded)
         loaded["platform"] = loaded.get("platform") or detect_platform()
-        loaded["root_dir"] = (
-            loaded.get("root_dir") or IDENTITY_CONVENTIONS.harness_root.parent
-        )
-        return cls.model_validate(
-            loaded, context={"resolve_application": resolve_application}
-        )
+        loaded["root_dir"] = loaded.get("root_dir") or IDENTITY_CONVENTIONS.harness_root.parent
+        return cls.model_validate(loaded, context={"resolve_application": resolve_application})
 
     @property
     def runtime(self) -> Runtime:
@@ -503,8 +491,7 @@ class RunConfig(StrictModel):
         written; the effective config is the config as loaded."""
         if name not in self.toolchains:
             raise ValueError(
-                f"no toolchain {name!r} in the run config "
-                f"(toolchains: {list(self.toolchains)})"
+                f"no toolchain {name!r} in the run config (toolchains: {list(self.toolchains)})"
             )
         toolchain = self._toolchain_as_built(name)
         derived = self.model_copy(
@@ -530,9 +517,7 @@ class RunConfig(StrictModel):
         if repo is None:
             return toolchain
         fetched = self.root_dir / name / repo.name / repo.subdir
-        return toolchain.model_copy(
-            update={"modulepath": [*toolchain.modulepath, fetched]}
-        )
+        return toolchain.model_copy(update={"modulepath": [*toolchain.modulepath, fetched]})
 
     @property
     def modulefiles_repo(self) -> ModulefilesRepo | None:
@@ -568,9 +553,7 @@ class RunConfig(StrictModel):
         section = loaded.applications[app_name].with_build(name)
         if self._toolchain is not None:
             section = section.with_toolchain(self._toolchain_as_built(self._toolchain))
-        derived = self.model_copy(
-            update={"applications": {**self.applications, app_name: section}}
-        )
+        derived = self.model_copy(update={"applications": {**self.applications, app_name: section}})
         derived._toolchain = self._toolchain
         derived._loaded = loaded
         return derived
@@ -580,9 +563,7 @@ class RunConfig(StrictModel):
         """Where this config's graph run keeps its evidence; ValueError for a
         config `run` has not given a run id."""
         if self.run_id is None:
-            raise ValueError(
-                f"{self.root_dir}: this run config has no run id (`run` mints one)"
-            )
+            raise ValueError(f"{self.root_dir}: this run config has no run id (`run` mints one)")
         return RunLayout(root_dir=self.root_dir, run_id=self.run_id)
 
     @property
@@ -664,16 +645,11 @@ class RunConfig(StrictModel):
                     baselines=self.baselines,
                 )
             ]
-        return [
-            self._resolve_session(name, overlay)
-            for name, overlay in self.sessions.items()
-        ]
+        return [self._resolve_session(name, overlay) for name, overlay in self.sessions.items()]
 
     def _resolve_session(self, name: str, overlay: SessionOverlay) -> ResolvedSession:
         if overlay.slurm and self.slurm is None:
-            raise ValueError(
-                f"session {name} overlays slurm: but the config has no slurm: section"
-            )
+            raise ValueError(f"session {name} overlays slurm: but the config has no slurm: section")
         return ResolvedSession(
             name=name,
             harness=overlaid(self.harness, overlay.harness, f"sessions.{name}.harness"),
@@ -682,9 +658,7 @@ class RunConfig(StrictModel):
                 if self.slurm is None
                 else overlaid(self.slurm, overlay.slurm, f"sessions.{name}.slurm")
             ),
-            baselines=overlaid(
-                self.baselines, overlay.baselines, f"sessions.{name}.baselines"
-            ),
+            baselines=overlaid(self.baselines, overlay.baselines, f"sessions.{name}.baselines"),
         )
 
     def session_output_root(
@@ -741,9 +715,7 @@ def load_extended(
     not a mapping is a ValueError naming the files."""
     path = path.resolve()
     if path in chain:
-        raise ValueError(
-            "run config extends cycle: " + " -> ".join(str(p) for p in (*chain, path))
-        )
+        raise ValueError("run config extends cycle: " + " -> ".join(str(p) for p in (*chain, path)))
     if not path.is_file():
         if chain:
             raise ValueError(f"{chain[-1]}: extends {path}, which does not exist")

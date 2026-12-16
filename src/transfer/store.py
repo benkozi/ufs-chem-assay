@@ -62,13 +62,9 @@ TRANSFER_STORE_CONVENTIONS = TransferStoreConventions()
 class StoredZip(StrictModel):
     """One run zip the store holds."""
 
-    key: str = Field(
-        description="Its path below the store: runs/<id>/<name>.<digest>.zip"
-    )
+    key: str = Field(description="Its path below the store: runs/<id>/<name>.<digest>.zip")
     location: str = Field(description="Where it is: <store>/<key>")
-    name: PayloadName = Field(
-        description="The payload name it unzips to (its top directory)"
-    )
+    name: PayloadName = Field(description="The payload name it unzips to (its top directory)")
     run_id: str = Field(description="The graph run it is filed under")
     digest: str = Field(description="The digest of the run's files it holds")
     size: int = Field(description="Its size in bytes")
@@ -169,9 +165,7 @@ def stored_zips(store: str, keys: list[StoredKey]) -> list[StoredZip]:
     return sorted(zips, key=lambda z: (z.modified, z.key), reverse=True)
 
 
-def run_zips(
-    store: str, *, profile: str | None, run_id: str | None = None
-) -> list[StoredZip]:
+def run_zips(store: str, *, profile: str | None, run_id: str | None = None) -> list[StoredZip]:
     """Every run zip under <store>/runs/ (or that one run's), newest first.
     OSError or a subprocess error when the listing fails."""
     runs = CONVENTIONS.runs_dirname
@@ -207,9 +201,7 @@ def atomic_copy(source: Path, target: Path) -> None:
     reader sees the old file or the new, never part of one, and two copies
     at once never share a scratch file. OSError propagates."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    fd, scratch = tempfile.mkstemp(
-        dir=target.parent, prefix=f".{target.name}.", suffix=".partial"
-    )
+    fd, scratch = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".partial")
     os.close(fd)
     try:
         shutil.copy2(source, scratch)

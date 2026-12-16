@@ -35,12 +35,8 @@ def _write_config(tmp_path: Path, content: dict[str, Any]) -> Path:
 # ── Stream: cadence and data_model ───────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    "cadence", ["hourly", "daily", "weekly", "monthly", "series", "stepwise"]
-)
-def test_stream_cadence_parses(
-    tmp_path: Path, cece_config_path: Path, cadence: str
-) -> None:
+@pytest.mark.parametrize("cadence", ["hourly", "daily", "weekly", "monthly", "series", "stepwise"])
+def test_stream_cadence_parses(tmp_path: Path, cece_config_path: Path, cadence: str) -> None:
     content = _config_content(cece_config_path)
     content["cece_data"]["streams"][0]["cadence"] = cadence
     config = CeceConfig.from_yaml(_write_config(tmp_path, content))
@@ -48,9 +44,7 @@ def test_stream_cadence_parses(
 
 
 @pytest.mark.parametrize("data_model", ["classic", "enhanced", "auto"])
-def test_stream_data_model_parses(
-    tmp_path: Path, cece_config_path: Path, data_model: str
-) -> None:
+def test_stream_data_model_parses(tmp_path: Path, cece_config_path: Path, data_model: str) -> None:
     content = _config_content(cece_config_path)
     content["cece_data"]["streams"][0]["data_model"] = data_model
     config = CeceConfig.from_yaml(_write_config(tmp_path, content))
@@ -90,9 +84,7 @@ def test_non_canonical_stream_values_rejected(
 # ── Driver: log_file and amio_worker_threads ─────────────────────────────────
 
 
-def test_driver_log_file_and_worker_threads_parse(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_driver_log_file_and_worker_threads_parse(tmp_path: Path, cece_config_path: Path) -> None:
     content = _config_content(cece_config_path)
     content["driver"]["log_file"] = "cece.log"
     content["driver"]["amio_worker_threads"] = 2
@@ -117,9 +109,7 @@ def test_amio_worker_threads_below_one_rejected(
 
 
 @pytest.mark.parametrize("label", ["auto", "start", "center", "end"])
-def test_stream_time_label_parses(
-    tmp_path: Path, cece_config_path: Path, label: str
-) -> None:
+def test_stream_time_label_parses(tmp_path: Path, cece_config_path: Path, label: str) -> None:
     content = _config_content(cece_config_path)
     content["cece_data"]["streams"][0]["time_label"] = label
     config = CeceConfig.from_yaml(_write_config(tmp_path, content))
@@ -188,9 +178,7 @@ def test_driver_keys_the_driver_never_reads_are_rejected(
 # ── Grid: nz ─────────────────────────────────────────────────────────────────
 
 
-def test_grid_nz_parses_and_defaults_none(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_grid_nz_parses_and_defaults_none(tmp_path: Path, cece_config_path: Path) -> None:
     assert CeceConfig.from_yaml(cece_config_path).driver.grid.nz is None
     content = _config_content(cece_config_path)
     content["driver"]["grid"]["nz"] = 72
@@ -199,9 +187,7 @@ def test_grid_nz_parses_and_defaults_none(
 
 
 @pytest.mark.parametrize("nz", [0, -3])
-def test_grid_nz_below_one_rejected(
-    tmp_path: Path, cece_config_path: Path, nz: int
-) -> None:
+def test_grid_nz_below_one_rejected(tmp_path: Path, cece_config_path: Path, nz: int) -> None:
     content = _config_content(cece_config_path)
     content["driver"]["grid"]["nz"] = nz
     with pytest.raises(ValidationError, match="nz"):
@@ -249,9 +235,7 @@ def test_grid_name_replaces_nx_ny(tmp_path: Path, cece_config_path: Path) -> Non
     assert config.driver.grid.ny is None
 
 
-def test_grid_name_alongside_dims_parses(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_grid_name_alongside_dims_parses(tmp_path: Path, cece_config_path: Path) -> None:
     # Both given is legal; the driver validates the dimensions against the
     # name at startup (mismatch is its error to raise).
     content = _config_content(cece_config_path)
@@ -262,9 +246,7 @@ def test_grid_name_alongside_dims_parses(
 
 
 @pytest.mark.parametrize("name", ["G218", "grid218", "f360", "F0", "F", "X99"])
-def test_non_target_grid_names_rejected(
-    tmp_path: Path, cece_config_path: Path, name: str
-) -> None:
+def test_non_target_grid_names_rejected(tmp_path: Path, cece_config_path: Path, name: str) -> None:
     # Only families F and R are structured CECE target grids (main.cpp);
     # lowercase, zero, and other registry families are rejected here.
     content = _config_content(cece_config_path)
@@ -273,9 +255,7 @@ def test_non_target_grid_names_rejected(
         CeceConfig.from_yaml(_write_config(tmp_path, content))
 
 
-def test_grid_requires_name_or_both_dims(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_grid_requires_name_or_both_dims(tmp_path: Path, cece_config_path: Path) -> None:
     content = _config_content(cece_config_path)
     del content["driver"]["grid"]["nx"]
     del content["driver"]["grid"]["ny"]
@@ -293,9 +273,7 @@ def test_grid_partial_dims_rejected(tmp_path: Path, cece_config_path: Path) -> N
 # ── Every newer field at once validates ──────────────────
 
 
-def test_all_newer_fields_at_once_validate(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_all_newer_fields_at_once_validate(tmp_path: Path, cece_config_path: Path) -> None:
     content = _config_content(cece_config_path)
     content["driver"]["log_file"] = "cece.log"
     content["driver"]["amio_worker_threads"] = 2
@@ -327,10 +305,6 @@ def test_build_config_always_redirects_log_file(
     if base_log_file is not None:
         content["driver"]["log_file"] = base_log_file
     config_path = _write_config(tmp_path, content)
-    (combo,) = enumerate_combos(
-        _APP.dimensions(CeceSweep(), CeceConfig.from_yaml(config_path))
-    )
-    generated = build_config(
-        combo, output_directory="/combo_runs/abc123", config_path=config_path
-    )
+    (combo,) = enumerate_combos(_APP.dimensions(CeceSweep(), CeceConfig.from_yaml(config_path)))
+    generated = build_config(combo, output_directory="/combo_runs/abc123", config_path=config_path)
     assert generated.driver.log_file == "/combo_runs/abc123/cece.log"

@@ -125,6 +125,65 @@ class TestPersistence:
 
 
 class TestUrsaWmDag:
+    @staticmethod
+    def _assert_toolchain_nodes(graph: TaskGraph, scripts_dir: Path, tc: str) -> None:
+        mod = f"00-modulefiles-{tc}"
+        src_cece = f"01-source-cece-{tc}"
+        src_cat = f"01-source-catchem-{tc}"
+        bld_cece = f"02-build-cece-{tc}"
+        fin_cece = f"02-build-finish-cece-{tc}"
+        bld_cat = f"02-build-catchem-{tc}"
+        tst_cece = f"04-test-cece-{tc}"
+        tst_cat = f"04-test-catchem-{tc}"
+
+        assert graph.nodes[mod].needs == []
+        assert graph.nodes[mod].role is NodeRole.MODULEFILES
+        assert graph.nodes[mod].stage is Stage.SOURCE
+        assert graph.nodes[mod].application is None
+        assert graph.nodes[mod].toolchain == tc
+        assert graph.nodes[mod].kind is NodeKind.LOCAL
+        assert graph.nodes[mod].qos is None
+        assert (scripts_dir / f"{mod}.sh").is_file()
+
+        for src in (src_cece, src_cat):
+            assert graph.nodes[src].needs == []
+            assert graph.nodes[src].role is NodeRole.SOURCE
+            assert graph.nodes[src].kind is NodeKind.LOCAL
+
+        assert graph.nodes[bld_cece].needs == [mod, src_cece]
+        assert graph.nodes[bld_cece].role is NodeRole.BUILD
+        assert graph.nodes[bld_cece].kind is NodeKind.SLURM
+        assert graph.nodes[bld_cece].sbatch_script == f"{bld_cece}.sbatch"
+        assert graph.nodes[bld_cece].qos == "debug"
+        assert graph.nodes[bld_cece].timeout_s == 20 * 60
+        assert graph.nodes[bld_cece].queue_wait_s == 3600
+        assert (scripts_dir / f"{bld_cece}.sbatch").is_file()
+
+        assert graph.nodes[fin_cece].needs == [bld_cece]
+        assert graph.nodes[fin_cece].role is NodeRole.BUILD_FINISH
+        assert graph.nodes[fin_cece].stage is Stage.BUILD
+        assert graph.nodes[fin_cece].kind is NodeKind.LOCAL
+        assert graph.nodes[fin_cece].sbatch_script is None
+        assert graph.nodes[fin_cece].qos is None
+        assert (scripts_dir / f"{fin_cece}.sh").is_file()
+
+        assert graph.nodes[bld_cat].needs == [mod, src_cat]
+        assert graph.nodes[bld_cat].kind is NodeKind.SLURM
+        assert graph.nodes[bld_cat].timeout_s == 30 * 60
+        assert graph.nodes[bld_cat].queue_wait_s == 3600
+
+        assert graph.nodes[tst_cece].needs == [fin_cece]
+        assert graph.nodes[tst_cece].role is NodeRole.TEST
+        assert graph.nodes[tst_cece].kind is NodeKind.SLURM
+        assert graph.nodes[tst_cece].sbatch_script == f"{tst_cece}.sbatch"
+        assert graph.nodes[tst_cece].qos == "debug"
+        assert graph.nodes[tst_cece].timeout_s == 15 * 60
+        assert graph.nodes[tst_cece].queue_wait_s == 3600
+
+        assert graph.nodes[tst_cat].needs == [bld_cat]
+        assert graph.nodes[tst_cat].kind is NodeKind.SLURM
+        assert graph.nodes[tst_cat].timeout_s == 15 * 60
+
     def test_sixteen_node_dag_and_exact_edges(self, tmp_path: Path) -> None:
         cfg_file = run_config_file(tmp_path, template="ursa-wm.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
@@ -151,65 +210,7 @@ class TestUrsaWmDag:
         assert len(graph.nodes) == 16
 
         for tc in ("oneapi", "gnu"):
-            mod = f"00-modulefiles-{tc}"
-            src_cece = f"01-source-cece-{tc}"
-            src_cat = f"01-source-catchem-{tc}"
-            bld_cece = f"02-build-cece-{tc}"
-            fin_cece = f"02-build-finish-cece-{tc}"
-            bld_cat = f"02-build-catchem-{tc}"
-            tst_cece = f"04-test-cece-{tc}"
-            tst_cat = f"04-test-catchem-{tc}"
-
-            assert graph.nodes[mod].needs == []
-            assert graph.nodes[mod].role is NodeRole.MODULEFILES
-            assert graph.nodes[mod].stage is Stage.SOURCE
-            assert graph.nodes[mod].application is None
-            assert graph.nodes[mod].toolchain == tc
-            assert graph.nodes[mod].kind is NodeKind.LOCAL
-            assert graph.nodes[mod].qos is None
-            assert (scripts_dir / f"{mod}.sh").is_file()
-
-            assert graph.nodes[src_cece].needs == []
-            assert graph.nodes[src_cece].role is NodeRole.SOURCE
-            assert graph.nodes[src_cece].kind is NodeKind.LOCAL
-
-            assert graph.nodes[src_cat].needs == []
-            assert graph.nodes[src_cat].role is NodeRole.SOURCE
-            assert graph.nodes[src_cat].kind is NodeKind.LOCAL
-
-            assert graph.nodes[bld_cece].needs == [mod, src_cece]
-            assert graph.nodes[bld_cece].role is NodeRole.BUILD
-            assert graph.nodes[bld_cece].kind is NodeKind.SLURM
-            assert graph.nodes[bld_cece].sbatch_script == f"{bld_cece}.sbatch"
-            assert graph.nodes[bld_cece].qos == "debug"
-            assert graph.nodes[bld_cece].timeout_s == 20 * 60
-            assert graph.nodes[bld_cece].queue_wait_s == 3600
-            assert (scripts_dir / f"{bld_cece}.sbatch").is_file()
-
-            assert graph.nodes[fin_cece].needs == [bld_cece]
-            assert graph.nodes[fin_cece].role is NodeRole.BUILD_FINISH
-            assert graph.nodes[fin_cece].stage is Stage.BUILD
-            assert graph.nodes[fin_cece].kind is NodeKind.LOCAL
-            assert graph.nodes[fin_cece].sbatch_script is None
-            assert graph.nodes[fin_cece].qos is None
-            assert (scripts_dir / f"{fin_cece}.sh").is_file()
-
-            assert graph.nodes[bld_cat].needs == [mod, src_cat]
-            assert graph.nodes[bld_cat].kind is NodeKind.SLURM
-            assert graph.nodes[bld_cat].timeout_s == 30 * 60
-            assert graph.nodes[bld_cat].queue_wait_s == 3600
-
-            assert graph.nodes[tst_cece].needs == [fin_cece]
-            assert graph.nodes[tst_cece].role is NodeRole.TEST
-            assert graph.nodes[tst_cece].kind is NodeKind.SLURM
-            assert graph.nodes[tst_cece].sbatch_script == f"{tst_cece}.sbatch"
-            assert graph.nodes[tst_cece].qos == "debug"
-            assert graph.nodes[tst_cece].timeout_s == 15 * 60
-            assert graph.nodes[tst_cece].queue_wait_s == 3600
-
-            assert graph.nodes[tst_cat].needs == [bld_cat]
-            assert graph.nodes[tst_cat].kind is NodeKind.SLURM
-            assert graph.nodes[tst_cat].timeout_s == 15 * 60
+            self._assert_toolchain_nodes(graph, scripts_dir, tc)
 
         # Zero cross-toolchain edges.
         for node in graph.nodes.values():
@@ -247,9 +248,7 @@ class TestUrsaWmDag:
 
 class TestUrsaKokkosAndSessions:
     def test_cece_full_pipeline_with_session_and_resume(self, tmp_path: Path) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["cece"])
         builds = toolchain_configs(config, ["oneapi"])
@@ -281,13 +280,9 @@ class TestUrsaKokkosAndSessions:
 
         assert graph.nodes["01-source-cece-oneapi"].needs == []
         assert graph.nodes["02-build-cece-oneapi"].needs == ["01-source-cece-oneapi"]
-        assert graph.nodes["02-build-finish-cece-oneapi"].needs == [
-            "02-build-cece-oneapi"
-        ]
+        assert graph.nodes["02-build-finish-cece-oneapi"].needs == ["02-build-cece-oneapi"]
         assert graph.nodes["03-data-cece-oneapi"].needs == ["01-source-cece-oneapi"]
-        assert graph.nodes["04-test-cece-oneapi"].needs == [
-            "02-build-finish-cece-oneapi"
-        ]
+        assert graph.nodes["04-test-cece-oneapi"].needs == ["02-build-finish-cece-oneapi"]
 
         harness = graph.nodes["05-harness-cece-oneapi-simple-maccity"]
         assert harness.role is NodeRole.HARNESS
@@ -313,9 +308,7 @@ class TestUrsaKokkosAndSessions:
         assert (scripts_dir / f"{resume.id}.sh").is_file()
 
     def test_explicit_data_and_harness_includes_resume(self, tmp_path: Path) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["cece"])
         builds = toolchain_configs(config, ["oneapi"])
@@ -339,17 +332,13 @@ class TestUrsaKokkosAndSessions:
             "06-resume-cece-oneapi-simple-maccity",
         ]
         assert graph.nodes["03-data-cece-oneapi"].needs == []
-        assert graph.nodes["05-harness-cece-oneapi-simple-maccity"].needs == [
-            "03-data-cece-oneapi"
-        ]
+        assert graph.nodes["05-harness-cece-oneapi-simple-maccity"].needs == ["03-data-cece-oneapi"]
         assert graph.nodes["06-resume-cece-oneapi-simple-maccity"].needs == [
             "05-harness-cece-oneapi-simple-maccity"
         ]
 
     def test_explicit_resume_only(self, tmp_path: Path) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["cece"])
         builds = toolchain_configs(config, ["oneapi"])
@@ -365,9 +354,7 @@ class TestUrsaKokkosAndSessions:
                     stage=Stage.HARNESS,
                     state=NodeState.PASSED,
                     run_id="RUN-H",
-                ).model_copy(
-                    update={"toolchain": "oneapi", "session": "simple-maccity"}
-                )
+                ).model_copy(update={"toolchain": "oneapi", "session": "simple-maccity"})
             },
         )
         graph = build_task_graph(
@@ -388,15 +375,7 @@ class TestUrsaKokkosAndSessions:
         assert resume.needs == []
         # The session it resumes is the carried harness node's, under that
         # node's graph run: the resume line and the node both name it.
-        earlier = (
-            tmp_path
-            / "runs"
-            / "RUN-H"
-            / "sessions"
-            / "oneapi"
-            / "cece"
-            / "simple-maccity"
-        )
+        earlier = tmp_path / "runs" / "RUN-H" / "sessions" / "oneapi" / "cece" / "simple-maccity"
         assert resume.session_root == earlier
         assert resume.run_id == "RUN-R"
         script = (tmp_path / "scripts" / resume.script).read_text()
@@ -404,9 +383,7 @@ class TestUrsaKokkosAndSessions:
         assert "RUN-R" not in script
 
     def test_resume_only_needs_an_earlier_harness_node(self, tmp_path: Path) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         with pytest.raises(ValueError, match=r"05-harness-cece-oneapi-simple-maccity"):
             build_task_graph(
@@ -421,12 +398,8 @@ class TestUrsaKokkosAndSessions:
                 dry_run=False,
             )
 
-    def test_harness_and_resume_nodes_record_the_session_root(
-        self, tmp_path: Path
-    ) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+    def test_harness_and_resume_nodes_record_the_session_root(self, tmp_path: Path) -> None:
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         graph = build_task_graph(
             config,
@@ -439,15 +412,7 @@ class TestUrsaKokkosAndSessions:
             run_id="RUN-H",
             dry_run=False,
         )
-        root = (
-            tmp_path
-            / "runs"
-            / "RUN-H"
-            / "sessions"
-            / "oneapi"
-            / "cece"
-            / "simple-maccity"
-        )
+        root = tmp_path / "runs" / "RUN-H" / "sessions" / "oneapi" / "cece" / "simple-maccity"
         for node in graph.nodes.values():
             assert node.session_root == root
             text = (tmp_path / "scripts" / node.script).read_text()
@@ -455,9 +420,7 @@ class TestUrsaKokkosAndSessions:
             assert "--combo-clean-root" not in text
 
     def test_build_variants_compute_and_login(self, tmp_path: Path) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["catchem"])
         builds = toolchain_configs(config, ["oneapi"])
@@ -496,9 +459,7 @@ class TestUrsaKokkosAndSessions:
 
 
 class TestPartialStageContractionAndLocalRuntime:
-    def test_source_and_test_contracts_omitted_build_and_finish(
-        self, tmp_path: Path
-    ) -> None:
+    def test_source_and_test_contracts_omitted_build_and_finish(self, tmp_path: Path) -> None:
         cfg_file = run_config_file(tmp_path, template="ursa-wm.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["cece"])
@@ -527,12 +488,8 @@ class TestPartialStageContractionAndLocalRuntime:
             "01-source-cece-oneapi",
         ]
 
-    def test_source_and_harness_deduplicates_contracted_ancestors(
-        self, tmp_path: Path
-    ) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+    def test_source_and_harness_deduplicates_contracted_ancestors(self, tmp_path: Path) -> None:
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["cece"])
         builds = toolchain_configs(config, ["oneapi"])
@@ -625,12 +582,8 @@ class TestPartialStageContractionAndLocalRuntime:
         )
         assert graph_no_tests.nodes == {}
 
-    def test_single_warm_cartopy_across_multi_toolchain_data(
-        self, tmp_path: Path
-    ) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+    def test_single_warm_cartopy_across_multi_toolchain_data(self, tmp_path: Path) -> None:
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["cece"])
         builds = toolchain_configs(config, ["all"])
@@ -664,9 +617,7 @@ class TestPreviousNodesAndTargetClosure:
         builds = toolchain_configs(config, None)
         sessions = selected_sessions(config, None)
 
-        old_passed = _sample_node(
-            "01-source-cece", state=NodeState.PASSED, run_id="OLD"
-        )
+        old_passed = _sample_node("01-source-cece", state=NodeState.PASSED, run_id="OLD")
         old_failed = _sample_node(
             "02-build-cece",
             role=NodeRole.BUILD,

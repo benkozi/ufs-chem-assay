@@ -130,8 +130,7 @@ class PayloadName(StrictModel):
         if self.platform is None or self.stamp is None:
             return f"{self.name} (no platform or graph run)"
         return (
-            f"{self.name} ({self.platform.value}, "
-            f"{self.stamp.astimezone(UTC):%Y-%m-%d %H:%M} UTC)"
+            f"{self.name} ({self.platform.value}, {self.stamp.astimezone(UTC):%Y-%m-%d %H:%M} UTC)"
         )
 
 
@@ -164,9 +163,7 @@ def _files_under(base: Path, *, plots: bool) -> list[Path]:
     )
 
 
-def _tests_root(
-    root: Path, toolchain: str | None, application: str, build: str | None
-) -> Path:
+def _tests_root(root: Path, toolchain: str | None, application: str, build: str | None) -> Path:
     """A lane's tests root: [<toolchain>/]tests/<application>[/<build>]."""
     path = root
     for part in (toolchain, CONVENTIONS.tests_dirname, application, build):
@@ -228,9 +225,7 @@ def shared_files(root: Path, roots: list[Path]) -> list[tuple[Path, Path]]:
     for build_root in roots:
         for depth in ("*", "*/*"):
             found += sorted(
-                build_root.glob(
-                    f"{CONVENTIONS.tests_dirname}/{depth}/{CONVENTIONS.benchmarks}"
-                )
+                build_root.glob(f"{CONVENTIONS.tests_dirname}/{depth}/{CONVENTIONS.benchmarks}")
             )
     return [(path, path.relative_to(root)) for path in found if path.is_file()]
 
@@ -263,9 +258,7 @@ def write_payload(
         partial.unlink(missing_ok=True)
 
 
-def largest_entries(
-    archive: Path, count: int = PAYLOAD_CONVENTIONS.top_largest
-) -> list[str]:
+def largest_entries(archive: Path, count: int = PAYLOAD_CONVENTIONS.top_largest) -> list[str]:
     """The `count` largest members by compressed size, one line each."""
     with zipfile.ZipFile(archive) as zf:
         infos = sorted(zf.infolist(), key=lambda info: info.compress_size, reverse=True)

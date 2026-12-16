@@ -254,27 +254,7 @@ def _root_dir_source(app: Application) -> str:
     return f"set {app.env_prefix}ROOT_DIR"
 
 
-def pytest_sessionstart(session: pytest.Session) -> None:
-    config = session.config
-    # Init kwargs beat env vars in pydantic-settings, so the flags win over
-    # ASSAY_APPLICATION / ASSAY_BASELINE_ATOL / ASSAY_BASELINE_RTOL here
-    # (Settings is frozen).
-    overrides = {
-        field: value
-        for field, option in (
-            ("application", "--application"),
-            ("baseline_atol", "--baseline-atol"),
-            ("baseline_rtol", "--baseline-rtol"),
-        )
-        if (value := config.getoption(option)) is not None
-    }
-    try:
-        settings = Settings(**overrides)
-    except ValidationError as exc:
-        raise pytest.UsageError(str(exc)) from exc
-    configure_logging(settings.log_level, command="pytest")
-    use_cartopy_data_dir(settings.cartopy_data_dir)  # before any map is drawn
-    config.stash[_SETTINGS] = settings
+def _validate_session_flags(config: pytest.Config, settings: Settings) -> tuple[bool, bool]:
     submit_only = bool(config.getoption("--submit-only"))
     resume = bool(config.getoption("--resume"))
     for flag, given in (("--submit-only", submit_only), ("--resume", resume)):
@@ -297,9 +277,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
                 "--resume and --dry-run: there is nothing to resume in a dry run"
             )
         if config.getoption("--combo-output-root") is None:
-            raise pytest.UsageError(
-                "--resume needs --combo-output-root: the root to reopen"
-            )
+            raise pytest.UsageError("--resume needs --combo-output-root: the root to reopen")
     if settings.enable_baseline_comparisons and (
         settings.baseline_atol is not None or settings.baseline_rtol is not None
     ):
@@ -308,15 +286,13 @@ def pytest_sessionstart(session: pytest.Session) -> None:
             "entry" if settings.baseline_atol is None else settings.baseline_atol,
             "entry" if settings.baseline_rtol is None else settings.baseline_rtol,
         )
-    if config.getoption("--no-suite-update") and not config.getoption(
-        "--publish-baselines"
-    ):
-        raise pytest.UsageError(
-            "--no-suite-update has no effect without --publish-baselines"
-        )
-    if config.getoption("--publish-baselines") and settings.baseline_store.startswith(
-        "s3://"
-    ):
+    if config.getoption("--no-suite-update") and not config.getoption("--publish-baselines"):
+        raise pytest.UsageError("--no-suite-update has no effect without --publish-baselines")
+    return submit_only, resume
+
+
+def _probe_remote_stores(config: pytest.Config, settings: Settings, *, submit_only: bool) -> None:
+    if config.getoption("--publish-baselines") and settings.baseline_store.startswith("s3://"):
         # Fail fast: a node without network (an HPC compute node) must not
         # run the whole suite only to fail the publish at the end.
         try:
@@ -328,9 +304,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
                 "publish-baselines --output-root=<this run's output root>"
             ) from exc
 
-    if config.getoption("--upload-output") and settings.output_store.startswith(
-        "s3://"
-    ):
+    if config.getoption("--upload-output") and settings.output_store.startswith("s3://"):
         # Fail fast, as for --publish-baselines: a node without network must
         # not run the whole suite only to fail the upload at the end.
         try:
@@ -349,6 +323,99 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     if deferred:
         # The probes above ran; the actions belong to the evaluating session.
         logger.info("--submit-only: %s deferred to --resume", ", ".join(deferred))
+
+
+def _build_suite_contexts(
+    app: Application, suites: list[tuple[Path, SuiteConfig]]
+) -> list[SuiteContext]:
+    contexts: list[SuiteContext] = []
+    for suite_path, suite in suites:
+        # Selector validation happens here, against the loaded base config,
+        # before any container runs.
+        base_config = app.config_model.from_yaml(suite.config_path)
+        try:
+            combos = enumerate_combos(app.dimensions(suite.sweep, base_config))
+            baselines = resolve_baseline_comparisons(app, suite.baseline_comparisons, combos)
+        except ValueError as exc:
+            raise pytest.UsageError(str(exc)) from exc
+        contexts.append(
+            SuiteContext(path=suite_path, suite=suite, combos=combos, baselines=baselines)
+        )
+    return contexts
+
+
+def _prepare_explicit_output_root(
+    config: pytest.Config,
+    settings: Settings,
+    app: Application,
+    app_settings: ApplicationSettings,
+    contexts: list[SuiteContext],
+    *,
+    resume: bool,
+) -> tuple[ComboRoots | None, RunManifest | None, JobLedger | None]:
+    option = config.getoption("--combo-output-root")
+    if option is None:
+        return None, None, None
+    if app_settings.root_dir is None:
+        raise pytest.UsageError(
+            "--combo-output-root resolves against the application checkout; "
+            + _root_dir_source(app)
+        )
+    # A host path; under docker one outside the checkout is mounted at
+    # RESOLUTION_CONVENTIONS.container_output_root.
+    resolved_roots = resolve_output_roots(
+        option,
+        app_settings.root_dir,
+        settings.runtime,
+        container_workdir=app.container_workdir,
+    )
+    host_root = resolved_roots.host
+    resumed: RunManifest | None = None
+    ledger: JobLedger | None = None
+    if resume:
+        resumed, ledger = _reopen_root(host_root, contexts)
+    elif host_root.exists():
+        if not config.getoption("--combo-clean-root"):
+            raise pytest.UsageError(
+                f"output root {host_root} already exists; move it aside or pass --combo-clean-root"
+            )
+        # Only a previous harness output root (run.yaml at its top) is
+        # ever removed: an absolute output root under native/slurm can
+        # point anywhere, and --combo-clean-root must not be a way to
+        # delete an arbitrary directory.
+        if not (host_root / CONVENTIONS.run_manifest).is_file():
+            raise pytest.UsageError(
+                f"output root {host_root} exists but is not a previous harness "
+                "output root (no run.yaml); refusing --combo-clean-root — move it aside"
+            )
+        _refuse_a_live_root(host_root)
+        shutil.rmtree(host_root)
+    return resolved_roots, resumed, ledger
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    config = session.config
+    # Init kwargs beat env vars in pydantic-settings, so the flags win over
+    # ASSAY_APPLICATION / ASSAY_BASELINE_ATOL / ASSAY_BASELINE_RTOL here
+    # (Settings is frozen).
+    overrides = {
+        field: value
+        for field, option in (
+            ("application", "--application"),
+            ("baseline_atol", "--baseline-atol"),
+            ("baseline_rtol", "--baseline-rtol"),
+        )
+        if (value := config.getoption(option)) is not None
+    }
+    try:
+        settings = Settings(**overrides)
+    except ValidationError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+    configure_logging(settings.log_level, command="pytest")
+    use_cartopy_data_dir(settings.cartopy_data_dir)  # before any map is drawn
+    config.stash[_SETTINGS] = settings
+    submit_only, resume = _validate_session_flags(config, settings)
+    _probe_remote_stores(config, settings, submit_only=submit_only)
 
     if config.args and all(
         "ufs_chem_assay" in Path(arg.split("::")[0]).parts for arg in config.args
@@ -373,66 +440,14 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
     # Every match runs: one suite is a single-suite session, several a
     # multi-suite session over the same flat output root.
-    contexts: list[SuiteContext] = []
-    for suite_path, suite in resolved.suites:
-        # Selector validation happens here, against the loaded base config,
-        # before any container runs.
-        base_config = app.config_model.from_yaml(suite.config_path)
-        try:
-            combos = enumerate_combos(app.dimensions(suite.sweep, base_config))
-            baselines = resolve_baseline_comparisons(
-                app, suite.baseline_comparisons, combos
-            )
-        except ValueError as exc:
-            raise pytest.UsageError(str(exc)) from exc
-        contexts.append(
-            SuiteContext(
-                path=suite_path, suite=suite, combos=combos, baselines=baselines
-            )
-        )
+    contexts = _build_suite_contexts(app, resolved.suites)
 
     # An explicit output root is resolved and guarded here, before anything
     # runs. The default (pytest tmp) root is created lazily in combo_roots —
     # it is freshly created each session and can never pre-exist.
-    option = config.getoption("--combo-output-root")
-    resumed: RunManifest | None = None
-    ledger: JobLedger | None = None
-    if option is None:
-        roots = None
-    else:
-        if app_settings.root_dir is None:
-            raise pytest.UsageError(
-                "--combo-output-root resolves against the application checkout; "
-                + _root_dir_source(app)
-            )
-        # A host path; under docker one outside the checkout is mounted at
-        # RESOLUTION_CONVENTIONS.container_output_root.
-        resolved_roots = resolve_output_roots(
-            option,
-            app_settings.root_dir,
-            settings.runtime,
-            container_workdir=app.container_workdir,
-        )
-        host_root = resolved_roots.host
-        if resume:
-            resumed, ledger = _reopen_root(host_root, contexts)
-        elif host_root.exists():
-            if not config.getoption("--combo-clean-root"):
-                raise pytest.UsageError(
-                    f"output root {host_root} already exists; move it aside or pass --combo-clean-root"
-                )
-            # Only a previous harness output root (run.yaml at its top) is
-            # ever removed: an absolute output root under native/slurm can
-            # point anywhere, and --combo-clean-root must not be a way to
-            # delete an arbitrary directory.
-            if not (host_root / CONVENTIONS.run_manifest).is_file():
-                raise pytest.UsageError(
-                    f"output root {host_root} exists but is not a previous harness "
-                    "output root (no run.yaml); refusing --combo-clean-root — move it aside"
-                )
-            _refuse_a_live_root(host_root)
-            shutil.rmtree(host_root)
-        roots = resolved_roots
+    roots, resumed, ledger = _prepare_explicit_output_root(
+        config, settings, app, app_settings, contexts, resume=resume
+    )
 
     # One ULID per test run, generated at runtime only — never configuration;
     # a resumed session is the submit session's run and keeps its id.
@@ -497,9 +512,7 @@ def _refuse_a_live_root(host_root: Path) -> None:
         )
 
 
-def _reopen_root(
-    host_root: Path, contexts: list[SuiteContext]
-) -> tuple[RunManifest, JobLedger]:
+def _reopen_root(host_root: Path, contexts: list[SuiteContext]) -> tuple[RunManifest, JobLedger]:
     """--resume: the root must be a submitted run (run.yaml and jobs.yaml)
     of exactly the selected suites, and the ledger must name exactly the
     enumerated combinations, whose fresh ULIDs are replaced by the recorded
@@ -554,17 +567,13 @@ def _reopen_root(
     return run, ledger
 
 
-def pytest_collection_modifyitems(
-    config: pytest.Config, items: list[pytest.Item]
-) -> None:
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Resolve the application commit and fail fast when driver execution is
     coming but no application root is configured. Collection time (not
     sessionstart) so harness-only runs — which collect no driver-executing
     tests — never touch the checkout, whatever CECE_ROOT_DIR names; still
     before any test executes."""
-    needs_driver = any(
-        "driver_run" in getattr(item, "fixturenames", ()) for item in items
-    )
+    needs_driver = any("driver_run" in getattr(item, "fixturenames", ()) for item in items)
     if not needs_driver:
         return
     app = config.stash[_APPLICATION]
@@ -584,10 +593,7 @@ def pytest_collection_modifyitems(
         logger.warning("%s; --dry-run records application_commit: null", exc)
         config.stash[_APPLICATION_COMMIT] = None
     resumed = config.stash.get(_RESUMED_RUN, None)
-    if (
-        resumed is not None
-        and resumed.application_commit != config.stash[_APPLICATION_COMMIT]
-    ):
+    if resumed is not None and resumed.application_commit != config.stash[_APPLICATION_COMMIT]:
         # run.yaml stays what it was: that is the build the jobs ran.
         logger.warning(
             "the %s checkout moved from %s to %s since submission; the jobs ran "
@@ -600,8 +606,7 @@ def pytest_collection_modifyitems(
         return
     if app_settings.root_dir is None:
         raise pytest.UsageError(
-            f"driver execution requires the {app.name} checkout root; "
-            + _root_dir_source(app)
+            f"driver execution requires the {app.name} checkout root; " + _root_dir_source(app)
         )
     if not app_settings.root_dir.is_dir():
         raise pytest.UsageError(
@@ -657,6 +662,105 @@ def pytest_runtest_makereport(
     return report
 
 
+def _finish_benchmarks(
+    config: pytest.Config,
+    roots: ComboRoots,
+    contexts: list[SuiteContext],
+    report_rows: dict[str, TestReportRow],
+) -> None:
+    try:
+        benchmark_rows = _benchmark_rows(config, roots, contexts, report_rows)
+        write_benchmarks_csv(list(benchmark_rows.values()), roots.host / CONVENTIONS.benchmarks)
+        for combo_id, row in benchmark_rows.items():
+            write_benchmarks_csv([row], roots.host / combo_id / CONVENTIONS.benchmarks)
+        if benchmark_rows and config.getoption("--record-benchmarks"):
+            _record_benchmarks(contexts, benchmark_rows)
+    except Exception as exc:  # the hook must not fail the session
+        logger.error(
+            "benchmarks failed: %s; record the run later: ufs-chem-assay "
+            "record-benchmarks --output-root=%s",
+            exc,
+            roots.host,
+        )
+
+
+def _finish_publish_baselines(
+    config: pytest.Config,
+    roots: ComboRoots,
+    contexts: list[SuiteContext],
+    report_rows: dict[str, TestReportRow],
+) -> None:
+    settings = config.stash[_SETTINGS]
+    if not settings.enable_baseline_comparisons:
+        logger.info(
+            "baseline comparisons are disabled; publishing anyway (the gate saw no comparison test)"
+        )
+    try:
+        publish_session(
+            roots.host,
+            [
+                SuiteInput(
+                    path=context.path,
+                    suite=context.suite,
+                    baselines=context.baselines,
+                    combo_ids={combo.name: combo.combo_id for combo in context.combos},
+                )
+                for context in contexts
+            ],
+            list(report_rows.values()),
+            store=settings.baseline_store,
+            baseline_root=settings.baseline_root_dir,
+            suite_update=not config.getoption("--no-suite-update"),
+        )
+    except Exception as exc:  # the hook must not fail the session
+        logger.error(
+            "publishing baselines failed: %s; the run is intact — publish it "
+            "from a node with network: ufs-chem-assay publish-baselines "
+            "--output-root=%s",
+            exc,
+            roots.host,
+        )
+
+
+def _finish_stats_and_plots(
+    config: pytest.Config,
+    roots: ComboRoots,
+    contexts: list[SuiteContext],
+) -> None:
+    # Only combos whose suite enabled stats produced a CSV, so the glob is
+    # already gated; per-suite plot gates apply to each suite's slice.
+    combo_csvs = sorted(roots.host.glob("*/*-stats.csv"))
+    if combo_csvs:
+        stats = concatenate_stats_csvs(combo_csvs, roots.host / CONVENTIONS.descriptive_stats)
+        for context in contexts:
+            if not context.suite.plotting.enabled:
+                continue
+            suite_stats = stats[stats["suite"] == context.suite.name]
+            if not suite_stats.empty:
+                render_all_plots(roots.host, suite_stats, context.suite.plotting)
+
+    comparison_csvs = sorted(roots.host.glob("*/*-stats-comparison.csv"))
+    if comparison_csvs:
+        comparison_stats = concatenate_comparison_csvs(
+            comparison_csvs, roots.host / CONVENTIONS.stats_comparison
+        )
+        settings = config.stash[_SETTINGS]
+        baseline_root = settings.baseline_root_dir or Path.cwd()
+        for context in contexts:
+            resolved = context.baselines
+            pairs = [
+                (
+                    roots.host / combo.combo_id,
+                    baseline_root / resolved[combo.name].ulid,
+                )
+                for combo in context.combos
+                if combo.name in resolved and resolved[combo.name].plot
+            ]
+            suite_comparisons = comparison_stats[comparison_stats["suite"] == context.suite.name]
+            if pairs and not suite_comparisons.empty:
+                render_all_bias_plots(pairs, suite_comparisons, context.suite.plotting)
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """Session-end artifact pipeline, in order: test report -> stats concat ->
     per-suite overview plots -> comparison-stats concat -> per-suite bias
@@ -687,106 +791,22 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
     report_rows = config.stash.get(_REPORT_ROWS, {})
     if report_rows:
-        write_test_report_csv(
-            list(report_rows.values()), roots.host / CONVENTIONS.test_report
-        )
+        write_test_report_csv(list(report_rows.values()), roots.host / CONVENTIONS.test_report)
 
     # Benchmarks: the per-run file (header only after a dry run), each
     # executed combination's own file — before publishing, so a published
     # baseline carries its row — and, with --record-benchmarks, the rows
     # appended to each suite's committed configuration file for the user to
     # commit. Rows never change once written. Never raises into pytest.
-    try:
-        benchmark_rows = _benchmark_rows(config, roots, contexts, report_rows)
-        write_benchmarks_csv(
-            list(benchmark_rows.values()), roots.host / CONVENTIONS.benchmarks
-        )
-        for combo_id, row in benchmark_rows.items():
-            write_benchmarks_csv([row], roots.host / combo_id / CONVENTIONS.benchmarks)
-        if benchmark_rows and config.getoption("--record-benchmarks"):
-            _record_benchmarks(contexts, benchmark_rows)
-    except Exception as exc:  # the hook must not fail the session
-        logger.error(
-            "benchmarks failed: %s; record the run later: ufs-chem-assay "
-            "record-benchmarks --output-root=%s",
-            exc,
-            roots.host,
-        )
+    _finish_benchmarks(config, roots, contexts, report_rows)
 
     # Publication right after the report is on disk and before the plots (a
     # plotting failure must not cost a publish). Never raises into pytest:
     # the session's exit status is the tests' verdict.
     if config.getoption("--publish-baselines"):
-        settings = config.stash[_SETTINGS]
-        if not settings.enable_baseline_comparisons:
-            logger.info(
-                "baseline comparisons are disabled; publishing anyway (the gate "
-                "saw no comparison test)"
-            )
-        try:
-            publish_session(
-                roots.host,
-                [
-                    SuiteInput(
-                        path=context.path,
-                        suite=context.suite,
-                        baselines=context.baselines,
-                        combo_ids={
-                            combo.name: combo.combo_id for combo in context.combos
-                        },
-                    )
-                    for context in contexts
-                ],
-                list(report_rows.values()),
-                store=settings.baseline_store,
-                baseline_root=settings.baseline_root_dir,
-                suite_update=not config.getoption("--no-suite-update"),
-            )
-        except Exception as exc:  # the hook must not fail the session
-            logger.error(
-                "publishing baselines failed: %s; the run is intact — publish it "
-                "from a node with network: ufs-chem-assay publish-baselines "
-                "--output-root=%s",
-                exc,
-                roots.host,
-            )
+        _finish_publish_baselines(config, roots, contexts, report_rows)
 
-    # Only combos whose suite enabled stats produced a CSV, so the glob is
-    # already gated; per-suite plot gates apply to each suite's slice.
-    combo_csvs = sorted(roots.host.glob("*/*-stats.csv"))
-    if combo_csvs:
-        stats = concatenate_stats_csvs(
-            combo_csvs, roots.host / CONVENTIONS.descriptive_stats
-        )
-        for context in contexts:
-            if not context.suite.plotting.enabled:
-                continue
-            suite_stats = stats[stats["suite"] == context.suite.name]
-            if not suite_stats.empty:
-                render_all_plots(roots.host, suite_stats, context.suite.plotting)
-
-    comparison_csvs = sorted(roots.host.glob("*/*-stats-comparison.csv"))
-    if comparison_csvs:
-        comparison_stats = concatenate_comparison_csvs(
-            comparison_csvs, roots.host / CONVENTIONS.stats_comparison
-        )
-        settings = config.stash[_SETTINGS]
-        baseline_root = settings.baseline_root_dir or Path.cwd()
-        for context in contexts:
-            resolved = context.baselines
-            pairs = [
-                (
-                    roots.host / combo.combo_id,
-                    baseline_root / resolved[combo.name].ulid,
-                )
-                for combo in context.combos
-                if combo.name in resolved and resolved[combo.name].plot
-            ]
-            suite_comparisons = comparison_stats[
-                comparison_stats["suite"] == context.suite.name
-            ]
-            if pairs and not suite_comparisons.empty:
-                render_all_bias_plots(pairs, suite_comparisons, context.suite.plotting)
+    _finish_stats_and_plots(config, roots, contexts)
 
     # Last: the whole root, as it now stands, to the output store under the
     # run ULID. A dry-run session has nothing worth keeping. Never raises
@@ -881,14 +901,10 @@ def _benchmark_rows(
     return rows
 
 
-def _record_benchmarks(
-    contexts: list[SuiteContext], rows: dict[str, BenchmarkRow]
-) -> None:
+def _record_benchmarks(contexts: list[SuiteContext], rows: dict[str, BenchmarkRow]) -> None:
     """Append each suite's rows to its committed configuration file."""
     for context in contexts:
-        mine = [
-            rows[combo.combo_id] for combo in context.combos if combo.combo_id in rows
-        ]
+        mine = [rows[combo.combo_id] for combo in context.combos if combo.combo_id in rows]
         if mine:
             append_benchmarks(context.path.parent / CONVENTIONS.benchmarks, mine)
             logger.info(
@@ -920,16 +936,11 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
             metafunc.parametrize(
                 "driver_run,species_name",
                 triples,
-                ids=[
-                    f"{combo_part(pair[0], pair[1])}-{species}"
-                    for pair, species in triples
-                ],
+                ids=[f"{combo_part(pair[0], pair[1])}-{species}" for pair, species in triples],
                 indirect=["driver_run"],
             )
         else:
-            pairs = [
-                (context, combo) for context in contexts for combo in context.combos
-            ]
+            pairs = [(context, combo) for context in contexts for combo in context.combos]
             metafunc.parametrize(
                 "driver_run",
                 pairs,
@@ -1054,9 +1065,7 @@ def combo_roots(
     # Inputs as found at session start — presence and size, never a digest
     # (hashing is fetch's job). Without a checkout the path is recorded
     # relative to the data directory the inputs would be staged in.
-    data_dir = (
-        app.data_dir(root_dir) if root_dir is not None else Path(app.data_dirname)
-    )
+    data_dir = app.data_dir(root_dir) if root_dir is not None else Path(app.data_dirname)
     inputs: list[RecordedInput] = []
     for context in request.config.stash[_SUITE_CONTEXTS]:
         for entry in context.suite.inputs:
@@ -1094,10 +1103,7 @@ def combo_roots(
         ),
         suites=[context.suite for context in request.config.stash[_SUITE_CONTEXTS]],
         inputs=inputs,
-        baselines=[
-            staged.recorded()
-            for staged in request.config.stash[_BASELINE_STATES].values()
-        ],
+        baselines=[staged.recorded() for staged in request.config.stash[_BASELINE_STATES].values()],
     )
     manifest.to_yaml(roots.host / CONVENTIONS.run_manifest)
     return roots
@@ -1143,9 +1149,7 @@ def generated_combos(
             # The adapter writes the generated configuration (one file for
             # CECE; a directory for an application whose configuration is
             # one) and names the driver's argument.
-            driver_yaml = driver_dir / app.write_config(
-                config, combo_dir, combo.combo_id
-            )
+            driver_yaml = driver_dir / app.write_config(config, combo_dir, combo.combo_id)
             if settings.runtime is Runtime.SLURM and app_settings.root_dir is not None:
                 # The job script is a recorded artifact like the yaml: written
                 # up front (dry runs included), rewritten identically before
@@ -1162,9 +1166,7 @@ def generated_combos(
             generated[combo.combo_id] = GeneratedCombo(
                 host_dir=combo_dir, driver_yaml=driver_yaml, config=config
             )
-            entries.append(
-                (context.suite.name, combo, app.effective_parameters(combo, config))
-            )
+            entries.append((context.suite.name, combo, app.effective_parameters(combo, config)))
     if not resuming:
         write_combos_csv(
             entries,

@@ -109,9 +109,7 @@ class Run(BaseModel):
         return self.root / self.combo(name).combo_id
 
 
-def report_rows(
-    suite: str, combo: Combo, failed: tuple[str, ...] = ()
-) -> list[TestReportRow]:
+def report_rows(suite: str, combo: Combo, failed: tuple[str, ...] = ()) -> list[TestReportRow]:
     return [
         TestReportRow(
             pytest_name=f"{test}[{combo.name}]",
@@ -125,9 +123,7 @@ def report_rows(
     ]
 
 
-def fabricate_run(
-    tmp_path: Path, suite_dir: Path, *, name: str = "simple-maccity"
-) -> Run:
+def fabricate_run(tmp_path: Path, suite_dir: Path, *, name: str = "simple-maccity") -> Run:
     """See the module docstring. `name` renames the copied suite (file and
     `name:` key) so a test can select it beside the built-in one."""
     suites = tmp_path / "suites"
@@ -160,9 +156,7 @@ def fabricate_run(
                 combo,
                 app.effective_parameters(
                     combo,
-                    app.build_config(
-                        combo, output_directory=".", config_path=suite.config_path
-                    ),
+                    app.build_config(combo, output_directory=".", config_path=suite.config_path),
                 ),
             )
             for combo in combos
@@ -203,15 +197,9 @@ def fake_sync(
 
     def fake(config: S3SyncConfig) -> S3SyncResult:
         output = ""
-        if (
-            config.dry_run
-            and isinstance(config.source, str)
-            and config.source in occupied
-        ):
+        if config.dry_run and isinstance(config.source, str) and config.source in occupied:
             output = f"(dryrun) download: {config.source}x.nc to ./x.nc\n"
-        return S3SyncResult(
-            argv=config.argv, returncode=0, output=output, dry_run=config.dry_run
-        )
+        return S3SyncResult(argv=config.argv, returncode=0, output=output, dry_run=config.dry_run)
 
     return fake
 

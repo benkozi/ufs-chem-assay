@@ -84,14 +84,10 @@ def _clock(now: Clock | None) -> Clock:
 
 
 def _toolchain_config(config: RunConfig, node: GraphNode) -> RunConfig:
-    return (
-        config.for_toolchain(node.toolchain) if node.toolchain is not None else config
-    )
+    return config.for_toolchain(node.toolchain) if node.toolchain is not None else config
 
 
-def _variant_and_app(
-    config: RunConfig, node: GraphNode
-) -> tuple[RunConfig, Application]:
+def _variant_and_app(config: RunConfig, node: GraphNode) -> tuple[RunConfig, Application]:
     assert node.application is not None
     tc_config = _toolchain_config(config, node)
     app = get_application(node.application)
@@ -164,9 +160,7 @@ def _finish_from_exit_file(node: GraphNode, clock: Clock) -> None:
             node.exit_status = 0
         else:
             node.state = NodeState.FAILED
-            node.exit_status = (
-                ledger.exit_status if ledger and ledger.exit_status else rc
-            ) or 1
+            node.exit_status = (ledger.exit_status if ledger and ledger.exit_status else rc) or 1
         node.finished_at = clock()
         return
 
@@ -258,9 +252,7 @@ def _judge_slurm_build(
         variant, app = _variant_and_app(config, node)
         section = variant.applications[app.name]
         marker = (
-            variant.checkout_dir(app)
-            / section.build_dirname
-            / STAGE_CONVENTIONS.build_ok_marker
+            variant.checkout_dir(app) / section.build_dirname / STAGE_CONVENTIONS.build_ok_marker
         )
         if marker.is_file():
             node.state = NodeState.PASSED
@@ -312,11 +304,7 @@ def _judge_slurm_harness(
 ) -> bool:
     jobs = ledger.jobs if ledger is not None else []
     now_dt = clock()
-    overdue = [
-        (j.job_id, j.cluster)
-        for j in jobs
-        if j.job_id in states and now_dt >= j.deadline
-    ]
+    overdue = [(j.job_id, j.cluster) for j in jobs if j.job_id in states and now_dt >= j.deadline]
     for cluster, ids in by_cluster(overdue).items():
         logger.error(
             "harness %s job(s) %s still queued past deadline; cancelling",
@@ -406,9 +394,7 @@ def reconcile_graph(
     return changed
 
 
-def _spawn_local_worker(
-    root_dir: Path, graph: TaskGraph, node: GraphNode, clock: Clock
-) -> None:
+def _spawn_local_worker(root_dir: Path, graph: TaskGraph, node: GraphNode, clock: Clock) -> None:
     layout = RunLayout(root_dir=root_dir, run_id=graph.run_id)
     logs_dir = layout.logs_dir
     script_path = layout.scripts_dir / node.script
@@ -492,9 +478,7 @@ def _active_counts(
     return active_local, active_qos
 
 
-def _start_slurm_build(
-    root_dir: Path, config: RunConfig, node: GraphNode, clock: Clock
-) -> bool:
+def _start_slurm_build(root_dir: Path, config: RunConfig, node: GraphNode, clock: Clock) -> bool:
     layout = RunLayout(root_dir=root_dir, run_id=node.run_id)
     scripts_dir = layout.scripts_dir
     logs_dir = layout.logs_dir
@@ -502,9 +486,7 @@ def _start_slurm_build(
     section = variant.applications[app.name]
     checkout = variant.checkout_dir(app)
     checkout.mkdir(parents=True, exist_ok=True)
-    (checkout / section.build_dirname / STAGE_CONVENTIONS.build_ok_marker).unlink(
-        missing_ok=True
-    )
+    (checkout / section.build_dirname / STAGE_CONVENTIONS.build_ok_marker).unlink(missing_ok=True)
     logs_dir.mkdir(parents=True, exist_ok=True)
     assert node.sbatch_script is not None
     try:
@@ -542,9 +524,7 @@ def _start_slurm_test(
         node.finished_at = clock()
         return False
     assert variant.slurm is not None
-    script = job_script_for_tests(
-        scripts_dir, app, variant.toolchain, section.build_name
-    )
+    script = job_script_for_tests(scripts_dir, app, variant.toolchain, section.build_name)
     # The lane's previous run: this node's own earlier start, else the one
     # an earlier graph run's node (carried over) made.
     previous = test_run_dir(root_dir, node) or test_run_dir(
@@ -569,9 +549,7 @@ def _start_slurm_test(
         )
     except (SlurmSubmissionError, apptests.TestsStillQueued) as exc:
         node.state = NodeState.FAILED
-        node.exit_status = (
-            exc.returncode or 1 if isinstance(exc, SlurmSubmissionError) else 1
-        )
+        node.exit_status = exc.returncode or 1 if isinstance(exc, SlurmSubmissionError) else 1
         node.detail = str(exc)
         node.finished_at = clock()
         return False
@@ -583,6 +561,31 @@ def _start_slurm_test(
     node.log = ledger.out_path
     node.started_at = clock()
     return True
+
+
+def _try_start_slurm_job(
+    root_dir: Path,
+    config: RunConfig,
+    graph: TaskGraph,
+    node: GraphNode,
+    active_qos: dict[str, int],
+    clock: Clock,
+) -> bool | None:
+    """Start a SLURM BUILD or TEST node if its QOS cap allows.
+
+    Returns None when QOS-capped, True when submitted, or False when submission
+    failed synchronously.
+    """
+    if not _qos_allows(graph, active_qos, node.qos):
+        return None
+    ok = (
+        _start_slurm_build(root_dir, config, node, clock)
+        if node.role is NodeRole.BUILD
+        else _start_slurm_test(root_dir, config, graph, node, clock)
+    )
+    if ok and node.qos is not None:
+        active_qos[node.qos] = active_qos.get(node.qos, 0) + 1
+    return ok
 
 
 def _start_ready_nodes(
@@ -616,23 +619,12 @@ def _start_ready_nodes(
             active_local += 1
             started.append(node.id)
             changed = True
-        elif node.role is NodeRole.BUILD:
-            if not _qos_allows(graph, active_qos, node.qos):
+        elif node.role in (NodeRole.BUILD, NodeRole.TEST):
+            outcome = _try_start_slurm_job(root_dir, config, graph, node, active_qos, clock)
+            if outcome is None:
                 continue
             changed = True
-            if _start_slurm_build(root_dir, config, node, clock):
-                if node.qos is not None:
-                    active_qos[node.qos] = active_qos.get(node.qos, 0) + 1
-                started.append(node.id)
-            else:
-                sync_failed = True
-        elif node.role is NodeRole.TEST:
-            if not _qos_allows(graph, active_qos, node.qos):
-                continue
-            changed = True
-            if _start_slurm_test(root_dir, config, graph, node, clock):
-                if node.qos is not None:
-                    active_qos[node.qos] = active_qos.get(node.qos, 0) + 1
+            if outcome:
                 started.append(node.id)
             else:
                 sync_failed = True
@@ -666,9 +658,7 @@ def start_ready_nodes(
 ) -> list[str]:
     """Start all ready `PENDING` nodes within local and per-QOS concurrency
     caps, persisting `graph.json` when any node starts or fails synchronously."""
-    started, _ = _start_ready_nodes(
-        root_dir, config, graph, target_ids=target_ids, now=now
-    )
+    started, _ = _start_ready_nodes(root_dir, config, graph, target_ids=target_ids, now=now)
     return started
 
 
@@ -683,9 +673,7 @@ def tick_graph(
 ) -> bool:
     """Run one scheduler tick: reconcile active nodes, optionally start ready
     nodes, and return True if the graph changed."""
-    reconciled, states, harness_ledgers = _reconcile_graph(
-        root_dir, config, graph, now=now
-    )
+    reconciled, states, harness_ledgers = _reconcile_graph(root_dir, config, graph, now=now)
     if not start:
         return reconciled
     _, start_changed = _start_ready_nodes(
@@ -700,9 +688,7 @@ def tick_graph(
     return reconciled or start_changed
 
 
-def live_running_nodes(
-    root_dir: Path, config: RunConfig, graph: TaskGraph
-) -> list[str]:
+def live_running_nodes(root_dir: Path, config: RunConfig, graph: TaskGraph) -> list[str]:
     """Reconcile `graph` (without starting new nodes) and return the IDs of
     nodes still in `RUNNING`."""
     reconcile_graph(root_dir, config, graph)
@@ -759,8 +745,7 @@ def cancel_graph(
             continue
         if node.host != hostname:
             logger.warning(
-                "local worker %s (pid %s) is on host %s (this host is %s); "
-                "skipping killpg",
+                "local worker %s (pid %s) is on host %s (this host is %s); skipping killpg",
                 node.id,
                 node.pid,
                 node.host,

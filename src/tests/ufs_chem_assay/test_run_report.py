@@ -248,9 +248,7 @@ def test_driver_timeout_and_failure_with_the_out_tail(tmp_path: Path) -> None:
     out = root / bilinear.combo_id / f"{bilinear.combo_id}.out"
     assert timeout.paths == [out, out.with_name("cece.log"), out.parent]
     assert failed.detail == "driver failed (Slurm FAILED, exit 2)"
-    assert failed.out_tail == [
-        "(no .out: the job never wrote and no session judged it)"
-    ]
+    assert failed.out_tail == ["(no .out: the job never wrote and no session judged it)"]
     assert failed.paths == [root / consd.combo_id]
     assert not summary.ok
 
@@ -411,9 +409,7 @@ def test_comparison_failed_and_the_comparison_counts(tmp_path: Path) -> None:
     ]
     write_outcomes(root, rows, benchmarks)
     (root / bilinear.combo_id).mkdir()
-    (root / bilinear.combo_id / f"{bilinear.combo_id}-stats-comparison.csv").write_text(
-        ""
-    )
+    (root / bilinear.combo_id / f"{bilinear.combo_id}-stats-comparison.csv").write_text("")
     (root / bilinear.combo_id / "plots-baselines").mkdir()
     summary = summarize_session(root, application="cece", session="s1")
     assert _kinds(summary) == ["comparison-failed"]
@@ -524,8 +520,7 @@ def test_a_prefixed_combination_name_never_borrows_another_s_lines(
     assert first.detail == "test_nc_file_count"  # not the long combination's line
     assert second.combo == long.name
     assert second.detail == (
-        "test_nc_file_count: AssertionError: long; "
-        "test_species_attributes: AssertionError: co"
+        "test_nc_file_count: AssertionError: long; test_species_attributes: AssertionError: co"
     )
 
 
@@ -545,9 +540,7 @@ def test_comparisons_off_for_the_whole_run(tmp_path: Path) -> None:
     write_run(root, manifest(comparisons=False))
     write_session_ledger(root)
     rows = [
-        row
-        for combo in COMBOS
-        for row in report_rows(combo, skipped=("test_baseline_comparison",))
+        row for combo in COMBOS for row in report_rows(combo, skipped=("test_baseline_comparison",))
     ]
     benchmarks = [
         benchmark(
@@ -590,15 +583,12 @@ def test_multi_suite_ids_join_on_combo_id(tmp_path: Path) -> None:
     rows = report_rows(bilinear, failed=("test_nc_file_count",), multi=True) + [
         row for combo in COMBOS[1:] for row in report_rows(combo, multi=True)
     ]
-    write_outcomes(
-        root, rows, [benchmark(c, str(100 + i)) for i, c in enumerate(COMBOS)]
-    )
+    write_outcomes(root, rows, [benchmark(c, str(100 + i)) for i, c in enumerate(COMBOS)])
     logs = tmp_path / "logs"
     write_log(
         logs,
         "06-resume-cece-s1-20261105-073000.log",
-        f"FAILED test_driver_combos.py::test_nc_file_count[s/{B}] - "
-        "AssertionError: 2 != 3\n",
+        f"FAILED test_driver_combos.py::test_nc_file_count[s/{B}] - AssertionError: 2 != 3\n",
     )
     summary = summarize_session(
         root,
@@ -697,9 +687,7 @@ def test_tail_lines_reads_from_the_end_and_decodes_with_replacement(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "x.out"
-    path.write_bytes(
-        b"".join(f"line {i}\n".encode() for i in range(10_000)) + b"\xff\xfe end"
-    )
+    path.write_bytes(b"".join(f"line {i}\n".encode() for i in range(10_000)) + b"\xff\xfe end")
     assert tail_lines(path, 3) == ["line 9998", "line 9999", "�� end"]
     assert tail_lines(path, 0) == []
     assert tail_lines(tmp_path / "missing.out", 3) is None
@@ -719,9 +707,9 @@ def _two_session_report(tmp_path: Path) -> RunReport:
     write_run(broken, manifest())
     write_session_ledger(broken, exit_status=1)
     bilinear, consd, passthrough = COMBOS
-    rows = report_rows(
-        bilinear, failed=("test_driver_execution",), skipped=TESTS[1:]
-    ) + [row for combo in (consd, passthrough) for row in report_rows(combo)]
+    rows = report_rows(bilinear, failed=("test_driver_execution",), skipped=TESTS[1:]) + [
+        row for combo in (consd, passthrough) for row in report_rows(combo)
+    ]
     benchmarks = [
         benchmark(
             bilinear,
@@ -844,13 +832,9 @@ def test_render_not_run_uploaded_and_the_unsubmitted_states(tmp_path: Path) -> N
     write_run(dry, manifest())
     dry_run = summarize_session(dry, application="cece", session="s3")
     lines = render(
-        RunReport(
-            root_dir=None, generated_at=T0, sessions=[partial, unsubmitted, dry_run]
-        )
+        RunReport(root_dir=None, generated_at=T0, sessions=[partial, unsubmitted, dry_run])
     )
-    assert lines[1].endswith(
-        "clean 1/3  2 not run  comparisons 1 passed  uploaded s3://b/p/X/"
-    )
+    assert lines[1].endswith("clean 1/3  2 not run  comparisons 1 passed  uploaded s3://b/p/X/")
     assert lines[2] == "s2  not submitted"
     assert lines[3].startswith("  [not-submitted] no run.yaml at ")
     assert lines[4] == f"s3  run {RUN_ID}  not submitted"

@@ -36,9 +36,7 @@ def app() -> Application:
 def _config(tmp_path: Path, **section: object) -> RunConfig:
     values: dict[str, object] = {"modulefile": "ufs_ursa.oneapi", **section}
     return load_run_config(
-        run_config_file(
-            tmp_path, overrides={"applications.kokkos-smoke": values}, root_dir=_ROOT
-        )
+        run_config_file(tmp_path, overrides={"applications.kokkos-smoke": values}, root_dir=_ROOT)
     )
 
 
@@ -55,11 +53,7 @@ def test_constants_and_stages(app: Application) -> None:
 def test_the_project_ships_with_the_harness() -> None:
     assert (
         KOKKOS_SMOKE_CLI_CONVENTIONS.project_dir
-        == IDENTITY_CONVENTIONS.harness_root
-        / "src"
-        / "applications"
-        / "kokkos_smoke"
-        / "cmake"
+        == IDENTITY_CONVENTIONS.harness_root / "src" / "applications" / "kokkos_smoke" / "cmake"
     )
     cmake = (KOKKOS_SMOKE_CLI_CONVENTIONS.project_dir / "CMakeLists.txt").read_text()
     assert "find_package(Kokkos REQUIRED)" in cmake
@@ -91,9 +85,7 @@ def test_build_stage_configures_the_shipped_project_and_gates_both_packages(
     log = f"{_CHECKOUT}/build/configure.log"
     assert lines[_BODY] == "echo 'build node: login'"
     load = lines.index("module load ufs_ursa.oneapi")
-    assert (
-        lines[load - 1] == f"module use {IDENTITY_CONVENTIONS.harness_root}/modulefiles"
-    )
+    assert lines[load - 1] == f"module use {IDENTITY_CONVENTIONS.harness_root}/modulefiles"
     configure = lines.index(
         f"cmake -S {KOKKOS_SMOKE_CLI_CONVENTIONS.project_dir} -B {_CHECKOUT}/build -DCMAKE_BUILD_TYPE=Release "
         f"2>&1 | tee {log}"
@@ -108,9 +100,7 @@ def test_build_stage_configures_the_shipped_project_and_gates_both_packages(
     assert lines[-1] == f"cmake --build {_CHECKOUT}/build --parallel 8"
 
 
-def test_compute_build_changes_nothing_but_the_node(
-    app: Application, tmp_path: Path
-) -> None:
+def test_compute_build_changes_nothing_but_the_node(app: Application, tmp_path: Path) -> None:
     # It fetches nothing: the offline probe is the whole build, tests or not.
     config = _config(tmp_path, build_node="compute", tests={"enabled": True})
     job = render_stage(Stage.BUILD, config, app).attachments[".sbatch"].splitlines()
@@ -127,9 +117,7 @@ def test_compute_build_changes_nothing_but_the_node(
     assert render_build_finish(config, app) is None
 
 
-def test_test_stage_runs_the_executable_as_the_job(
-    app: Application, tmp_path: Path
-) -> None:
+def test_test_stage_runs_the_executable_as_the_job(app: Application, tmp_path: Path) -> None:
     config = _config(tmp_path, tests={"enabled": True})
     script = render_stage(Stage.TEST, config, app)
     assert script.text.splitlines()[_BODY].startswith(f"[ -f {_CHECKOUT}/build/smoke ]")
@@ -166,9 +154,7 @@ def test_it_has_no_checkout_commit_of_its_own(tmp_path: Path) -> None:
 
 
 def test_validation_rules(tmp_path: Path) -> None:
-    local = run_config_file(
-        tmp_path, "local.yaml", overrides={"applications.kokkos-smoke": {}}
-    )
+    local = run_config_file(tmp_path, "local.yaml", overrides={"applications.kokkos-smoke": {}})
     with pytest.raises(
         ValidationError, match=r"applications\.kokkos-smoke: .*not the docker runtime"
     ):

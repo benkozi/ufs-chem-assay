@@ -2,6 +2,7 @@
 # extended the CECE repo-root ruff.toml, whose only content was spack-specific
 # per-file-ignores that do not apply here).
 target-version = "py311"
+line-length = 100
 
 [lint]
 # Beyond ruff's default rule set (the expanded set since ruff 0.16 --
@@ -17,7 +18,8 @@ target-version = "py311"
 #   DTZ  naive datetimes
 #   PT   pytest style: raises with match, fixtures and parametrize used right
 #   ARG  unused function/method/lambda arguments
-extend-select = ["I", "B", "UP", "SIM", "RUF", "T20", "DTZ", "PT", "ARG"]
+#   PLR0915  functions over 50 statements
+extend-select = ["I", "B", "UP", "SIM", "RUF", "T20", "DTZ", "PT", "ARG", "PLR0915"]
 # TRY004 wants TypeError from an isinstance check; the harness raises
 # ValueError for malformed user input (a run config whose top level is not
 # a mapping, an override whose parent is not a mapping), which cli/main.py
@@ -41,9 +43,5 @@ ignore = ["TRY004"]
 # `**kwargs` in a mock's side_effect lambda is the signature, not a value.
 ignore-variadic-names = true
 
-[format]
-# ruff >= 0.16 formats Python code blocks inside Markdown. design/ holds
-# records, not maintained code (codespell, yamlfix/yamllint, and the
-# whitespace hooks skip it for the same reason); README and docs/ keep it.
-# The relative glob: a bare "design" matches nothing here (verified, 0.17.0).
-exclude = ["design/**"]
+[lint.pylint]
+max-statements = 50

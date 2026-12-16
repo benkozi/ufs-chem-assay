@@ -97,9 +97,7 @@ def test_launcher_is_split_with_shlex(clean_env: pytest.MonkeyPatch) -> None:
     assert Settings(launcher="").launcher_argv == []
 
 
-def test_run_manifest_records_platform_and_runtime(
-    suite_path: Path, tmp_path: Path
-) -> None:
+def test_run_manifest_records_platform_and_runtime(suite_path: Path, tmp_path: Path) -> None:
     manifest = RunManifest(
         run_id="01JZZZZZZZZZZZZZZZZZZZZZZZ",
         application="cece",

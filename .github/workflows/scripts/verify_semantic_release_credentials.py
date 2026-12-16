@@ -43,9 +43,7 @@ def check_secrets(app_id: str, private_key: str, allow_missing: bool) -> int:
             logger.info("Skipping credential verification for preview run.")
             write_github_output({"skip_verification": "true"})
             return 0
-        print(
-            f"::error::Missing required Semantic Release repository secrets: {missing_str}"
-        )
+        print(f"::error::Missing required Semantic Release repository secrets: {missing_str}")
         return 1
 
     key = private_key.strip()
@@ -70,9 +68,7 @@ def check_secrets(app_id: str, private_key: str, allow_missing: bool) -> int:
             return 1
 
     write_github_output({"skip_verification": "false"})
-    logger.info(
-        "All required Semantic Release secrets are present and formatted properly."
-    )
+    logger.info("All required Semantic Release secrets are present and formatted properly.")
     return 0
 
 
@@ -139,13 +135,9 @@ def check_permissions(
         print(f"::error::Failed to query installation repositories: {out.strip()}")
         return 1
     try:
-        repo_names = [
-            r.get("full_name") for r in json.loads(out).get("repositories", [])
-        ]
+        repo_names = [r.get("full_name") for r in json.loads(out).get("repositories", [])]
     except json.JSONDecodeError:
-        print(
-            f"::error::Invalid JSON returned from installation repositories API: {out.strip()}"
-        )
+        print(f"::error::Invalid JSON returned from installation repositories API: {out.strip()}")
         return 1
     if repo not in repo_names:
         print(f"::error::GitHub App is not installed on repository {repo}.")
@@ -237,9 +229,7 @@ def main() -> int:
     if args.command == "check-secrets":
         return check_secrets(args.app_id, args.private_key, args.allow_missing)
     if args.command == "check-permissions":
-        branches = [
-            item for b in args.branches for item in b.replace(",", " ").split() if item
-        ]
+        branches = [item for b in args.branches for item in b.replace(",", " ").split() if item]
         return check_permissions(
             args.repo, args.sha, args.run_id, branches, args.app_id, args.app_slug
         )

@@ -44,9 +44,7 @@ def _effective(tmp_path: Path) -> dict[str, object]:
 
 
 def _scripts(tmp_path: Path) -> list[str]:
-    return sorted(
-        p.name for p in current_layout(tmp_path / "root").scripts_dir.glob("*.sh")
-    )
+    return sorted(p.name for p in current_layout(tmp_path / "root").scripts_dir.glob("*.sh"))
 
 
 def _transcripts(tmp_path: Path) -> list[Path]:
@@ -85,9 +83,7 @@ def test_no_selection_anywhere_is_every_application_and_stage_but_resume(
     assert "test" in effective["selected_stages"]  # type: ignore[operator]
 
 
-def test_a_flag_replaces_only_its_own_key(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_a_flag_replaces_only_its_own_key(tmp_path: Path, mocker: MockerFixture) -> None:
     config = _daily(
         tmp_path,
         selected_applications=["catchem"],
@@ -104,9 +100,7 @@ def test_a_flag_replaces_only_its_own_key(
     assert effective["selected_stages"] == ["source", "build", "test"]
 
 
-def test_the_effective_config_reruns_the_same_run(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_the_effective_config_reruns_the_same_run(tmp_path: Path, mocker: MockerFixture) -> None:
     config = _daily(
         tmp_path,
         transfer={"git": {"dir": str(tmp_path / "transfer")}},
@@ -158,9 +152,7 @@ def test_every_run_writes_its_transcript(
     assert namespace.handlers == handlers
 
 
-def test_a_dry_run_writes_a_transcript_too(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_a_dry_run_writes_a_transcript_too(tmp_path: Path, mocker: MockerFixture) -> None:
     assert _run(mocker, _daily(tmp_path), "--dry-run") == 0
     (transcript,) = _transcripts(tmp_path)
     text = transcript.read_text()

@@ -131,9 +131,7 @@ def test_baseline_comparison(
             "(set ASSAY_BASELINE_ROOT_DIR)"
         )
 
-    atol, rtol = resolve_tolerances(
-        entry, atol=settings.baseline_atol, rtol=settings.baseline_rtol
-    )
+    atol, rtol = resolve_tolerances(entry, atol=settings.baseline_atol, rtol=settings.baseline_rtol)
     result = compare_with_baseline(
         driver_run.combo_dir,
         baseline_dir,

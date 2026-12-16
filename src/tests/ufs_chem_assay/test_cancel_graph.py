@@ -38,9 +38,7 @@ def _messages(caplog: pytest.LogCaptureFixture) -> list[str]:
 def _setup_root(tmp_path: Path) -> Path:
     root = tmp_path / "root"
     config = run_config_file(tmp_path, root_dir=root)
-    assert (
-        main(["run", f"--config-file={config}", "--application=cece", "--dry-run"]) == 0
-    )
+    assert main(["run", f"--config-file={config}", "--application=cece", "--dry-run"]) == 0
     return root
 
 

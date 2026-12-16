@@ -48,9 +48,7 @@ def _messages(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.name == _CLI_LOGGER]
 
 
-def _run_c7(
-    root: Path, mocker: MockerFixture, *args: str, application: str = "all"
-) -> int:
+def _run_c7(root: Path, mocker: MockerFixture, *args: str, application: str = "all") -> int:
     """`run` of the C7 template with `tick_graph` stubbed."""
     mocker.patch("cli.commands.run.tick_graph")
     return main(
@@ -76,9 +74,7 @@ def _pass_all_nodes(root: Path) -> None:
     write_graph(root, graph)
 
 
-def _report(
-    root: Path, caplog: pytest.LogCaptureFixture, *args: str
-) -> tuple[int, list[str]]:
+def _report(root: Path, caplog: pytest.LogCaptureFixture, *args: str) -> tuple[int, list[str]]:
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(["report", f"--root-dir={root}", *args])
@@ -111,9 +107,7 @@ def _evaluated(root: Path, application: str, build: str | None = None) -> None:
     (node,) = (
         node
         for node in graph.nodes.values()
-        if node.role is NodeRole.TEST
-        and node.application == application
-        and node.build == build
+        if node.role is NodeRole.TEST and node.application == application and node.build == build
     )
     test_run_id = str(ULID())
     run_dir = RunLayout(root_dir=root, run_id=node.run_id).test_run_dir(
@@ -128,9 +122,7 @@ def _evaluated(root: Path, application: str, build: str | None = None) -> None:
     )
     (run_dir / "tests.out").write_text("tic: x\ntoc: y\n")
     tests_root = root / "oneapi" / "tests" / application
-    apptests.evaluate(
-        run_dir, tests_root / build if build else tests_root, exit_status=0
-    )
+    apptests.evaluate(run_dir, tests_root / build if build else tests_root, exit_status=0)
     node.test_run_id = test_run_id
     write_graph(root, graph)
 
@@ -138,9 +130,7 @@ def _evaluated(root: Path, application: str, build: str | None = None) -> None:
 # ── the recorded selection ──────────────────────────────────────────────────
 
 
-def test_run_records_the_stages_it_selected(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_run_records_the_stages_it_selected(tmp_path: Path, mocker: MockerFixture) -> None:
     root = tmp_path / "root"
     assert _run_c7(root, mocker, *_C7_RUN, "--dry-run") == 0
     assert _effective(root)["selected_stages"] == ["source", "build", "test"]
@@ -189,10 +179,7 @@ def test_report_leaves_out_a_session_no_run_started(
     assert code == 0
     assert lines[0].startswith("report: 0 session(s), 4 test run(s), 8 stage(s) ")
     assert not any("oneapi/cece" in line for line in lines)
-    assert (
-        lines[-1]
-        == "report: no issue in 0 session(s) and 4 test run(s) and 8 stage(s); exit 0"
-    )
+    assert lines[-1] == "report: no issue in 0 session(s) and 4 test run(s) and 8 stage(s); exit 0"
 
 
 def test_run_carries_previous_terminal_nodes_into_graph(

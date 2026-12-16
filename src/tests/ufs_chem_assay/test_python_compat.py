@@ -12,9 +12,7 @@ _REPO = _SRC.parent
 
 def _modules() -> list[Path]:
     return sorted(
-        path
-        for path in _SRC.rglob("*.py")
-        if "tests" not in path.relative_to(_SRC).parts
+        path for path in _SRC.rglob("*.py") if "tests" not in path.relative_to(_SRC).parts
     )
 
 
@@ -29,9 +27,7 @@ def _enum_classes(trees: dict[Path, ast.Module]) -> set[str]:
             for node in ast.walk(tree):
                 if isinstance(node, ast.ClassDef) and node.name not in found:
                     bases = {
-                        base.id
-                        if isinstance(base, ast.Name)
-                        else getattr(base, "attr", "")
+                        base.id if isinstance(base, ast.Name) else getattr(base, "attr", "")
                         for base in node.bases
                     }
                     if bases & found:
@@ -54,17 +50,9 @@ def test_no_membership_test_against_an_enum_class() -> None:
             if not isinstance(node, ast.Compare):
                 continue
             for op, right in zip(node.ops, node.comparators, strict=True):
-                name = (
-                    right.id
-                    if isinstance(right, ast.Name)
-                    else getattr(right, "attr", None)
-                )
-                if (
-                    isinstance(op, ast.In | ast.NotIn) and name in enums
-                ):  # codespell:ignore
-                    offenders.append(
-                        f"{path.relative_to(_SRC)}:{node.lineno}: in {name}"
-                    )
+                name = right.id if isinstance(right, ast.Name) else getattr(right, "attr", None)
+                if isinstance(op, ast.In | ast.NotIn) and name in enums:  # codespell:ignore
+                    offenders.append(f"{path.relative_to(_SRC)}:{node.lineno}: in {name}")
     assert offenders == []
 
 
@@ -79,9 +67,7 @@ def test_the_harness_python_is_pinned_for_uv() -> None:
     # and a laptop keep their interpreters.
     pin = (_REPO / ".python-version").read_text().strip()
     assert pin == "3.14"
-    requires = tomllib.loads((_REPO / "pyproject.toml").read_text())["project"][
-        "requires-python"
-    ]
+    requires = tomllib.loads((_REPO / "pyproject.toml").read_text())["project"]["requires-python"]
     assert requires == ">=3.11"  # still supported: see the Enum rule above
     dockerfile = (_REPO / "Dockerfile").read_text()
     assert f"FROM ghcr.io/astral-sh/uv:python{pin}-" in dockerfile

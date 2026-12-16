@@ -34,27 +34,21 @@ def _daily(tmp_path: Path, stages: list[str]) -> Path:
     return path
 
 
-def _mark_all_running(
-    _root_dir: Path, _config: object, graph: TaskGraph, **_kw: object
-) -> bool:
+def _mark_all_running(_root_dir: Path, _config: object, graph: TaskGraph, **_kw: object) -> bool:
     for node in graph.nodes.values():
         if not node.needs:
             node.state = NodeState.RUNNING
     return True
 
 
-def _mark_all_failed(
-    _root_dir: Path, _config: object, graph: TaskGraph, **_kw: object
-) -> bool:
+def _mark_all_failed(_root_dir: Path, _config: object, graph: TaskGraph, **_kw: object) -> bool:
     for node in graph.nodes.values():
         node.state = NodeState.FAILED
         node.exit_status = 1
     return True
 
 
-def _mark_all_passed(
-    _root_dir: Path, _config: object, graph: TaskGraph, **_kw: object
-) -> bool:
+def _mark_all_passed(_root_dir: Path, _config: object, graph: TaskGraph, **_kw: object) -> bool:
     for node in graph.nodes.values():
         node.state = NodeState.PASSED
         node.exit_status = 0
@@ -163,9 +157,7 @@ def test_live_root_guard_blocks_run_and_dry_run(
     original_run_id = existing.run_id
 
     # Simulate an active node still running on that root.
-    mocker.patch(
-        "cli.commands.run.live_running_nodes", return_value=["01-source-catchem-oneapi"]
-    )
+    mocker.patch("cli.commands.run.live_running_nodes", return_value=["01-source-catchem-oneapi"])
     for extra in ((), ("--dry-run",)):
         code, messages = _run(config, caplog, *extra)
         assert code == 1

@@ -126,9 +126,7 @@ def _populate_wm_tree(
     log_sub = logs_dir / f"log_{machine}"
     log_sub.mkdir(parents=True)
     (log_sub / "rt_catchem_control_oneapi.log").write_text(
-        "The total amount of wall time = 345.2\n"
-        "The maximum resident set size = 4128000\n"
-        "PASS\n"
+        "The total amount of wall time = 345.2\nThe maximum resident set size = 4128000\nPASS\n"
     )
 
     rundir = tmp_path / "rundir_rt_1234"
@@ -140,8 +138,7 @@ def _populate_wm_tree(
     run_dir = rundir / "catchem_control_oneapi"
     (run_dir / "RESTART").mkdir(parents=True)
     (run_dir / "out").write_text(
-        "The total amount of wall time = 345.2\n"
-        "The maximum resident set size = 4128000\n"
+        "The total amount of wall time = 345.2\nThe maximum resident set size = 4128000\n"
     )
     (run_dir / "err").write_text("some warning\n")
     (run_dir / "job_card").write_text("#!/bin/bash\n#SBATCH --nodes=2\n")
@@ -158,9 +155,7 @@ def _populate_wm_tree(
     tests_root = tmp_path / "oneapi" / "tests" / "ufs-weather-model"
     tests_root.mkdir(parents=True)
     (tests_root / "tests.out").write_text(TESTS_OUT_WITH_JOBS)
-    (tests_root / "rt.conf").write_text(
-        "COMPILE | catchem | oneapi | -DAPP=CATCHEM |\n"
-    )
+    (tests_root / "rt.conf").write_text("COMPILE | catchem | oneapi | -DAPP=CATCHEM |\n")
     (tests_root / "wm-rundir.txt").write_text(f"{rundir}\n")
     (tests_root / "wm-run-env.yaml").write_text(
         yaml.safe_dump(
@@ -255,9 +250,7 @@ def test_evaluate_wm_run_routes_gaea_c7_sacct_to_es_and_c7_clusters(
     from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
     from applications.ufs_weather_model.evaluate import evaluate_wm_run
 
-    checkout, tests_root, _ = _populate_wm_tree(
-        tmp_path, machine="gaeac7", include_profile=False
-    )
+    checkout, tests_root, _ = _populate_wm_tree(tmp_path, machine="gaeac7", include_profile=False)
     section = UfsWeatherModelRunSection.model_validate(
         {
             "git_url": "https://github.com/benkozi/ufs-weather-model.git",
@@ -414,9 +407,7 @@ def test_evaluate_wm_run_skip_baseline_reads_weekly_log_over_stale_standard(
     from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
     from applications.ufs_weather_model.evaluate import evaluate_wm_run
 
-    checkout, tests_root, _ = _populate_wm_tree(
-        tmp_path, rt_log=PASSING_RT_LOG, skip_baseline=True
-    )
+    checkout, tests_root, _ = _populate_wm_tree(tmp_path, rt_log=PASSING_RT_LOG, skip_baseline=True)
     # Write a failing weekly log alongside the stale passing standard log.
     (checkout / "tests" / "logs" / "RegressionTests_weekly_ursa.log").write_text(
         FAILED_BASELINE_RT_LOG
@@ -453,9 +444,7 @@ def test_evaluate_wm_run_skip_baseline_missing_weekly_log_does_not_fallback(
     from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
     from applications.ufs_weather_model.evaluate import evaluate_wm_run
 
-    checkout, tests_root, _ = _populate_wm_tree(
-        tmp_path, rt_log=PASSING_RT_LOG, skip_baseline=True
-    )
+    checkout, tests_root, _ = _populate_wm_tree(tmp_path, rt_log=PASSING_RT_LOG, skip_baseline=True)
     section = UfsWeatherModelRunSection.model_validate(
         {
             "git_url": "https://github.com/benkozi/ufs-weather-model.git",
@@ -521,9 +510,7 @@ def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
     from applications.ufs_weather_model.cli import UfsWeatherModelRunSection
     from applications.ufs_weather_model.evaluate import evaluate_wm_run
 
-    checkout, tests_root, _ = _populate_wm_tree(
-        tmp_path, machine="gaeac7", compile_only=True
-    )
+    checkout, tests_root, _ = _populate_wm_tree(tmp_path, machine="gaeac7", compile_only=True)
     # Single job submitted (compile only) and no regression log written yet.
     (checkout / "tests" / "logs" / "RegressionTests_gaeac7.log").unlink()
     (tests_root / "tests.out").write_text("rt_utils.sh: Submitted Job. ID is 20001.\n")
@@ -540,9 +527,7 @@ def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
 
     queried: list[tuple[str, str | None]] = []
 
-    def fake_sacct_compile(
-        job_id: str, *, clusters: str | None = None
-    ) -> SlurmAccounting | None:
+    def fake_sacct_compile(job_id: str, *, clusters: str | None = None) -> SlurmAccounting | None:
         queried.append((job_id, clusters))
         return _acct(job_id) if clusters == "es" else None
 
@@ -563,9 +548,7 @@ def test_evaluate_wm_run_gaea_c7_compile_only_and_cluster_fallback(
     queried.clear()
     (tests_root / "wm-run-env.yaml").unlink()
 
-    def fake_sacct_fallback(
-        job_id: str, *, clusters: str | None = None
-    ) -> SlurmAccounting | None:
+    def fake_sacct_fallback(job_id: str, *, clusters: str | None = None) -> SlurmAccounting | None:
         queried.append((job_id, clusters))
         return _acct(job_id) if clusters == "c7" else None
 
@@ -725,9 +708,7 @@ def test_evaluate_tests_exits_with_a_failed_self_scheduled_runs_status(
     from cli.main import main
     from cli.run_config import RunConfig
 
-    _checkout, tests_root, _ = _populate_wm_tree(
-        tmp_path, rt_log=FAILED_BASELINE_RT_LOG
-    )
+    _checkout, tests_root, _ = _populate_wm_tree(tmp_path, rt_log=FAILED_BASELINE_RT_LOG)
     cfg_path = tmp_path / "wm.yaml"
     cfg_path.write_text(
         yaml.safe_dump(

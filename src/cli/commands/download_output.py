@@ -23,9 +23,7 @@ def register(subparsers: Subparsers, name: str) -> None:
             "session ULID (run.yaml's run_id), unpacked from its zip"
         ),
     )
-    download.add_argument(
-        "--ulid", required=True, metavar="RUN_ID", help="the session ULID"
-    )
+    download.add_argument("--ulid", required=True, metavar="RUN_ID", help="the session ULID")
     download.add_argument(
         "--run",
         default=None,

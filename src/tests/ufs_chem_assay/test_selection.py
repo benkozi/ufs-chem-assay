@@ -20,14 +20,10 @@ def _settings(**overrides: object) -> Settings:
 
 def test_builtin_config_dir_is_the_checked_in_tree() -> None:
     assert (
-        Path(__file__).resolve().parents[1] / "config"
-        == SELECTION_CONVENTIONS.builtin_config_dir
+        Path(__file__).resolve().parents[1] / "config" == SELECTION_CONVENTIONS.builtin_config_dir
     )
     assert (
-        SELECTION_CONVENTIONS.builtin_config_dir
-        / "cece"
-        / "maccity"
-        / "simple-maccity-suite.yaml"
+        SELECTION_CONVENTIONS.builtin_config_dir / "cece" / "maccity" / "simple-maccity-suite.yaml"
     ).is_file()
 
 
@@ -56,9 +52,7 @@ def test_regex_selects_several_suites_in_name_order() -> None:
 
 def test_explicit_application_drops_other_applications_suites(tmp_path: Path) -> None:
     other = tmp_path / "other-suite.yaml"
-    other.write_text(
-        "name: other\napplication: stub\nconfig_path: x.yaml\ntimeout_s: 5\n"
-    )
+    other.write_text("name: other\napplication: stub\nconfig_path: x.yaml\ntimeout_s: 5\n")
     # An unknown application in a dropped suite is still an error at peek time.
     with pytest.raises(ValueError, match="unknown application 'stub'"):
         resolve_suites(
@@ -73,18 +67,14 @@ def test_no_match_is_a_value_error_listing_candidates() -> None:
     assert "simple-maccity-suite.yaml" in str(excinfo.value)
 
 
-def test_duplicate_suite_names_are_rejected(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_duplicate_suite_names_are_rejected(tmp_path: Path, cece_config_path: Path) -> None:
     for sub in ("a", "b"):
         (tmp_path / sub).mkdir()
         (tmp_path / sub / "dup-suite.yaml").write_text(
             f"name: dup\nconfig_path: {cece_config_path}\ntimeout_s: 5\n"
         )
     with pytest.raises(ValueError, match="defined by both"):
-        resolve_suites(
-            _settings(suite_config_search_path=[tmp_path]), r".*/dup-suite\.yaml"
-        )
+        resolve_suites(_settings(suite_config_search_path=[tmp_path]), r".*/dup-suite\.yaml")
 
 
 def test_root_dir_flows_into_config_path_resolution(
@@ -97,22 +87,15 @@ def test_root_dir_flows_into_config_path_resolution(
         "name: anchored\nconfig_path: ${CECE_ROOT_DIR}/configs/base.yaml\ntimeout_s: 5\n"
     )
     monkeypatch.setenv("CECE_ROOT_DIR", str(checkout))
-    resolved = resolve_suites(
-        _settings(suite_config_search_path=[tmp_path]), "anchored-suite.yaml"
-    )
+    resolved = resolve_suites(_settings(suite_config_search_path=[tmp_path]), "anchored-suite.yaml")
     assert resolved.app_settings.root_dir == checkout
-    assert (
-        resolved.suites[0][1].config_path
-        == (checkout / "configs" / "base.yaml").resolve()
-    )
+    assert resolved.suites[0][1].config_path == (checkout / "configs" / "base.yaml").resolve()
 
 
 def test_unreadable_suite_is_a_value_error(tmp_path: Path) -> None:
     (tmp_path / "bad-suite.yaml").write_text("name: [unclosed\n")
     with pytest.raises(ValueError, match="bad-suite"):
-        resolve_suites(
-            _settings(suite_config_search_path=[tmp_path]), r".*-suite\.yaml"
-        )
+        resolve_suites(_settings(suite_config_search_path=[tmp_path]), r".*-suite\.yaml")
 
 
 def test_explicit_application_skips_other_suites_and_needs_one_left(
@@ -149,9 +132,7 @@ def test_missing_config_path_is_a_value_error(tmp_path: Path) -> None:
         "name: gone\nconfig_path: absent.yaml\ntimeout_s: 5\n"
     )
     with pytest.raises(ValueError, match="does not exist"):
-        resolve_suites(
-            _settings(suite_config_search_path=[tmp_path]), "gone-suite.yaml"
-        )
+        resolve_suites(_settings(suite_config_search_path=[tmp_path]), "gone-suite.yaml")
 
 
 def test_a_session_cannot_run_an_application_without_a_driver_suite() -> None:

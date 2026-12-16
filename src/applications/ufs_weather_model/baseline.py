@@ -48,9 +48,7 @@ class WmBaselineConventions(StrictModel):
     )
     assignment: re.Pattern[str] = Field(
         re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL),
-        description=(
-            "A shell assignment, `export` or not: the variable and its raw value"
-        ),
+        description=("A shell assignment, `export` or not: the variable and its raw value"),
     )
     source: re.Pattern[str] = Field(
         re.compile(r"^\s*(?:source|\.)\s+(.+)$"),
@@ -59,8 +57,7 @@ class WmBaselineConventions(StrictModel):
     block_open: re.Pattern[str] = Field(
         re.compile(r"^\s*(?:if|case|for|while|until|select)\b"),
         description=(
-            "A line opening a shell block whose settings depend on the shell (a "
-            "condition, a loop)"
+            "A line opening a shell block whose settings depend on the shell (a condition, a loop)"
         ),
     )
     block_close: re.Pattern[str] = Field(
@@ -79,9 +76,7 @@ class WmBaselineConventions(StrictModel):
     )
     sourced_test: re.Pattern[str] = Field(
         re.compile(r"(?:\$\{PATHRT\}/|\$PATHRT/)?tests/([A-Za-z0-9_.-]+)"),
-        description=(
-            "The only forms the weather model's tests use to source another test."
-        ),
+        description=("The only forms the weather model's tests use to source another test."),
     )
     max_source_depth: int = Field(
         8,
@@ -128,9 +123,7 @@ class WmTestDefinition(StrictModel):
     cmp_dataonly: bool = Field(
         description="CMP_DATAONLY: true drops nccmp -g (rt.sh tests `== false`, so anything else is true)"
     )
-    nccmp_exclude: str = Field(
-        description="nccmp_exclude: nccmp options, passed verbatim"
-    )
+    nccmp_exclude: str = Field(description="nccmp_exclude: nccmp options, passed verbatim")
     nccmp_exclude_attr: str = Field(
         description="nccmp_exclude_attr: nccmp options, passed verbatim"
     )
@@ -174,9 +167,7 @@ def _assignments(
     function: its value depends on the shell."""
     found: dict[str, tuple[Path, str]] = {}
     watched = re.compile(
-        r"(?:^|[\s;()])(?:export\s+)?("
-        + "|".join(re.escape(name) for name in names)
-        + r")="
+        r"(?:^|[\s;()])(?:export\s+)?(" + "|".join(re.escape(name) for name in names) + r")="
     )
     nesting = 0
     for statement in _statements(path.read_text()):
@@ -203,11 +194,7 @@ def _assignments(
         if sourced is None or follow is None:
             continue
         words = shlex.split(sourced[1], comments=True)
-        test = (
-            WM_BASELINE_CONVENTIONS.sourced_test.fullmatch(words[0])
-            if len(words) == 1
-            else None
-        )
+        test = WM_BASELINE_CONVENTIONS.sourced_test.fullmatch(words[0]) if len(words) == 1 else None
         if test is None or depth >= WM_BASELINE_CONVENTIONS.max_source_depth:
             raise ValueError(f"{path}: cannot follow `{statement.strip()}`")
         other = follow / "tests" / test[1]
@@ -298,14 +285,10 @@ def _log_candidates(
 ) -> list[Path]:
     logs = checkout / "tests" / "logs" / f"log_{machine}"
     suffixes = dict.fromkeys([rt_suffix, ""])
-    return [
-        logs / f"{kind}_{test_id}{suffix}.log" for suffix in suffixes for kind in kinds
-    ]
+    return [logs / f"{kind}_{test_id}{suffix}.log" for suffix in suffixes for kind in kinds]
 
 
-def find_rt_log(
-    checkout: Path, machine: str, test_id: str, rt_suffix: str
-) -> Path | None:
+def find_rt_log(checkout: Path, machine: str, test_id: str, rt_suffix: str) -> Path | None:
     """The test's rt_ log (RT_LOG), suffixed name first; None without one."""
     return next(
         (
@@ -341,9 +324,7 @@ def _logged_baseline(
     for log in _log_candidates(checkout, machine, test_id, rt_suffix, ("rt", "run")):
         if not log.is_file():
             continue
-        for number, line in enumerate(
-            log.read_text(errors="replace").splitlines(), start=1
-        ):
+        for number, line in enumerate(log.read_text(errors="replace").splitlines(), start=1):
             match = WM_BASELINE_CONVENTIONS.baseline_line.match(line)
             if match is not None:
                 return Path(match[1].strip()), f"{log.relative_to(checkout)}:{number}"
@@ -355,11 +336,7 @@ def _bl_date(checkout: Path, path: Path) -> str | None:
     if match is not None:
         return match[1]
     conf = checkout / "tests" / "bl_date.conf"
-    found = (
-        WM_BASELINE_CONVENTIONS.bl_date.search(conf.read_text())
-        if conf.is_file()
-        else None
-    )
+    found = WM_BASELINE_CONVENTIONS.bl_date.search(conf.read_text()) if conf.is_file() else None
     return None if found is None else found[1]
 
 
@@ -375,9 +352,7 @@ def resolve_baseline(
     """The baseline directory of the test `test_id` (<run name>_<compiler>),
     NoBaseline when there is none to compare against."""
     logs = checkout / "tests" / "logs" / f"log_{machine}"
-    logged = _logged_baseline(
-        checkout, machine, test_id, manifest.test_env.get("RT_SUFFIX", "")
-    )
+    logged = _logged_baseline(checkout, machine, test_id, manifest.test_env.get("RT_SUFFIX", ""))
     rt_dir = None if logged is None else logged[0]
     if comparison.baseline_dir is not None:
         return WmBaseline(
@@ -395,9 +370,7 @@ def resolve_baseline(
         )
     path, source = logged
     if manifest.compare_new_baseline:
-        return WmBaseline(
-            path=path, kind="new_baseline", rt_baseline_dir=path, source=source
-        )
+        return WmBaseline(path=path, kind="new_baseline", rt_baseline_dir=path, source=source)
     from_env = "RTPWD" in manifest.test_env
     return WmBaseline(
         path=path,

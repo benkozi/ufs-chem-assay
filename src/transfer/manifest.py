@@ -60,9 +60,7 @@ class ManifestNode(StrictModel):
     stage: Stage = Field(description="The pipeline stage it ran")
     application: str | None = Field(description="Its application; None for none")
     toolchain: str | None = Field(description="Its toolchain; None without one")
-    build: str | None = Field(
-        description="Its build variant; None for the unnamed build"
-    )
+    build: str | None = Field(description="Its build variant; None for the unnamed build")
     session: str | None = Field(description="Its driver session; None for none")
     state: NodeState = Field(description="Its state when the zip was written")
     exit_status: int | None = Field(description="Its exit status; None until it ended")
@@ -77,24 +75,18 @@ class ManifestTests(StrictModel):
 
     application: str = Field(description="The application's registry name")
     toolchain: str | None = Field(description="The build's toolchain; None without one")
-    build: str | None = Field(
-        description="The build variant; None for the unnamed build"
-    )
+    build: str | None = Field(description="The build variant; None for the unnamed build")
     test_run_id: str | None = Field(description="The test run's id; None without one")
     state: SessionState = Field(description="Not submitted, not evaluated, evaluated")
     exit_status: int | None = Field(
         description="The run's verdict (0: every test passed); None until evaluated"
     )
-    total: int | None = Field(
-        description="Tests in its junit reports; None without them"
-    )
+    total: int | None = Field(description="Tests in its junit reports; None without them")
     passed: int | None = Field(description="Tests that passed; None without reports")
     failed: int | None = Field(
         description="Tests that failed or errored (junit errors count here); None without reports"
     )
-    skipped: int | None = Field(
-        description="Tests skipped or not run; None without reports"
-    )
+    skipped: int | None = Field(description="Tests skipped or not run; None without reports")
     issues: list[str] = Field(
         description="The report's issue kinds for the run (tests-failed, tests-stale, ...)"
     )
@@ -105,14 +97,10 @@ class ManifestSession(StrictModel):
 
     application: str = Field(description="The application's registry name")
     session: str | None = Field(description="The sessions: key; None when nameless")
-    toolchain: str | None = Field(
-        description="The session's toolchain; None without one"
-    )
+    toolchain: str | None = Field(description="The session's toolchain; None without one")
     session_run_id: str | None = Field(description="run.yaml's run_id; None without it")
     state: SessionState = Field(description="Where the session stands, from its files")
-    exit_status: int | None = Field(
-        description="The session's exit status; None when unknown"
-    )
+    exit_status: int | None = Field(description="The session's exit status; None when unknown")
     passed: int = Field(description="Tests that passed")
     failed: int = Field(description="Tests that failed")
     skipped: int = Field(description="Tests skipped")
@@ -127,9 +115,7 @@ class ManifestComparison(StrictModel):
 
     application: str = Field(description="The application (ufs-weather-model)")
     toolchain: str | None = Field(description="The build's toolchain; None without one")
-    build: str | None = Field(
-        description="The build variant; None for the unnamed build"
-    )
+    build: str | None = Field(description="The build variant; None for the unnamed build")
     test: str = Field(description="The test as rt.sh names it (<run name>_<compiler>)")
     status: Literal["compared", "skipped", "error"] = Field(
         description="compared, skipped (nothing to compare) or error"
@@ -213,9 +199,7 @@ def _counts(rows: list[ManifestTests] | list[ManifestSession]) -> str:
 class ManifestMember(StrictModel):
     """One member of the zip."""
 
-    path: str = Field(
-        description="Its path in the zip, under the payload's top directory"
-    )
+    path: str = Field(description="Its path in the zip, under the payload's top directory")
     size: int = Field(description="Its size unzipped, in bytes")
     compressed: int = Field(description="Its size in the zip, in bytes")
 
@@ -226,9 +210,7 @@ class StoredManifest(RunManifest):
     digest: str = Field(description="The digest of the run's files the zip holds")
     zip_key: str = Field(description="The zip's path below the store")
     zip_size: int = Field(description="The zip's size in bytes")
-    members: list[ManifestMember] = Field(
-        description="Every member of the zip, in zip order"
-    )
+    members: list[ManifestMember] = Field(description="Every member of the zip, in zip order")
 
 
 def _node(node: GraphNode, node_id: str, *, carried: bool) -> ManifestNode:
@@ -251,14 +233,9 @@ def build_manifest(
 ) -> RunManifest:
     """The run's manifest from its graph and its report (None when the
     report could not be built)."""
-    finished = [
-        n.finished_at for n in graph.nodes.values() if n.finished_at is not None
-    ]
+    finished = [n.finished_at for n in graph.nodes.values() if n.finished_at is not None]
     nodes = [_node(graph.nodes[i], i, carried=False) for i in sorted(graph.nodes)]
-    nodes += [
-        _node(graph.previous_nodes[i], i, carried=True)
-        for i in sorted(graph.previous_nodes)
-    ]
+    nodes += [_node(graph.previous_nodes[i], i, carried=True) for i in sorted(graph.previous_nodes)]
     tests: list[ManifestTests] = []
     sessions: list[ManifestSession] = []
     comparisons: list[ManifestComparison] = []
@@ -356,9 +333,7 @@ def stored_manifest(
     """The store's copy of `manifest` for the zip `archive` stored as `key`."""
     with zipfile.ZipFile(archive) as zf:
         members = [
-            ManifestMember(
-                path=i.filename, size=i.file_size, compressed=i.compress_size
-            )
+            ManifestMember(path=i.filename, size=i.file_size, compressed=i.compress_size)
             for i in zf.infolist()
         ]
     return StoredManifest(

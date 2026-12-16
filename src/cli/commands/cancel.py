@@ -73,13 +73,9 @@ def _cancel_root(root_dir: Path, *, dry_run: bool) -> int:
         return 0
     verb = "dry run: would cancel" if dry_run else "cancelled"
     if slurm_ids:
-        logger.info(
-            "%s %s Slurm job(s): %s", verb, len(slurm_ids), ", ".join(slurm_ids)
-        )
+        logger.info("%s %s Slurm job(s): %s", verb, len(slurm_ids), ", ".join(slurm_ids))
     if local_ids:
-        logger.info(
-            "%s %s local worker(s): %s", verb, len(local_ids), ", ".join(local_ids)
-        )
+        logger.info("%s %s local worker(s): %s", verb, len(local_ids), ", ".join(local_ids))
     return 0
 
 

@@ -64,9 +64,7 @@ def test_run_section_defaults_validation_and_runtime_problems() -> None:
     assert section.runtime_problems(Runtime.DOCKER) != []
 
     with pytest.raises(ValidationError, match="targets"):
-        UfsWeatherModelRunSection.model_validate(
-            {"git_url": "u", "ref": "r", "targets": []}
-        )
+        UfsWeatherModelRunSection.model_validate({"git_url": "u", "ref": "r", "targets": []})
     with pytest.raises(ValidationError, match="duplicate"):
         UfsWeatherModelRunSection.model_validate(
             {
@@ -76,9 +74,7 @@ def test_run_section_defaults_validation_and_runtime_problems() -> None:
             }
         )
     with pytest.raises(ValidationError, match="compiler"):
-        UfsWeatherModelRunSection.model_validate(
-            {"git_url": "u", "ref": "r", "compiler": "clang"}
-        )
+        UfsWeatherModelRunSection.model_validate({"git_url": "u", "ref": "r", "compiler": "clang"})
 
 
 def test_rt_conf_generation_filters_target_and_appends_compile_args() -> None:
@@ -113,9 +109,7 @@ def test_rt_conf_generation_creates_test_vars_wrapper_preserving_cntl_dir() -> N
         test_vars={"THRD": "2", "WLCLK": "45"},
         variant="threaded",
     )
-    assert generated.run_names == {
-        "catchem_control": "__assay_threaded_catchem_control"
-    }
+    assert generated.run_names == {"catchem_control": "__assay_threaded_catchem_control"}
     assert "RUN | __assay_threaded_catchem_control |" in generated.rt_conf_text
     wrapper = generated.wrapper_files["__assay_threaded_catchem_control"]
     assert 'source "tests/catchem_control"' in wrapper
@@ -147,9 +141,7 @@ def test_source_stage_renders_submodule_checks_and_fetch_deps(tmp_path: Path) ->
     )
     from tests.ufs_chem_assay.run_configs import load_run_config, run_config_file
 
-    config = load_run_config(
-        run_config_file(tmp_path, template="local.yaml", root_dir=tmp_path)
-    )
+    config = load_run_config(run_config_file(tmp_path, template="local.yaml", root_dir=tmp_path))
     checkout = tmp_path / "ufs-weather-model"
     section = UfsWeatherModelRunSection.model_validate(
         {
@@ -182,9 +174,7 @@ def _source_text(tmp_path: Path, **fields: object) -> str:
     )
     from tests.ufs_chem_assay.run_configs import load_run_config, run_config_file
 
-    config = load_run_config(
-        run_config_file(tmp_path, template="local.yaml", root_dir=tmp_path)
-    )
+    config = load_run_config(run_config_file(tmp_path, template="local.yaml", root_dir=tmp_path))
     section = UfsWeatherModelRunSection.model_validate(
         {
             "git_url": "https://github.com/benkozi/ufs-weather-model.git",
@@ -335,8 +325,7 @@ def test_self_scheduled_test_stage_renders_local_rt_sh_under_slurm(
     assert prepare.endswith('--test-run-id "$TEST_RUN_ID"')
     assert ' -l "$TEST_RUN_DIR"/rt.conf ' in lines[rt_idx]
     assert any(
-        line.endswith('> "$TEST_RUN_DIR"/wm-rundir.txt 2>/dev/null || true')
-        for line in lines
+        line.endswith('> "$TEST_RUN_DIR"/wm-rundir.txt 2>/dev/null || true') for line in lines
     )
     assert not any("/tests/ufs-weather-model" in line for line in lines)
     # The test run starts before rt.sh (begin-tests: its directory under the
@@ -450,9 +439,7 @@ def test_baseline_and_keep_rundir_flags_validate_and_render(tmp_path: Path) -> N
     from cli.selectors import toolchain_configs
     from cli.stages import render_stage
 
-    default_section = UfsWeatherModelRunSection.model_validate(
-        {"git_url": "u", "ref": "r"}
-    )
+    default_section = UfsWeatherModelRunSection.model_validate({"git_url": "u", "ref": "r"})
     assert default_section.keep_rundir is True
     assert default_section.create_baseline is False
     assert default_section.compare_new_baseline is False
@@ -480,9 +467,7 @@ def test_baseline_and_keep_rundir_flags_validate_and_render(tmp_path: Path) -> N
     app = get_application("ufs-weather-model")
 
     # -c (create_baseline) with -k (keep_rundir)
-    cfg_c = load_run_config(
-        _wm_run_config(tmp_path, create_baseline=True, keep_rundir=True)
-    )
+    cfg_c = load_run_config(_wm_run_config(tmp_path, create_baseline=True, keep_rundir=True))
     (tc_c,) = toolchain_configs(cfg_c, ["oneapi"])
     text_c = render_stage(Stage.TEST, tc_c, app).text
     assert " -k " in text_c
@@ -490,9 +475,7 @@ def test_baseline_and_keep_rundir_flags_validate_and_render(tmp_path: Path) -> N
     assert " -m" not in text_c
 
     # -m (compare_new_baseline) with keep_rundir=False
-    cfg_m = load_run_config(
-        _wm_run_config(tmp_path, compare_new_baseline=True, keep_rundir=False)
-    )
+    cfg_m = load_run_config(_wm_run_config(tmp_path, compare_new_baseline=True, keep_rundir=False))
     (tc_m,) = toolchain_configs(cfg_m, ["oneapi"])
     text_m = render_stage(Stage.TEST, tc_m, app).text
     assert " -k " not in text_m
@@ -539,9 +522,7 @@ def test_self_scheduled_test_stage_trap_quotes_paths_with_spaces(
     wrappers_dir.mkdir(parents=True)
     dummy = wrappers_dir / "__assay_default_catchem_control"
     dummy.write_text("THRD=2\n")
-    trap_line = next(
-        line for line in script.text.splitlines() if line.startswith("trap ")
-    )
+    trap_line = next(line for line in script.text.splitlines() if line.startswith("trap "))
     run_trap = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", trap_line],
         text=True,
@@ -645,9 +626,7 @@ def test_short_rt_conf_lines_are_kept_as_they_are() -> None:
     )
 
     # Too few fields to know where the flags or the name are: untouched.
-    assert _append_compile_args("COMPILE | x | oneapi", ["-DA=1"]) == (
-        "COMPILE | x | oneapi"
-    )
+    assert _append_compile_args("COMPILE | x | oneapi", ["-DA=1"]) == ("COMPILE | x | oneapi")
     assert _rewrite_run_name("RUN | x", "__assay_default_x") == "RUN | x"
 
 
@@ -657,9 +636,7 @@ def test_applications_without_their_own_test_stage_render_no_self_scheduled_line
     from cli.run_config import RunConfig
     from tests.ufs_chem_assay.run_configs import run_config_file
 
-    config = RunConfig.from_yaml(
-        run_config_file(tmp_path), resolve_application=get_application
-    )
+    config = RunConfig.from_yaml(run_config_file(tmp_path), resolve_application=get_application)
     app = get_application("cece")
     lines = app.self_scheduled_test_lines(
         config,
@@ -692,9 +669,7 @@ def _prepared_root(tmp_path: Path, **wm_overrides: object) -> Path:
     return checkout
 
 
-def _prepare(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, app: str, *extra: str
-) -> int:
+def _prepare(tmp_path: Path, caplog: pytest.LogCaptureFixture, app: str, *extra: str) -> int:
     from cli.main import main
 
     with caplog.at_level("ERROR"):

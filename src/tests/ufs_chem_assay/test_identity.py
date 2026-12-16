@@ -51,9 +51,7 @@ def test_harness_commit_is_null_with_a_warning_outside_git(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     # An installed wheel is a legitimate way to run: never fatal.
-    with caplog.at_level(
-        logging.WARNING, logger=f"{IDENTITY_CONVENTIONS.harness_name}.identity"
-    ):
+    with caplog.at_level(logging.WARNING, logger=f"{IDENTITY_CONVENTIONS.harness_name}.identity"):
         assert harness_commit(tmp_path) is None
     assert any("not a git checkout" in record.message for record in caplog.records)
 
@@ -69,8 +67,6 @@ def test_harness_commit_is_null_when_git_fails(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     mocker.patch("identity.subprocess.run", side_effect=OSError("no git"))
-    with caplog.at_level(
-        logging.WARNING, logger=f"{IDENTITY_CONVENTIONS.harness_name}.identity"
-    ):
+    with caplog.at_level(logging.WARNING, logger=f"{IDENTITY_CONVENTIONS.harness_name}.identity"):
         assert harness_commit(tmp_path) is None
     assert any("git failed" in record.message for record in caplog.records)

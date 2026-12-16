@@ -32,10 +32,7 @@ def test_the_skill_names_commands_and_flags_the_harness_has(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     text = _SKILL.read_text()
-    assert (
-        "ops/assay report --transfer <payload.zip> --against <earlier payload.zip>"
-        in text
-    )
+    assert "ops/assay report --transfer <payload.zip> --against <earlier payload.zip>" in text
     assert "ops/assay report --transfer <payload> --against" in _POINTER.read_text()
     assert "record-benchmarks --transfer <payload> --dry-run" in text
     # The fetch step names fetch-transfer's own flags, into a gitignored home.
@@ -46,8 +43,7 @@ def test_the_skill_names_commands_and_flags_the_harness_has(
         assert flag in text
         assert flag in fetch_usage
     assert (
-        "ops/assay fetch-transfer <graph run id or name> [<earlier one>] "
-        "--dest .transfers" in text
+        "ops/assay fetch-transfer <graph run id or name> [<earlier one>] --dest .transfers" in text
     )
     # It points at the output store's run zip, which has the plots.
     assert "ASSAY_OUTPUT_STORE" in text

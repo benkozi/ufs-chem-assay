@@ -137,18 +137,12 @@ def render_job_script(
     job need Slurm's PMI endpoint, which only srun provides — bracketed by
     tic/toc timestamps and followed by RDHPCS's report-mem when present, so
     the job's output records its own wall time and memory."""
-    text = (
-        RUNNER_CONVENTIONS.template_path.read_text()
-        if template_text is None
-        else template_text
-    )
+    text = RUNNER_CONVENTIONS.template_path.read_text() if template_text is None else template_text
     # Not HTML: the template is a bash/Slurm batch script and the values are
     # the harness's own validated config. Autoescaping would corrupt shell
     # operators and quotes; CodeQL's py/jinja2/autoescape-false is dismissed
     # as a false positive for this site (design/fix/20261016-1547-codeql-dependabot-alerts).
-    template = Environment(
-        undefined=StrictUndefined, keep_trailing_newline=True
-    ).from_string(text)
+    template = Environment(undefined=StrictUndefined, keep_trailing_newline=True).from_string(text)
     return template.render(
         job_name=job_name,
         out_path=str(out_path),
@@ -180,9 +174,7 @@ def driver_command(
     return [app_settings.driver_path, *args]
 
 
-def job_module_lines(
-    settings: Settings, app_settings: ApplicationSettings
-) -> list[str]:
+def job_module_lines(settings: Settings, app_settings: ApplicationSettings) -> list[str]:
     """The module block of a driver job: the application's modulefile loaded
     from its module paths (default: the checkout's own modulefiles) after
     its module_env exports, cleared the platform's way — what the build
@@ -229,9 +221,7 @@ def write_job_script(
             env=settings.job_env_pairs,
             command=" ".join(
                 shlex.quote(part)
-                for part in driver_command(
-                    app_settings, driver_yaml, app=app, host_yaml=host_yaml
-                )
+                for part in driver_command(app_settings, driver_yaml, app=app, host_yaml=host_yaml)
             ),
             srun_args=settings.srun_args,
         )
@@ -412,9 +402,7 @@ def run_driver(
             settings.runtime is Runtime.DOCKER
             and RUNNER_CONVENTIONS.mounts_denied in (exc.output or b"").lower()
         ):
-            mounted = (
-                output_mount[0] if output_mount is not None else app_settings.root_dir
-            )
+            mounted = output_mount[0] if output_mount is not None else app_settings.root_dir
             logger.error(
                 "docker cannot mount %s: Docker Desktop does not share it; add it "
                 "(or a directory above it) under Settings > Resources > File sharing, "

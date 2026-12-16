@@ -98,9 +98,7 @@ def handler(args: argparse.Namespace) -> int:
     ERROR line and exit 1."""
     root_dir = args.root_dir or IDENTITY_CONVENTIONS.harness_root.parent
     try:
-        config = one_toolchain_config(
-            load_effective(root_dir, args.run_id), args.toolchain
-        )
+        config = one_toolchain_config(load_effective(root_dir, args.run_id), args.toolchain)
         (app,) = selected_applications(config, [args.application])
         config = one_build_config(config, app, args.build)
         if not tests_enabled(config, app):

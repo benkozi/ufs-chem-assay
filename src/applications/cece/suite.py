@@ -48,9 +48,7 @@ def _expand_enum_regex(enum_cls: type[StrEnum]) -> Callable[[object], object]:
                 pattern = re.compile(value)
             except re.error as exc:
                 raise ValueError(f"invalid regex {value!r}: {exc}") from exc
-            matched = sorted(
-                member.value for member in enum_cls if pattern.fullmatch(member.value)
-            )
+            matched = sorted(member.value for member in enum_cls if pattern.fullmatch(member.value))
             if not matched:
                 raise ValueError(
                     f"regex {value!r} matches no {enum_cls.__name__} value "
@@ -73,15 +71,9 @@ class StreamSweep(StrictModel):
     tintalgo: list[Tintalgo] | None = Field(None, min_length=1)
     mapalgo: list[Mapalgo] | None = Field(None, min_length=1)
 
-    _expand_taxmode = field_validator("taxmode", mode="before")(
-        _expand_enum_regex(Taxmode)
-    )
-    _expand_tintalgo = field_validator("tintalgo", mode="before")(
-        _expand_enum_regex(Tintalgo)
-    )
-    _expand_mapalgo = field_validator("mapalgo", mode="before")(
-        _expand_enum_regex(Mapalgo)
-    )
+    _expand_taxmode = field_validator("taxmode", mode="before")(_expand_enum_regex(Taxmode))
+    _expand_tintalgo = field_validator("tintalgo", mode="before")(_expand_enum_regex(Tintalgo))
+    _expand_mapalgo = field_validator("mapalgo", mode="before")(_expand_enum_regex(Mapalgo))
     _unique = field_validator("taxmode", "tintalgo", "mapalgo")(_unique_values)
 
 
@@ -105,12 +97,8 @@ class SpeciesEntrySweep(StrictModel):
     category: list[Category] | None = Field(None, min_length=1)
     vdist_method: list[VdistMethod] | None = Field(None, min_length=1)
 
-    _expand_operation = field_validator("operation", mode="before")(
-        _expand_enum_regex(Operation)
-    )
-    _expand_category = field_validator("category", mode="before")(
-        _expand_enum_regex(Category)
-    )
+    _expand_operation = field_validator("operation", mode="before")(_expand_enum_regex(Operation))
+    _expand_category = field_validator("category", mode="before")(_expand_enum_regex(Category))
     _expand_vdist_method = field_validator("vdist_method", mode="before")(
         _expand_enum_regex(VdistMethod)
     )
@@ -258,9 +246,9 @@ def _species_entry_matches(
     by_species: dict[tuple[str, int], dict[str, str]] = {}
     for dimension, value in combo.values:
         if dimension.group == "species":
-            by_species.setdefault((dimension.key, dimension.index), {})[
-                dimension.field
-            ] = value.value
+            by_species.setdefault((dimension.key, dimension.index), {})[dimension.field] = (
+                value.value
+            )
     criteria = {
         field: pattern
         for field, pattern in (
@@ -293,8 +281,6 @@ def selector_matches(selector: CeceSweepSelector, combo: Combo) -> bool:
     if selector.species is not None:
         for key_pattern, entries in selector.species.items():
             for index, entry_selector in enumerate(entries):
-                if not _species_entry_matches(
-                    key_pattern, index, entry_selector, combo
-                ):
+                if not _species_entry_matches(key_pattern, index, entry_selector, combo):
                     return False
     return True

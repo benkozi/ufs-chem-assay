@@ -84,30 +84,20 @@ def test_normalization_declaration_order_never_matters(base_config: CeceConfig) 
     # Same sweep, values reversed and species/stream blocks declared in a
     # different order, must enumerate byte-identical names and ids.
     tidy = CeceSweep(
-        species={
-            "co": [SpeciesEntrySweep(operation=[Operation.add, Operation.replace])]
-        },
+        species={"co": [SpeciesEntrySweep(operation=[Operation.add, Operation.replace])]},
         cece_data=CeceDataSweep(
-            streams=[
-                StreamSweep(name="MACCITY", mapalgo=[Mapalgo.bilinear, Mapalgo.consd])
-            ]
+            streams=[StreamSweep(name="MACCITY", mapalgo=[Mapalgo.bilinear, Mapalgo.consd])]
         ),
     )
     shuffled = CeceSweep(
         cece_data=CeceDataSweep(
-            streams=[
-                StreamSweep(name="MACCITY", mapalgo=[Mapalgo.consd, Mapalgo.bilinear])
-            ]
+            streams=[StreamSweep(name="MACCITY", mapalgo=[Mapalgo.consd, Mapalgo.bilinear])]
         ),
-        species={
-            "co": [SpeciesEntrySweep(operation=[Operation.replace, Operation.add])]
-        },
+        species={"co": [SpeciesEntrySweep(operation=[Operation.replace, Operation.add])]},
     )
     tidy_combos = _enumerate(tidy, base_config)
     shuffled_combos = _enumerate(shuffled, base_config)
-    assert [combo.name for combo in tidy_combos] == [
-        combo.name for combo in shuffled_combos
-    ]
+    assert [combo.name for combo in tidy_combos] == [combo.name for combo in shuffled_combos]
     # Canonical order: species targets before stream targets.
     assert tidy_combos[0].name == "co.op-add__MACCITY.map-bilinear"
 
@@ -125,9 +115,7 @@ def test_identity_combo_build_config_changes_output_only(
     base_config: CeceConfig, cece_config_path: Path
 ) -> None:
     (combo,) = _enumerate(CeceSweep(), base_config)
-    generated = build_config(
-        combo, output_directory="/combo_runs/x", config_path=cece_config_path
-    )
+    generated = build_config(combo, output_directory="/combo_runs/x", config_path=cece_config_path)
     assert generated.output is not None
     assert generated.output.directory == "/combo_runs/x"
     assert generated.driver.log_file == "/combo_runs/x/cece.log"
@@ -159,9 +147,7 @@ def test_field_attributes_round_trip_through_generated_configs(
 
 def _single_consd_sweep() -> CeceSweep:
     return CeceSweep(
-        cece_data=CeceDataSweep(
-            streams=[StreamSweep(name="MACCITY", mapalgo=[Mapalgo.consd])]
-        )
+        cece_data=CeceDataSweep(streams=[StreamSweep(name="MACCITY", mapalgo=[Mapalgo.consd])])
     )
 
 
@@ -170,16 +156,12 @@ def test_build_config_applies_to_named_non_first_stream(
 ) -> None:
     base = CeceConfig.from_yaml(two_stream_config_path)
     sweep = CeceSweep(
-        cece_data=CeceDataSweep(
-            streams=[StreamSweep(name="AUXDATA", mapalgo=[Mapalgo.nn])]
-        )
+        cece_data=CeceDataSweep(streams=[StreamSweep(name="AUXDATA", mapalgo=[Mapalgo.nn])])
     )
     (combo,) = _enumerate(sweep, base)
     assert combo.name == "AUXDATA.map-nn"
 
-    config = build_config(
-        combo, output_directory=".", config_path=two_stream_config_path
-    )
+    config = build_config(combo, output_directory=".", config_path=two_stream_config_path)
     streams = {stream.name: stream for stream in config.cece_data.streams}
     assert streams["AUXDATA"].mapalgo is Mapalgo.nn
     assert streams["MACCITY"].mapalgo is Mapalgo.bilinear  # base value untouched
@@ -204,9 +186,7 @@ def test_build_config_supplies_vdist_companions_per_method(
 ) -> None:
     # Sweeping vdist_method builds the nested vdist block the driver parses,
     # with the companions each method needs for a meaningful config.
-    sweep = CeceSweep(
-        species={"co": [SpeciesEntrySweep(vdist_method=list(VdistMethod))]}
-    )
+    sweep = CeceSweep(species={"co": [SpeciesEntrySweep(vdist_method=list(VdistMethod))]})
     combos = _enumerate(sweep, base_config)
     assert [combo.name for combo in combos] == [
         "co.vd-height",
@@ -218,9 +198,9 @@ def test_build_config_supplies_vdist_companions_per_method(
 
     def vdist_for(name: str) -> Vdist:
         (combo,) = [c for c in combos if c.name == name]
-        entry = build_config(
-            combo, output_directory=".", config_path=cece_config_path
-        ).species["co"][0]
+        entry = build_config(combo, output_directory=".", config_path=cece_config_path).species[
+            "co"
+        ][0]
         assert entry.vdist is not None
         return entry.vdist
 
@@ -260,9 +240,7 @@ def test_build_config_supplies_vdist_companions_per_method(
 
 def test_unknown_stream_selector_rejected(base_config: CeceConfig) -> None:
     sweep = CeceSweep(
-        cece_data=CeceDataSweep(
-            streams=[StreamSweep(name="NOPE", mapalgo=[Mapalgo.consd])]
-        )
+        cece_data=CeceDataSweep(streams=[StreamSweep(name="NOPE", mapalgo=[Mapalgo.consd])])
     )
     with pytest.raises(ValueError, match="NOPE"):
         _enumerate(sweep, base_config)
@@ -333,8 +311,7 @@ def test_write_combos_csv_is_effective_parameter_table(
     consd = frame[frame["combo_id"] == combos[1].combo_id]
     assert set(consd["name"]) == {"MACCITY.map-consd"}
     by_key = {
-        (row["target"], row["field"]): (row["value"], row["swept"])
-        for _, row in consd.iterrows()
+        (row["target"], row["field"]): (row["value"], row["swept"]) for _, row in consd.iterrows()
     }
     # The swept dimension carries the swept value and the flag.
     assert by_key[("MACCITY", "mapalgo")] == ("consd", True)
@@ -376,9 +353,7 @@ def test_apply_to_a_missing_stream_is_an_error(cece_config_path: Path) -> None:
 
 def test_build_config_applies_a_species_operation(cece_config_path: Path) -> None:
     base = CeceConfig.from_yaml(cece_config_path)
-    sweep = CeceSweep(
-        species={"co": [SpeciesEntrySweep(operation=[Operation.replace])]}
-    )
+    sweep = CeceSweep(species={"co": [SpeciesEntrySweep(operation=[Operation.replace])]})
     (combo,) = _enumerate(sweep, base)
     config = build_config(combo, output_directory="/out", config_path=cece_config_path)
     assert config.species["co"][0].operation is Operation.replace

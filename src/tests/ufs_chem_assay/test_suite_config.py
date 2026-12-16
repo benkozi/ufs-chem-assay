@@ -54,8 +54,7 @@ def test_checked_in_maccity_suite_pins_a_relative_tolerance() -> None:
     image) differs by one ULP in the interpolated hours; the entries admit
     a few ULPs at any magnitude and stay bit-for-bit otherwise."""
     suite = load_suite(
-        Path(__file__).resolve().parents[1]
-        / "config/cece/maccity/simple-maccity-suite.yaml"
+        Path(__file__).resolve().parents[1] / "config/cece/maccity/simple-maccity-suite.yaml"
     )
     assert [e.rtol for e in suite.baseline_comparisons] == [1e-15] * 2
     assert [e.atol for e in suite.baseline_comparisons] == [0.0] * 2
@@ -86,9 +85,7 @@ def test_config_search_path_prepends_whole_path(
     assert suite.config_path == (tmp_path / "configs" / "maccity.yaml").resolve()
 
 
-def test_absolute_config_path_ignores_search_path(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_absolute_config_path_ignores_search_path(tmp_path: Path, cece_config_path: Path) -> None:
     suite_file = tmp_path / "abs-suite.yaml"
     suite_file.write_text(
         f"name: inline-suite\nconfig_path: {cece_config_path}\ntimeout_s: 5\n{_SWEEP}"
@@ -99,16 +96,12 @@ def test_absolute_config_path_ignores_search_path(
 
 def test_missing_config_path_raises(tmp_path: Path) -> None:
     suite_file = tmp_path / "broken-suite.yaml"
-    suite_file.write_text(
-        f"name: broken-suite\nconfig_path: nope.yaml\ntimeout_s: 5\n{_SWEEP}"
-    )
+    suite_file.write_text(f"name: broken-suite\nconfig_path: nope.yaml\ntimeout_s: 5\n{_SWEEP}")
     with pytest.raises(FileNotFoundError, match=r"nope\.yaml"):
         load_suite(suite_file)
 
 
-def test_assertions_default_when_section_absent(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_assertions_default_when_section_absent(tmp_path: Path, cece_config_path: Path) -> None:
     suite_file = tmp_path / "no-assertions-suite.yaml"
     suite_file.write_text(
         f"name: inline-suite\nconfig_path: {cece_config_path}\ntimeout_s: 5\n{_SWEEP}"
@@ -138,9 +131,7 @@ def test_application_defaults_to_cece_and_is_recorded(
     tmp_path: Path, cece_config_path: Path
 ) -> None:
     suite_file = tmp_path / "default-app-suite.yaml"
-    suite_file.write_text(
-        f"name: default-app\nconfig_path: {cece_config_path}\ntimeout_s: 5\n"
-    )
+    suite_file.write_text(f"name: default-app\nconfig_path: {cece_config_path}\ntimeout_s: 5\n")
     suite = load_suite(suite_file)
     assert suite.application == "cece"
     manifest_path = tmp_path / "run.yaml"
@@ -157,9 +148,7 @@ def test_species_assertions_defaults() -> None:
     assert assertion.expected == {}
 
 
-def test_species_attributes_block_parses(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_species_attributes_block_parses(tmp_path: Path, cece_config_path: Path) -> None:
     suite_file = tmp_path / "species-suite.yaml"
     suite_file.write_text(
         f"name: species-suite\nconfig_path: {cece_config_path}\ntimeout_s: 5\n"
@@ -220,9 +209,7 @@ def test_validate_dimensions_defaults_true() -> None:
     assert Assertions().validate_dimensions is True
 
 
-def test_validate_file_count_parses_false(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_validate_file_count_parses_false(tmp_path: Path, cece_config_path: Path) -> None:
     suite_file = tmp_path / "no-count-suite.yaml"
     suite_file.write_text(
         f"name: no-count\nconfig_path: {cece_config_path}\ntimeout_s: 5\n"
@@ -236,9 +223,7 @@ def test_validate_file_count_parses_false(
 # ── The run manifest ──────────────────────────────────────────────────────────
 
 
-def test_run_manifest_round_trips_through_yaml(
-    tmp_path: Path, suite_path: Path
-) -> None:
+def test_run_manifest_round_trips_through_yaml(tmp_path: Path, suite_path: Path) -> None:
     # suites is a list in selection order — one element for single-suite runs.
     suite = load_suite(suite_path)
     manifest = _manifest([suite], harness_commit="abc123-dirty")
@@ -301,9 +286,7 @@ def test_run_manifest_records_the_launch_under_slurm(suite_path: Path) -> None:
     "missing",
     ["application", "application_commit", "harness_version", "harness_commit"],
 )
-def test_run_manifest_requires_every_identity_key(
-    suite_path: Path, missing: str
-) -> None:
+def test_run_manifest_requires_every_identity_key(suite_path: Path, missing: str) -> None:
     # Required-but-nullable: omitting a key is a validation error, so no
     # writer can silently record null by accident; deliberate null stays
     # expressible for checkout-less dry-runs.
@@ -321,28 +304,21 @@ _MACCITY_URL = "s3://geos-chem/HEMCO/MACCITY/v2014-07/MACCity_4x5.nc"
 _MACCITY_SHA = "ef70975af53499ab45f620a778043ff6fd29ec4e7e2777f3fd1f2db59a12aab9"
 
 
-def _suite_with_inputs(
-    tmp_path: Path, cece_config_path: Path, inputs_yaml: str
-) -> Path:
+def _suite_with_inputs(tmp_path: Path, cece_config_path: Path, inputs_yaml: str) -> Path:
     suite_file = tmp_path / "inputs-suite.yaml"
     suite_file.write_text(
-        f"name: inputs\nconfig_path: {cece_config_path}\ntimeout_s: 5\n"
-        f"inputs:\n{inputs_yaml}"
+        f"name: inputs\nconfig_path: {cece_config_path}\ntimeout_s: 5\ninputs:\n{inputs_yaml}"
     )
     return suite_file
 
 
 def test_inputs_default_to_empty(tmp_path: Path, cece_config_path: Path) -> None:
     suite_file = tmp_path / "plain-suite.yaml"
-    suite_file.write_text(
-        f"name: plain\nconfig_path: {cece_config_path}\ntimeout_s: 5\n"
-    )
+    suite_file.write_text(f"name: plain\nconfig_path: {cece_config_path}\ntimeout_s: 5\n")
     assert load_suite(suite_file).inputs == []
 
 
-def test_inputs_parse_with_public_defaulting_false(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_inputs_parse_with_public_defaulting_false(tmp_path: Path, cece_config_path: Path) -> None:
     suite = load_suite(
         _suite_with_inputs(
             tmp_path,
@@ -403,9 +379,7 @@ def test_inputs_url_must_be_an_s3_object_uri(
 ) -> None:
     with pytest.raises(ValidationError, match="url"):
         load_suite(
-            _suite_with_inputs(
-                tmp_path, cece_config_path, f"  - url: '{url}'\n    dst: x.nc\n"
-            )
+            _suite_with_inputs(tmp_path, cece_config_path, f"  - url: '{url}'\n    dst: x.nc\n")
         )
 
 
@@ -426,9 +400,7 @@ def test_inputs_sha256_must_be_64_lowercase_hex(
 # ── Inputs without a remote source (url: null) ───────────────────────────────
 
 
-def test_input_without_source_parses_with_a_digest(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_input_without_source_parses_with_a_digest(tmp_path: Path, cece_config_path: Path) -> None:
     # The gcafs-anthro shape: placed by hand, verified, never fetched.
     suite = load_suite(
         _suite_with_inputs(
@@ -443,21 +415,13 @@ def test_input_without_source_parses_with_a_digest(
     assert entry.sha256 == _MACCITY_SHA
 
 
-def test_input_without_source_requires_a_digest(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_input_without_source_requires_a_digest(tmp_path: Path, cece_config_path: Path) -> None:
     # No source and no digest would accept any non-empty file.
     with pytest.raises(ValidationError, match="sha256"):
-        load_suite(
-            _suite_with_inputs(
-                tmp_path, cece_config_path, "  - url: null\n    dst: x.nc\n"
-            )
-        )
+        load_suite(_suite_with_inputs(tmp_path, cece_config_path, "  - url: null\n    dst: x.nc\n"))
 
 
-def test_input_without_source_rejects_public(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_input_without_source_rejects_public(tmp_path: Path, cece_config_path: Path) -> None:
     with pytest.raises(ValidationError, match="public"):
         load_suite(
             _suite_with_inputs(
@@ -481,9 +445,7 @@ def test_input_sources_name_where_the_file_is_per_platform(
         )
     )
     (entry,) = suite.inputs
-    assert entry.sources == {
-        Platform.URSA: PurePosixPath("/scratch/project/INPUT/x.nc")
-    }
+    assert entry.sources == {Platform.URSA: PurePosixPath("/scratch/project/INPUT/x.nc")}
 
 
 @pytest.mark.parametrize(
@@ -507,9 +469,7 @@ def test_input_sources_must_be_absolute_and_keyed_by_platform(
         )
 
 
-def test_input_sources_refused_with_a_url(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_input_sources_refused_with_a_url(tmp_path: Path, cece_config_path: Path) -> None:
     # A URL input has its source already.
     with pytest.raises(ValidationError, match="sources"):
         load_suite(
@@ -630,9 +590,7 @@ def _anchored_suite(tmp_path: Path) -> Path:
     return suite_file
 
 
-def test_root_token_resolves_against_root_dir(
-    tmp_path: Path, fake_checkout: Path
-) -> None:
+def test_root_token_resolves_against_root_dir(tmp_path: Path, fake_checkout: Path) -> None:
     suite = load_suite(_anchored_suite(tmp_path), root_dir=fake_checkout)
     assert suite.config_path == (fake_checkout / "configs" / "base.yaml").resolve()
 
@@ -642,9 +600,7 @@ def test_root_token_without_root_dir_errors(tmp_path: Path) -> None:
         load_suite(_anchored_suite(tmp_path))
 
 
-def test_root_token_beats_config_search_path(
-    tmp_path: Path, fake_checkout: Path
-) -> None:
+def test_root_token_beats_config_search_path(tmp_path: Path, fake_checkout: Path) -> None:
     # The token is an explicit anchor; the search path (which would break on
     # it anyway) must not be consulted.
     suite = load_suite(
@@ -655,9 +611,7 @@ def test_root_token_beats_config_search_path(
     assert suite.config_path.is_file()
 
 
-def test_plain_relative_config_path_ignores_root_dir(
-    suite_path: Path, fake_checkout: Path
-) -> None:
+def test_plain_relative_config_path_ignores_root_dir(suite_path: Path, fake_checkout: Path) -> None:
     # A suite without the token resolves exactly as before even when a root is known.
     suite = load_suite(suite_path, root_dir=fake_checkout)
     assert suite.config_path.parent != fake_checkout

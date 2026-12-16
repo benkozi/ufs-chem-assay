@@ -145,10 +145,7 @@ def test_every_test_run_is_recorded_in_order(
     ]
     (monetio,) = (m for m in messages if "never evaluated" in m)
     assert monetio.startswith(f"{transfer}{tests}monetio/")
-    assert (
-        len(read_test_benchmarks_csv(committed / "catchem" / "tests-benchmarks.csv"))
-        == 2
-    )
+    assert len(read_test_benchmarks_csv(committed / "catchem" / "tests-benchmarks.csv")) == 2
     # The earlier run in CECE's history is not this payload's: not offered.
     assert (
         len(
@@ -158,9 +155,7 @@ def test_every_test_run_is_recorded_in_order(
         )
         == 2
     )
-    assert (
-        len(read_test_benchmarks_csv(committed / "cece" / "tests-benchmarks.csv")) == 1
-    )
+    assert len(read_test_benchmarks_csv(committed / "cece" / "tests-benchmarks.csv")) == 1
     # Again: every run is already recorded.
     code, messages = _record(caplog, f"--transfer={transfer}")
     assert code == 0
@@ -179,20 +174,13 @@ def test_a_dry_run_appends_nothing(
 def test_a_failing_run_does_not_stop_the_others(
     transfer: Path, committed: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    lane = RunLayout(root_dir=transfer, run_id=_RUN).tests_lane_dir(
-        "oneapi", "catchem", "musica"
-    )
+    lane = RunLayout(root_dir=transfer, run_id=_RUN).tests_lane_dir("oneapi", "catchem", "musica")
     (musica,) = lane.iterdir()
     (musica / CONVENTIONS.test_run_benchmark).write_text("not,the,columns\n")
     code, messages = _record(caplog, f"--transfer={transfer}")
     assert code == 1
-    assert (
-        len(read_test_benchmarks_csv(committed / "catchem" / "tests-benchmarks.csv"))
-        == 1
-    )
-    assert (
-        len(read_test_benchmarks_csv(committed / "cece" / "tests-benchmarks.csv")) == 1
-    )
+    assert len(read_test_benchmarks_csv(committed / "catchem" / "tests-benchmarks.csv")) == 1
+    assert len(read_test_benchmarks_csv(committed / "cece" / "tests-benchmarks.csv")) == 1
     assert messages[-1] == f"record-benchmarks: 1 of 4 test runs in {transfer} failed"
 
 
@@ -256,13 +244,8 @@ def test_the_zipped_payload_is_read_as_its_directory(
         f"{tests}catchem/musica",
         f"{tests}cece",
     ]
-    assert (
-        len(read_test_benchmarks_csv(committed / "catchem" / "tests-benchmarks.csv"))
-        == 2
-    )
-    assert (
-        len(read_test_benchmarks_csv(committed / "cece" / "tests-benchmarks.csv")) == 1
-    )
+    assert len(read_test_benchmarks_csv(committed / "catchem" / "tests-benchmarks.csv")) == 2
+    assert len(read_test_benchmarks_csv(committed / "cece" / "tests-benchmarks.csv")) == 1
     assert archive.is_file()  # read, never changed or left unpacked beside it
     assert sorted(p.name for p in archive.parent.iterdir()) == ["assay-x.zip"]
 
@@ -278,8 +261,7 @@ def test_a_zip_that_is_not_one_payload_is_refused(
     code, messages = _record(caplog, f"--transfer={archive}")
     assert code == 1
     assert messages[-1] == (
-        f"{archive} is not a transfer payload: it must hold one top directory "
-        "(it holds a, b)"
+        f"{archive} is not a transfer payload: it must hold one top directory (it holds a, b)"
     )
 
 
@@ -307,6 +289,4 @@ def test_a_transfer_of_a_root_without_toolchains_is_recorded(
     assert code == 0
     tests = f"/runs/{_RUN}/tests/"
     assert _lanes(messages, str(top)) == [f"{tests}catchem/compute", f"{tests}cece"]
-    assert (
-        len(read_test_benchmarks_csv(committed / "cece" / "tests-benchmarks.csv")) == 1
-    )
+    assert len(read_test_benchmarks_csv(committed / "cece" / "tests-benchmarks.csv")) == 1

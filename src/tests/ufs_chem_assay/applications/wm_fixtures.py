@@ -123,9 +123,7 @@ def wm_tree(
         "GFSPRS.GrbF00": "OK",
         "RESTART/fv_core.res.tile1.nc": "OK",
     }
-    (tests / "logs" / "log_ursa" / f"rt_{TEST}.log").write_text(
-        rt_log(baseline, verdicts)
-    )
+    (tests / "logs" / "log_ursa" / f"rt_{TEST}.log").write_text(rt_log(baseline, verdicts))
 
     run_dir = wm_run_dir(tmp_path / "root", test_run)
     run_dir.mkdir(parents=True)

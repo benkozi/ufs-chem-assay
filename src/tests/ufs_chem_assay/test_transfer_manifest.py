@@ -256,9 +256,7 @@ def test_without_a_report_the_manifest_has_the_graph_only(
     manifest = build_manifest(graph, "ROOT", Platform.URSA, None)
     assert (manifest.report_ok, manifest.tests, manifest.sessions) == (None, [], [])
     assert manifest.ended_at == _T0
-    assert manifest.summary() == (
-        f"no report; nodes {len(graph.nodes)} passed; no tests"
-    )
+    assert manifest.summary() == (f"no report; nodes {len(graph.nodes)} passed; no tests")
 
 
 @pytest.mark.usefixtures("root")
@@ -285,9 +283,7 @@ def test_a_carried_node_says_whose_it_is(tmp_path: Path) -> None:
     graph.previous_nodes = {"01-earlier": earlier}
     manifest = build_manifest(graph, "ROOT", Platform.URSA, None)
     carried = [n for n in manifest.nodes if n.carried]
-    assert [(n.id, n.run_id) for n in carried] == [
-        ("01-earlier", "01M9V0000000000000000000E1")
-    ]
+    assert [(n.id, n.run_id) for n in carried] == [("01-earlier", "01M9V0000000000000000000E1")]
 
 
 # ── the store's copy ─────────────────────────────────────────────────────────
@@ -310,16 +306,12 @@ def test_the_store_has_the_manifest_beside_its_zip(
     )
     with zipfile.ZipFile(stored.location) as zf:
         infos = zf.infolist()
-        inside = json.loads(
-            zf.read(f"{stored.name.name}/{PAYLOAD_CONVENTIONS.manifest}")
-        )
+        inside = json.loads(zf.read(f"{stored.name.name}/{PAYLOAD_CONVENTIONS.manifest}"))
     assert [(m.path, m.size, m.compressed) for m in manifest.members] == [
         (i.filename, i.file_size, i.compress_size) for i in infos
     ]
     assert (
-        manifest.model_dump(
-            mode="json", exclude={"digest", "zip_key", "zip_size", "members"}
-        )
+        manifest.model_dump(mode="json", exclude={"digest", "zip_key", "zip_size", "members"})
         == inside
     )
 
@@ -350,8 +342,7 @@ def test_a_dry_run_plans_the_manifest(
     code, messages = _transfer(tmp_path, caplog, "--dry-run", config=config)
     assert code == 0
     assert any(
-        m.startswith("dry run: s3: would upload its manifest as ")
-        and m.endswith(".manifest.json")
+        m.startswith("dry run: s3: would upload its manifest as ") and m.endswith(".manifest.json")
         for m in messages
     )
 
@@ -398,15 +389,11 @@ def test_list_shows_each_runs_manifest_summary(
     matching = mocker.spy(transfer_store, "get_matching")
     code, messages = _list(caplog, store)
     assert code == 0
-    manifest = StoredManifest.model_validate_json(
-        (store / manifest_key(stored.key)).read_text()
-    )
+    manifest = StoredManifest.model_validate_json((store / manifest_key(stored.key)).read_text())
     assert messages == [f"fetch-transfer: {stored.describe()}: {manifest.summary()}"]
     # One download for every run's manifest, never a zip.
     get.assert_not_called()
-    assert [c.args[1:3] for c in matching.call_args_list] == [
-        ("runs", "*.manifest.json")
-    ]
+    assert [c.args[1:3] for c in matching.call_args_list] == [("runs", "*.manifest.json")]
 
 
 @pytest.mark.usefixtures("root")
@@ -421,9 +408,7 @@ def test_list_says_when_a_manifest_is_missing_or_unreadable(
     code, messages = _list(caplog, store)
     assert code == 0
     (line,) = messages
-    assert line.startswith(
-        f"fetch-transfer: {stored.describe()}: manifest unreadable: "
-    )
+    assert line.startswith(f"fetch-transfer: {stored.describe()}: manifest unreadable: ")
     path.unlink()
     code, messages = _list(caplog, store)
     assert code == 0
@@ -434,9 +419,7 @@ def test_a_manifest_that_cannot_be_fetched_is_unreadable(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     (stored,) = _one_zip(tmp_path)
-    mocker.patch(
-        "transfer.fetch.store.get_matching", side_effect=PermissionError("denied")
-    )
+    mocker.patch("transfer.fetch.store.get_matching", side_effect=PermissionError("denied"))
     assert fetch.read_manifests(str(tmp_path), [stored], profile=None) == {
         stored.key: "manifest unreadable: denied"
     }
@@ -499,9 +482,7 @@ def test_the_s3_store_gets_the_manifest_under_its_key(
     key = f"runs/{manifest.graph_run_id}/assay-x.0123456789ab.manifest.json"
     stored = StoredManifest.model_validate_json(bucket.objects[key])
     assert stored.zip_key == key.removesuffix(".manifest.json") + ".zip"
-    assert [m.path for m in stored.members] == [
-        f"assay-x/{PAYLOAD_CONVENTIONS.manifest}"
-    ]
+    assert [m.path for m in stored.members] == [f"assay-x/{PAYLOAD_CONVENTIONS.manifest}"]
 
 
 def test_an_empty_run_says_so() -> None:

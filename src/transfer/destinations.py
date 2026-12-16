@@ -30,9 +30,7 @@ class Payload(StrictModel):
     run_id: str = Field(description="The graph run it holds")
     root_id: str = Field(description="The id of the root it came from (root.yaml)")
     archive: Path = Field(description="The zip, in scratch")
-    digest: str = Field(
-        description="The digest of its files (transfer.store.files_digest)"
-    )
+    digest: str = Field(description="The digest of its files (transfer.store.files_digest)")
     unzipped: int = Field(description="The size of its files, unzipped")
     shared: list[tuple[Path, Path]] = Field(
         description="The root's shared files (root.yaml, the tests roots' histories) and their paths under the root"

@@ -74,9 +74,7 @@ def list_runs(
     try:
         zips = store.run_zips(where, profile=profile)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise FetchError(
-            f"cannot list {store.join(where, 'runs')}: {why(exc)}"
-        ) from exc
+        raise FetchError(f"cannot list {store.join(where, 'runs')}: {why(exc)}") from exc
     if platform is not None:
         zips = [z for z in zips if z.name.platform is platform]
     newest: dict[str, StoredZip] = {}
@@ -121,9 +119,7 @@ def read_manifests(
         for stored in runs:
             under = PurePosixPath(manifest_key(stored.key)).relative_to("runs")
             path = Path(scratch) / under
-            found[stored.key] = (
-                _parsed_manifest(path) if path.is_file() else "no manifest"
-            )
+            found[stored.key] = _parsed_manifest(path) if path.is_file() else "no manifest"
         return found
 
 
@@ -173,9 +169,7 @@ def _members_under(archive: zipfile.ZipFile, top: str) -> None:
         (m for m in archive.namelist() if PurePosixPath(m).parts[0] != top), None
     )
     if unsafe is not None:
-        raise FetchError(
-            f"{archive.filename}: member {unsafe!r} is not under {top}/; not unzipped"
-        )
+        raise FetchError(f"{archive.filename}: member {unsafe!r} is not under {top}/; not unzipped")
 
 
 def unzip_payload(archive: Path, *, force: bool = False) -> Path:

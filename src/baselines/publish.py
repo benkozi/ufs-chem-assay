@@ -56,9 +56,7 @@ def _files(source_dir: Path) -> list[BaselineFile]:
     ]
 
 
-def _manifest(
-    record: PublishRecord, run: RunManifest, output_root: Path
-) -> BaselineManifest:
+def _manifest(record: PublishRecord, run: RunManifest, output_root: Path) -> BaselineManifest:
     assert run.application_commit is not None  # the plan refused a null
     return BaselineManifest(
         ulid=record.ulid,
@@ -118,15 +116,11 @@ def _prefix_occupied(record: PublishRecord) -> bool:
     the directory exists (a missing store is FileNotFoundError)."""
     if record.local_store is not None:
         if not record.local_store.is_dir():
-            raise FileNotFoundError(
-                f"store directory {record.local_store} does not exist"
-            )
+            raise FileNotFoundError(f"store directory {record.local_store} does not exist")
         return Path(record.destination).exists()
     with tempfile.TemporaryDirectory() as empty:
         result = sync(
-            S3SyncConfig(
-                source=record.destination, destination=Path(empty), dry_run=True
-            )
+            S3SyncConfig(source=record.destination, destination=Path(empty), dry_run=True)
         )
     return "download:" in result.output
 
@@ -174,16 +168,11 @@ def _cache(record: PublishRecord, baseline_root: Path | None, *, resume: bool) -
             )
         return
     cached = baseline_root / record.ulid
-    if (
-        record.local_store is not None
-        and cached.resolve() == Path(record.destination).resolve()
-    ):
+    if record.local_store is not None and cached.resolve() == Path(record.destination).resolve():
         return  # the store is the cache: the upload was the local copy
     if cached.exists():
         # Expected on a resume; worth a warning on a fresh publish.
-        (logger.info if resume else logger.warning)(
-            "cache %s already exists; left as is", cached
-        )
+        (logger.info if resume else logger.warning)("cache %s already exists; left as is", cached)
         return
     try:
         shutil.copytree(record.source_dir, cached)
@@ -239,9 +228,7 @@ def _publish_one(
             return record.with_outcome("failed", error)
     if dry_run:
         if occupied:
-            return record.with_outcome(
-                "would-publish", "already in the store (would resume)"
-            )
+            return record.with_outcome("would-publish", "already in the store (would resume)")
         verb = "copy" if record.local_store is not None else "upload"
         return record.with_outcome("would-publish", f"store free; would {verb}")
     _cache(record, baseline_root, resume=resume)

@@ -89,15 +89,11 @@ class NoDriverApplication(Application):
         _ = sweep, base_config
         raise self.no_driver_suite()
 
-    def build_config(
-        self, combo: Combo, output_directory: str, config_path: Path
-    ) -> DriverConfig:
+    def build_config(self, combo: Combo, output_directory: str, config_path: Path) -> DriverConfig:
         _ = combo, output_directory, config_path
         raise self.no_driver_suite()
 
-    def effective_parameters(
-        self, combo: Combo, config: DriverConfig
-    ) -> list[ParameterRow]:
+    def effective_parameters(self, combo: Combo, config: DriverConfig) -> list[ParameterRow]:
         _ = combo, config
         raise self.no_driver_suite()
 

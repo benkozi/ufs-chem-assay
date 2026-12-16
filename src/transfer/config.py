@@ -21,15 +21,13 @@ class TransferConfigConventions(StrictModel):
     default_git_max_mb: float = Field(
         25.0,
         description=(
-            "The largest payload a git destination takes, in MB, unless configured "
-            "otherwise"
+            "The largest payload a git destination takes, in MB, unless configured otherwise"
         ),
     )
     default_s3_max_mb: float = Field(
         1024.0,
         description=(
-            "The largest payload an S3 destination takes, in MB, unless configured "
-            "otherwise"
+            "The largest payload an S3 destination takes, in MB, unless configured otherwise"
         ),
     )
 

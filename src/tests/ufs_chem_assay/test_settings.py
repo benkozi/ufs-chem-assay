@@ -127,9 +127,7 @@ def test_settings_is_frozen() -> None:
 
 
 def test_search_path_splits_on_pathsep(clean_env: pytest.MonkeyPatch) -> None:
-    clean_env.setenv(
-        "ASSAY_SUITE_CONFIG_SEARCH_PATH", os.pathsep.join(["/suites/a", "/suites/b"])
-    )
+    clean_env.setenv("ASSAY_SUITE_CONFIG_SEARCH_PATH", os.pathsep.join(["/suites/a", "/suites/b"]))
     assert Settings().suite_config_search_path == [
         Path("/suites/a"),
         Path("/suites/b"),
@@ -176,9 +174,7 @@ def test_baseline_tolerance_overrides_default_to_none_and_read_from_env(
     clean_env.setenv(f"{CONVENTIONS.env_prefix}BASELINE_ATOL", "1e-24")
     clean_env.setenv(f"{CONVENTIONS.env_prefix}BASELINE_RTOL", "1e-12")
     assert (Settings().baseline_atol, Settings().baseline_rtol) == (1e-24, 1e-12)
-    assert (
-        Settings(baseline_rtol=0.0).baseline_rtol == 0.0
-    )  # 0 = bit-for-bit, not unset
+    assert Settings(baseline_rtol=0.0).baseline_rtol == 0.0  # 0 = bit-for-bit, not unset
 
 
 def test_baseline_tolerance_overrides_reject_negatives() -> None:
@@ -209,9 +205,7 @@ def test_srun_args_defaults_to_one_task_and_reads_from_env(
     clean_env: pytest.MonkeyPatch,
 ) -> None:
     assert Settings(platform=Platform.LOCAL).srun_args == "--ntasks=1"
-    clean_env.setenv(
-        f"{CONVENTIONS.env_prefix}SRUN_ARGS", "--ntasks=4 --cpu-bind=cores"
-    )
+    clean_env.setenv(f"{CONVENTIONS.env_prefix}SRUN_ARGS", "--ntasks=4 --cpu-bind=cores")
     assert Settings(platform=Platform.LOCAL).srun_args == "--ntasks=4 --cpu-bind=cores"
 
 
@@ -237,9 +231,7 @@ def test_baseline_store_rejects_bucket_roots_other_schemes_and_empty(
         Settings(baseline_store=value)
 
 
-def test_baseline_store_accepts_a_directory(
-    clean_env: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_baseline_store_accepts_a_directory(clean_env: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # A local store of record (a Dropbox folder, a scratch directory): the
     # path is kept absolute; it need not exist until publication.
     clean_env.setenv("ASSAY_BASELINE_STORE", str(tmp_path / "store") + "/")
@@ -253,9 +245,7 @@ def test_baseline_store_accepts_a_directory(
     real_home.mkdir()
     (tmp_path / "home").symlink_to(real_home)
     clean_env.setenv("HOME", str(tmp_path / "home"))
-    assert Settings(baseline_store="~/baselines").baseline_store == str(
-        real_home / "baselines"
-    )
+    assert Settings(baseline_store="~/baselines").baseline_store == str(real_home / "baselines")
 
 
 @pytest.mark.parametrize("entry", ["1BAD=x", "A;id=1", "A-B=1", "=x", "NOVALUE"])

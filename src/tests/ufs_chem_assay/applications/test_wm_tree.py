@@ -93,11 +93,7 @@ def test_it_needs_the_two_models_and_no_other_application_needs_any(
 def test_the_project_ships_with_the_harness() -> None:
     assert (
         WM_TREE_CLI_CONVENTIONS.project_dir
-        == IDENTITY_CONVENTIONS.harness_root
-        / "src"
-        / "applications"
-        / "wm_tree"
-        / "cmake"
+        == IDENTITY_CONVENTIONS.harness_root / "src" / "applications" / "wm_tree" / "cmake"
     )
     cmake = (WM_TREE_CLI_CONVENTIONS.project_dir / "CMakeLists.txt").read_text()
     # What the weather model's top level does before its component blocks.
@@ -162,9 +158,7 @@ def test_order_is_the_two_models_once_each() -> None:
 
 def test_a_config_without_the_two_models_fails_at_load(tmp_path: Path) -> None:
     # The Ursa template has cece and no catchem.
-    path = run_config_file(
-        tmp_path, overrides={"applications.wm-tree": {}}, root_dir=_ROOT
-    )
+    path = run_config_file(tmp_path, overrides={"applications.wm-tree": {}}, root_dir=_ROOT)
     with pytest.raises(
         ValidationError,
         match=(
@@ -229,9 +223,7 @@ def _missing_checkout_lines() -> list[str]:
     return lines
 
 
-def test_the_run_config_gates_follow_the_configure(
-    app: Application, tmp_path: Path
-) -> None:
+def test_the_run_config_gates_follow_the_configure(app: Application, tmp_path: Path) -> None:
     gates = ["CECE dependency fetched sources:", "Using fetched dependency sources"]
     lines = _build(_config(tmp_path, configure_gates=gates), app)
     configure = next(i for i, line in enumerate(lines) if "cmake -S " in line)
@@ -239,9 +231,7 @@ def test_the_run_config_gates_follow_the_configure(
     assert lines[configure + 5].startswith("cmake --build ")
 
 
-def test_a_compute_node_build_is_disconnected_and_whole(
-    app: Application, tmp_path: Path
-) -> None:
+def test_a_compute_node_build_is_disconnected_and_whole(app: Application, tmp_path: Path) -> None:
     config = _config(tmp_path, build_node="compute")
     job = render_stage(Stage.BUILD, config, app).attachments[".sbatch"].splitlines()
     assert "echo 'build node: compute'" in job
@@ -270,9 +260,7 @@ def test_order_and_the_section_arguments_reach_the_configure(
     ) in configure
 
 
-def test_the_checkouts_are_the_other_two_applications_own(
-    app: Application, tmp_path: Path
-) -> None:
+def test_the_checkouts_are_the_other_two_applications_own(app: Application, tmp_path: Path) -> None:
     # A clone_dir is honoured: the adapter never builds a checkout path itself.
     path = run_config_file(
         tmp_path,
@@ -283,9 +271,7 @@ def test_the_checkouts_are_the_other_two_applications_own(
         },
         root_dir=_ROOT,
     )
-    (configure,) = [
-        line for line in _build(load_run_config(path), app) if "cmake -S " in line
-    ]
+    (configure,) = [line for line in _build(load_run_config(path), app) if "cmake -S " in line]
     assert f"-DCECE_DIR=/elsewhere/cece-src -DCATCHEM_DIR={_CATCHEM} " in configure
     # And so is the toolchain's directory.
     kokkos = run_config_file(
@@ -297,20 +283,14 @@ def test_the_checkouts_are_the_other_two_applications_own(
     config = load_run_config(kokkos).for_toolchain("gnu")
     (configure,) = [line for line in _build(config, app) if "cmake -S " in line]
     assert f"-B {_ROOT}/gnu/wm-tree/build " in configure
-    assert (
-        f"-DCECE_DIR={_ROOT}/gnu/CECE -DCATCHEM_DIR={_ROOT}/gnu/CATChem " in configure
-    )
+    assert f"-DCECE_DIR={_ROOT}/gnu/CECE -DCATCHEM_DIR={_ROOT}/gnu/CATChem " in configure
     assert '-DMPIEXEC_EXECUTABLE="$(command -v srun)"' in configure
 
 
-def test_it_has_a_build_stage_and_nothing_else(
-    app: Application, tmp_path: Path
-) -> None:
+def test_it_has_a_build_stage_and_nothing_else(app: Application, tmp_path: Path) -> None:
     config = _config(tmp_path)
     for stage in (Stage.SOURCE, Stage.TEST, Stage.DATA):
-        with pytest.raises(
-            ValueError, match=f"wm-tree takes no part in the {stage.value} stage"
-        ):
+        with pytest.raises(ValueError, match=f"wm-tree takes no part in the {stage.value} stage"):
             render_stage(stage, config, app)
     section = config.applications["wm-tree"]
     with pytest.raises(ValueError, match="is not the adapter's"):
@@ -330,9 +310,7 @@ def _manifest(checkout: Path, kokkos: str | None) -> None:
 
 def _agreement(cece: Path, catchem: Path) -> subprocess.CompletedProcess[str]:
     script = "\n".join(["set -euo pipefail", *kokkos_agreement_lines(cece, catchem)])
-    return subprocess.run(
-        ["/bin/bash", "-c", script], capture_output=True, text=True, check=False
-    )
+    return subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, check=False)
 
 
 def test_the_two_manifests_must_name_one_kokkos(tmp_path: Path) -> None:

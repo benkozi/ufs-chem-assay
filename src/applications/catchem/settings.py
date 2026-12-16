@@ -16,6 +16,4 @@ class CatchemSettings(ApplicationSettings):
     docker_image: str = Field(
         "", description="Unused: CATChem builds natively; there is no image for it"
     )
-    driver_path: str = Field(
-        "", description="Unused: CATChem has no driver the harness sweeps"
-    )
+    driver_path: str = Field("", description="Unused: CATChem has no driver the harness sweeps")

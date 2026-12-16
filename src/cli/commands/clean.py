@@ -34,9 +34,7 @@ class CleanCommandConventions(StrictModel):
 
     working_state: tuple[str, ...] = Field(
         ("checkout", "build"),
-        description=(
-            "The working state `clean --working-state` may remove: a checkout, a build"
-        ),
+        description=("The working state `clean --working-state` may remove: a checkout, a build"),
     )
 
 
@@ -116,9 +114,7 @@ def register(subparsers: Subparsers, name: str) -> None:
 def _usage_problem(args: argparse.Namespace) -> str | None:
     if args.keep is not None and args.keep < 1:
         return "--keep must be at least 1: the current run always stays"
-    if args.working_state is None and (
-        args.application or args.toolchain or args.build
-    ):
+    if args.working_state is None and (args.application or args.toolchain or args.build):
         return "--application, --toolchain and --build narrow --working-state"
     if args.keep is None and args.older_than is None and args.working_state is None:
         return "nothing to clean: pass --keep, --older-than or --working-state"
@@ -245,22 +241,16 @@ def _gaps(
     try:
         store.reachable(where)
     except ConnectionError as exc:
-        return gaps | {
-            run_id: (f"the store is unreachable: {exc}", True) for run_id in graphs
-        }
+        return gaps | {run_id: (f"the store is unreachable: {exc}", True) for run_id in graphs}
     roots = build_roots(root, list(config.toolchains))
     for run_id, graph in graphs.items():
-        gap = clean.mirror_gap(
-            root, graph, roots, where, profile=config.transfer.s3.profile
-        )
+        gap = clean.mirror_gap(root, graph, roots, where, profile=config.transfer.s3.profile)
         if gap is not None:
             gaps[run_id] = (gap, True)
     return gaps
 
 
-def _working_state(
-    args: argparse.Namespace, config: RunConfig, root: Path
-) -> list[Path]:
+def _working_state(args: argparse.Namespace, config: RunConfig, root: Path) -> list[Path]:
     """The checkouts or build trees --working-state names, inside the root."""
     found: list[Path] = []
     for build in toolchain_configs(config, args.toolchain):
@@ -270,9 +260,7 @@ def _working_state(
                 if "checkout" in args.working_state:
                     found.append(checkout)
                 if "build" in args.working_state:
-                    found.append(
-                        checkout / variant.applications[app.name].build_dirname
-                    )
+                    found.append(checkout / variant.applications[app.name].build_dirname)
     within = root.resolve()
     own = [
         within / CONVENTIONS.root_record,
@@ -298,9 +286,7 @@ def _working_state(
         resolved.append(target)
     present = [path for path in dict.fromkeys(resolved) if path.exists()]
     # A checkout removed takes its build trees with it.
-    return [
-        p for p in present if not any(p != q and p.is_relative_to(q) for q in present)
-    ]
+    return [p for p in present if not any(p != q and p.is_relative_to(q) for q in present)]
 
 
 def handler(args: argparse.Namespace) -> int:
@@ -315,9 +301,7 @@ def handler(args: argparse.Namespace) -> int:
         logger.error("clean: %s", problem)
         return 1
     try:
-        config = RunConfig.from_yaml(
-            args.config_file, resolve_application=get_application
-        )
+        config = RunConfig.from_yaml(args.config_file, resolve_application=get_application)
         root = config.root_dir
         graph, current_live = _current(root, config)
         everything = clean.graph_runs(root)

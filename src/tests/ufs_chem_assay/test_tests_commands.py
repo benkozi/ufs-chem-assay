@@ -50,12 +50,8 @@ def _render(
     scripts on disk, nothing executed."""
     mocker.patch("cli.commands.run.tick_graph")
     tmp_path.mkdir(parents=True, exist_ok=True)
-    config = run_config_file(
-        tmp_path, template, overrides=overrides, root_dir=tmp_path / "root"
-    )
-    assert (
-        main(["run", f"--config-file={config}", "--application=cece", "--dry-run"]) == 0
-    )
+    config = run_config_file(tmp_path, template, overrides=overrides, root_dir=tmp_path / "root")
+    assert main(["run", f"--config-file={config}", "--application=cece", "--dry-run"]) == 0
     return tmp_path / "root"
 
 
@@ -134,10 +130,7 @@ def test_submit_tests_submits_the_rendered_job_and_records_it(rendered: Path) ->
     # Everything comes from the effective config the run wrote: the job
     # script beside the stage script, the limit from tests.minutes, the
     # queue allowance from slurm.queue_wait_s.
-    assert (
-        ledger.job.script
-        == current_layout(rendered).scripts_dir / "04-test-cece.sbatch"
-    )
+    assert ledger.job.script == current_layout(rendered).scripts_dir / "04-test-cece.sbatch"
     assert ledger.job.timeout_s == 7 * 60
     assert ledger.job.queue_wait_s == 3600
     provenance = ledger.provenance
@@ -185,9 +178,7 @@ def test_submit_tests_reports_a_refused_sbatch(
 ) -> None:
     mocker.patch(
         "apptests.submit_job",
-        side_effect=SlurmSubmissionError(
-            1, ["sbatch"], output="", stderr="Invalid qos"
-        ),
+        side_effect=SlurmSubmissionError(1, ["sbatch"], output="", stderr="Invalid qos"),
     )
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         assert _submit(rendered) == 1
@@ -206,9 +197,7 @@ def test_submit_tests_clean_errors(
     def refused(root: Path, application: str = "cece") -> str:
         caplog.clear()
         with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
-            code = main(
-                ["submit-tests", f"--root-dir={root}", f"--application={application}"]
-            )
+            code = main(["submit-tests", f"--root-dir={root}", f"--application={application}"])
         assert code == 1
         return caplog.text
 
@@ -269,9 +258,7 @@ def test_evaluate_tests_judges_a_finished_job(
     ledger = read_test_ledger(_run_dir(rendered))
     assert ledger.exit_status == 0
     assert ledger.evaluated_at is not None
-    assert (
-        "tests cece: evaluated (exit 0), 2 passed / 0 failed / 1 skipped" in caplog.text
-    )
+    assert "tests cece: evaluated (exit 0), 2 passed / 0 failed / 1 skipped" in caplog.text
     (row,) = read_test_benchmarks_csv(tests_root / CONVENTIONS.benchmarks)
     assert row.wall_s == 60.0
     assert row.graph_run_id == ledger.graph_run_id
@@ -313,9 +300,7 @@ def test_evaluate_tests_records_a_run_in_place(
     # begin-tests started the run (its directory and ledger) before ctest.
     assert _begin(root) == 0
     run_dir = _run_dir(root)
-    (run_dir / "tests.out").write_text(
-        "tic: 2026-11-16T12:00:00Z\ntoc: 2026-11-16T12:00:20Z\n"
-    )
+    (run_dir / "tests.out").write_text("tic: 2026-11-16T12:00:00Z\ntoc: 2026-11-16T12:00:20Z\n")
     (run_dir / "tests.xml").write_text(
         _PASSING.replace(
             '<testcase name="b" time="0.5"/>',
@@ -343,9 +328,7 @@ def test_evaluate_tests_refuses_an_application_whose_tests_are_off(
     plain = _render(tmp_path, mocker, overrides=None)
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         assert _evaluate(plain) == 1
-    assert (
-        "applications.cece.tests.enabled is false: no tests to evaluate" in caplog.text
-    )
+    assert "applications.cece.tests.enabled is false: no tests to evaluate" in caplog.text
 
 
 def test_submit_tests_records_the_pass_marker_of_a_reportless_suite(
@@ -377,17 +360,11 @@ def test_submit_tests_records_the_pass_marker_of_a_reportless_suite(
     )
     root = tmp_path / "root"
     with caplog.at_level(logging.WARNING, logger=_CLI_LOGGER):
-        assert (
-            main(["submit-tests", f"--root-dir={root}", "--application=kokkos-smoke"])
-            == 0
-        )
+        assert main(["submit-tests", f"--root-dir={root}", "--application=kokkos-smoke"]) == 0
     ledger = read_test_ledger(_run_dir(root, "kokkos-smoke"))
     assert ledger.passed_marker == "SMOKE TEST PASSED"
     assert ledger.job is not None
-    assert (
-        ledger.job.script
-        == current_layout(root).scripts_dir / "04-test-kokkos-smoke.sbatch"
-    )
+    assert ledger.job.script == current_layout(root).scripts_dir / "04-test-kokkos-smoke.sbatch"
     # The project is the harness's own: no checkout commit, and no warning
     # about one.
     assert ledger.provenance.application_commit is None
@@ -395,14 +372,10 @@ def test_submit_tests_records_the_pass_marker_of_a_reportless_suite(
     assert ledger.provenance.cmake_args == "-DCMAKE_BUILD_TYPE=Release"
 
 
-def test_both_commands_record_the_plans_junit_parts(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_both_commands_record_the_plans_junit_parts(tmp_path: Path, mocker: MockerFixture) -> None:
     # An application whose test command runs two runners declares the second
     # report on its plan; both commands carry it to the ledger.
-    plan = TestPlan(
-        requires="build/CTestTestfile.cmake", command="true", junit_parts=["pytest"]
-    )
+    plan = TestPlan(requires="build/CTestTestfile.cmake", command="true", junit_parts=["pytest"])
     mocker.patch.object(CeceApplication, "test_plan", return_value=plan)
     mocker.patch("apptests.submit_job", return_value=JobRef("4242", None))
     mocker.patch("apptests.queue_states", return_value={})

@@ -243,9 +243,7 @@ def test_slurm_accounting_is_none_when_sacct_is_missing_or_fails(
     assert slurm_accounting("1") is None
     mocker.patch(
         "benchmarks.subprocess.run",
-        return_value=subprocess.CompletedProcess(
-            ["sacct"], 1, stdout="", stderr="boom"
-        ),
+        return_value=subprocess.CompletedProcess(["sacct"], 1, stdout="", stderr="boom"),
     )
     assert slurm_accounting("1") is None
     mocker.patch(
@@ -277,9 +275,7 @@ def test_write_and_read_round_trip_with_empty_cells_as_none(tmp_path: Path) -> N
 def test_write_an_empty_file_is_the_header_only(tmp_path: Path) -> None:
     path = tmp_path / CONVENTIONS.benchmarks
     write_benchmarks_csv([], path)
-    assert path.read_text().splitlines() == [
-        ",".join(BENCHMARK_CONVENTIONS.benchmark_columns)
-    ]
+    assert path.read_text().splitlines() == [",".join(BENCHMARK_CONVENTIONS.benchmark_columns)]
     assert read_benchmarks_csv(path) == []
 
 
@@ -305,9 +301,7 @@ def test_append_creates_appends_and_skips_duplicates(tmp_path: Path) -> None:
     assert after.startswith(before)  # existing lines are never touched
     assert len(after.splitlines()) == 3
     # Idempotent: nothing new, nothing changed.
-    assert append_benchmarks(repo, [first, second]) == AppendResult(
-        appended=0, skipped=2
-    )
+    assert append_benchmarks(repo, [first, second]) == AppendResult(appended=0, skipped=2)
     assert repo.read_text() == after
 
 
@@ -349,9 +343,7 @@ def test_rows_end_with_a_line_feed_and_existing_lines_are_left_alone(
 
 
 def test_no_committed_benchmarks_file_has_a_carriage_return() -> None:
-    committed = sorted(
-        SELECTION_CONVENTIONS.builtin_config_dir.rglob("*benchmarks.csv")
-    )
+    committed = sorted(SELECTION_CONVENTIONS.builtin_config_dir.rglob("*benchmarks.csv"))
     assert committed
     for path in committed:
         assert b"\r" not in path.read_bytes(), path
@@ -401,9 +393,7 @@ def test_append_treats_an_empty_file_as_absent(tmp_path: Path) -> None:
     repo = tmp_path / CONVENTIONS.benchmarks
     repo.touch()
     assert append_benchmarks(repo, [_row()]) == AppendResult(appended=1, skipped=0)
-    assert repo.read_text().startswith(
-        ",".join(BENCHMARK_CONVENTIONS.benchmark_columns) + "\n"
-    )
+    assert repo.read_text().startswith(",".join(BENCHMARK_CONVENTIONS.benchmark_columns) + "\n")
     assert read_benchmarks_csv(repo) == [_row()]
 
 
@@ -425,8 +415,7 @@ def test_append_from_two_threads_keeps_both_sets_and_one_header(
     mocker.patch("benchmarks.write_benchmarks_csv", side_effect=slow_write)
     first = [_row(combo_id=f"01JCOMBOA{i:017d}") for i in range(3)]
     second = [
-        _row(run_id="01JRUN2RUN2RUN2RUN2RUN2RUN", combo_id=f"01JCOMBOB{i:017d}")
-        for i in range(3)
+        _row(run_id="01JRUN2RUN2RUN2RUN2RUN2RUN", combo_id=f"01JCOMBOB{i:017d}") for i in range(3)
     ]
     errors: list[Exception] = []
 
@@ -448,9 +437,9 @@ def test_append_from_two_threads_keeps_both_sets_and_one_header(
     lines = repo.read_text().splitlines()
     assert lines[0] == ",".join(BENCHMARK_CONVENTIONS.benchmark_columns)
     assert lines.count(",".join(BENCHMARK_CONVENTIONS.benchmark_columns)) == 1
-    assert sorted(
-        (row.run_id, row.combo_id) for row in read_benchmarks_csv(repo)
-    ) == sorted((row.run_id, row.combo_id) for row in first + second)
+    assert sorted((row.run_id, row.combo_id) for row in read_benchmarks_csv(repo)) == sorted(
+        (row.run_id, row.combo_id) for row in first + second
+    )
 
 
 # ── collect_row ──────────────────────────────────────────────────────────────
@@ -463,9 +452,7 @@ def _combo_dir(tmp_path: Path, *, toc: bool = True) -> Path:
         (combo_dir / f"cece_20211220_{hour}00.nc").write_bytes(b"x" * 10)
     (combo_dir / "sub").mkdir()
     (combo_dir / "sub" / "not-counted.nc").write_bytes(b"y")
-    out = "tic: 2026-10-23T14:05:31Z\nrunning\n" + (
-        "toc: 2026-10-23T14:35:01Z\n" if toc else ""
-    )
+    out = "tic: 2026-10-23T14:05:31Z\nrunning\n" + ("toc: 2026-10-23T14:35:01Z\n" if toc else "")
     (combo_dir / "01JCOMBOCOMBOCOMBOCOMBOCOM.out").write_text(out)
     return combo_dir
 
@@ -658,9 +645,7 @@ def test_a_file_older_than_build_type_still_reads(tmp_path: Path) -> None:
     assert "build_type" not in legacy.read_text()
     (row,) = read_benchmarks_csv(legacy)
     assert row.build_type is None
-    assert row.model_dump(exclude={"build_type"}) == _row().model_dump(
-        exclude={"build_type"}
-    )
+    assert row.model_dump(exclude={"build_type"}) == _row().model_dump(exclude={"build_type"})
     # Appending to a legacy file is refused: the committed files are migrated.
     with pytest.raises(ValueError, match="is not the benchmark columns"):
         append_benchmarks(legacy, [_row(combo_id="01JOTHER00000000000000000X")])
@@ -668,14 +653,11 @@ def test_a_file_older_than_build_type_still_reads(tmp_path: Path) -> None:
 
 def test_the_committed_files_carry_the_current_header() -> None:
 
-    committed = sorted(
-        SELECTION_CONVENTIONS.builtin_config_dir.rglob(CONVENTIONS.benchmarks)
-    )
+    committed = sorted(SELECTION_CONVENTIONS.builtin_config_dir.rglob(CONVENTIONS.benchmarks))
     assert committed  # maccity and gcafs-anthro at least
     for path in committed:
         assert (
-            path.read_text().splitlines()[0].split(",")
-            == BENCHMARK_CONVENTIONS.benchmark_columns
+            path.read_text().splitlines()[0].split(",") == BENCHMARK_CONVENTIONS.benchmark_columns
         ), path
         assert read_benchmarks_csv(path)
 
@@ -719,10 +701,7 @@ def _test_row(**overrides: object) -> TestBenchmarkRow:
 
 
 def test_test_benchmark_columns_are_described_and_ordered() -> None:
-    assert (
-        list(TestBenchmarkRow.model_fields)
-        == BENCHMARK_CONVENTIONS.test_benchmark_columns
-    )
+    assert list(TestBenchmarkRow.model_fields) == BENCHMARK_CONVENTIONS.test_benchmark_columns
     assert BENCHMARK_CONVENTIONS.test_benchmark_columns[:6] == [
         "recorded_at",
         "run_id",
@@ -756,8 +735,7 @@ def test_test_benchmarks_append_one_row_per_run(tmp_path: Path) -> None:
     assert rows == [_test_row(), second]
     assert rows[0].toolchain is None  # an empty cell
     assert (
-        path.read_text().splitlines()[0].split(",")
-        == BENCHMARK_CONVENTIONS.test_benchmark_columns
+        path.read_text().splitlines()[0].split(",") == BENCHMARK_CONVENTIONS.test_benchmark_columns
     )
 
 
@@ -877,10 +855,7 @@ def test_a_tests_root_file_older_than_failed_tests_reads_and_is_migrated(
     # without what came before it never existed.
     odd = tmp_path / "odd.csv"
     odd.write_text(
-        ",".join(
-            c for c in BENCHMARK_CONVENTIONS.test_benchmark_columns if c != "build"
-        )
-        + "\n"
+        ",".join(c for c in BENCHMARK_CONVENTIONS.test_benchmark_columns if c != "build") + "\n"
     )
     with pytest.raises(ValueError, match="is not the test benchmark columns"):
         read_test_benchmarks_csv(odd)

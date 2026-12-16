@@ -89,9 +89,7 @@ def runs(tmp_path: Path, mocker: MockerFixture) -> _Runs:
     session.mkdir(parents=True)
     (session / "out.nc").write_bytes(b"netcdf")
     plots = (
-        RunLayout(root_dir=root, run_id=ids[1]).test_run_dir(
-            "oneapi", "cece", None, tests[1]
-        )
+        RunLayout(root_dir=root, run_id=ids[1]).test_run_dir("oneapi", "cece", None, tests[1])
         / WM_SUMMARY_CONVENTIONS.plots_dirname
     )
     plots.mkdir()
@@ -159,15 +157,9 @@ def _report_txt(archive: Path) -> str:
 
 
 def _recorded(caplog: pytest.LogCaptureFixture, payload: Path) -> list[str]:
-    code, lines = _cli(
-        caplog, "record-benchmarks", f"--transfer={payload}", "--dry-run"
-    )
+    code, lines = _cli(caplog, "record-benchmarks", f"--transfer={payload}", "--dry-run")
     assert code == 0
-    return [
-        line.split()[6]
-        for line in lines
-        if line.startswith("dry run: would append test run ")
-    ]
+    return [line.split()[6] for line in lines if line.startswith("dry run: would append test run ")]
 
 
 def test_the_payload_holds_the_current_run_and_what_it_carried_over(
@@ -208,9 +200,7 @@ def test_the_payload_holds_the_current_run_and_what_it_carried_over(
     )
     # No pointer, no session output, no plots.
     assert "graph.json" not in files
-    assert not any(
-        "/sessions/" in f or WM_SUMMARY_CONVENTIONS.plots_dirname in f for f in files
-    )
+    assert not any("/sessions/" in f or WM_SUMMARY_CONVENTIONS.plots_dirname in f for f in files)
     # Only the test run it holds is offered for recording.
     assert _recorded(caplog, archive) == [runs.t2]
 
@@ -251,9 +241,7 @@ def test_run_names_an_earlier_graph_run(
     assert f"runs/{runs.first}/tests/oneapi/cece/{runs.t1}/tests.yaml" in files
     assert _recorded(caplog, archive) == [runs.t1]
     # Its report is the first run's, as `report --run` gives it on the root.
-    _code, on_root = _cli(
-        caplog, "report", f"--root-dir={runs.root}", f"--run={runs.first}"
-    )
+    _code, on_root = _cli(caplog, "report", f"--root-dir={runs.root}", f"--run={runs.first}")
     _code, of_payload = _cli(caplog, "report", f"--transfer={archive}")
     assert _body(of_payload) == _body(on_root)
     assert all(line in _report_txt(archive) for line in _body(on_root))

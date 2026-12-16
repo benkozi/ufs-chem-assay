@@ -115,9 +115,7 @@ def test_a_missing_base_is_an_error_naming_it(tmp_path: Path) -> None:
     daily = _write(tmp_path / "daily.yaml", {"extends": "config/no-such.yaml"})
     with pytest.raises(ValueError, match=r"no-such\.yaml") as info:
         load_run_config(daily)
-    assert str(IDENTITY_CONVENTIONS.harness_root / "config" / "no-such.yaml") in str(
-        info.value
-    )
+    assert str(IDENTITY_CONVENTIONS.harness_root / "config" / "no-such.yaml") in str(info.value)
     assert str(daily) in str(info.value)
 
 
@@ -141,9 +139,7 @@ def test_overrides_and_flags_apply_over_the_merged_file(tmp_path: Path) -> None:
         tmp_path / "daily.yaml",
         {"extends": "config/gaea-c7.yaml", "root_dir": str(tmp_path / "file")},
     )
-    config = load_run_config(
-        daily, root_dir=tmp_path / "flag", overrides=["slurm:qos=debug"]
-    )
+    config = load_run_config(daily, root_dir=tmp_path / "flag", overrides=["slurm:qos=debug"])
     assert config.root_dir == tmp_path / "flag"
     assert config.slurm is not None
     assert config.slurm.qos == "debug"

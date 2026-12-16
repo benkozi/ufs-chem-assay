@@ -234,9 +234,7 @@ def build_report(args: argparse.Namespace) -> RunReport | None:
                 application = str(yaml.safe_load(f).get("application", application))
         logger.info("logs: none (output root given directly)")
         summaries = [
-            summarize_session(
-                root, application=application, session=root.name, tail=args.tail
-            )
+            summarize_session(root, application=application, session=root.name, tail=args.tail)
         ]
         root_dir = None
     else:
@@ -244,11 +242,7 @@ def build_report(args: argparse.Namespace) -> RunReport | None:
         try:
             # The current run, or the one --run names (its graph first: it
             # says whether the root holds the run at all).
-            graph = (
-                read_graph(root_dir)
-                if args.run is None
-                else run_graph(root_dir, args.run)
-            )
+            graph = read_graph(root_dir) if args.run is None else run_graph(root_dir, args.run)
             config = load_effective(root_dir, args.run)
             applications = selected_applications(config, args.application)
             sessions = selected_sessions(config, args.session)
@@ -302,9 +296,7 @@ def build_report(args: argparse.Namespace) -> RunReport | None:
             tests = [
                 summarize_tests(
                     t.root,
-                    run_dir=lane_test_run_dir(
-                        root_dir, graph, t.toolchain, t.application, t.build
-                    ),
+                    run_dir=lane_test_run_dir(root_dir, graph, t.toolchain, t.application, t.build),
                     application=t.application,
                     toolchain=t.toolchain,
                     build=t.build,
@@ -347,14 +339,7 @@ def _report_transfer(args: argparse.Namespace) -> int:
     if args.transfer is None:
         logger.error("--against compares with --transfer: name the payload to report")
         return 1
-    if (
-        args.application
-        or args.session
-        or args.only
-        or args.toolchain
-        or args.build
-        or args.run
-    ):
+    if args.application or args.session or args.only or args.toolchain or args.build or args.run:
         logger.error(
             "--transfer reports the whole payload; --application/--session/--only/"
             "--toolchain/--build/--run select from a root's effective config "

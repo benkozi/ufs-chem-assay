@@ -61,9 +61,7 @@ class S3SyncConventions(StrictModel):
     )
     listed_key: re.Pattern[str] = Field(
         re.compile(r"^\(dryrun\) download: (s3://\S+) to ", re.MULTILINE),
-        description=(
-            "One `(dryrun) download:` line per object a dry-run download lists."
-        ),
+        description=("One `(dryrun) download:` line per object a dry-run download lists."),
     )
     s3_scheme: str = Field(
         "s3://",
@@ -79,9 +77,7 @@ class S3SyncConventions(StrictModel):
     )
     ls_line: re.Pattern[str] = Field(
         re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(\d+)\s+(.+)$"),
-        description=(
-            "`2026-12-14 12:00:00      1234 runs/x/y.zip`: date, time, size, key."
-        ),
+        description=("`2026-12-14 12:00:00      1234 runs/x/y.zip`: date, time, size, key."),
     )
 
 
@@ -155,9 +151,7 @@ class S3SyncConfig(BaseModel):
         union_mode="left_to_right",
         description="s3://bucket/prefix or a local directory (created by aws)",
     )
-    dry_run: bool = Field(
-        False, description="--dryrun: list the operations, move nothing"
-    )
+    dry_run: bool = Field(False, description="--dryrun: list the operations, move nothing")
     delete: bool = Field(
         False,
         description=(
@@ -202,9 +196,7 @@ class S3SyncConfig(BaseModel):
             "to resume. None waits indefinitely"
         ),
     )
-    aws_executable: str = Field(
-        "aws", description="The AWS CLI to run; resolved on PATH by sync()"
-    )
+    aws_executable: str = Field("aws", description="The AWS CLI to run; resolved on PATH by sync()")
 
     @field_validator("source", "destination", mode="after")
     @classmethod
@@ -219,21 +211,17 @@ class S3SyncConfig(BaseModel):
         if len(s3_sides) == 2:
             raise ValueError("S3-to-S3 sync is not supported")
         if isinstance(self.source, Path) and not self.source.is_dir():
-            raise ValueError(
-                f"a local source must be an existing directory: {self.source}"
-            )
+            raise ValueError(f"a local source must be an existing directory: {self.source}")
         if self.delete:
             for uri in s3_sides:
                 assert isinstance(uri, str)
                 if not _key_prefix(uri):
                     raise ValueError(
-                        f"delete=True is refused on a bucket root ({uri}); "
-                        "give a key prefix"
+                        f"delete=True is refused on a bucket root ({uri}); give a key prefix"
                     )
         if self.only_show_errors and self.dry_run:
             raise ValueError(
-                "only_show_errors suppresses exactly the lines a dry_run exists "
-                "to show; choose one"
+                "only_show_errors suppresses exactly the lines a dry_run exists to show; choose one"
             )
         if self.no_sign_request and self.profile is not None:
             raise ValueError(
@@ -300,9 +288,7 @@ def sync(config: S3SyncConfig) -> S3SyncResult:
             f"{config.aws_executable!r} not found on PATH: {S3_SYNC_CONVENTIONS.install_hint}"
         )
     argv = [executable, *config.argv[1:]]
-    logger.info(
-        "%saws s3 sync: %s", "DRY RUN " if config.dry_run else "", " ".join(argv)
-    )
+    logger.info("%saws s3 sync: %s", "DRY RUN " if config.dry_run else "", " ".join(argv))
     completed = subprocess.run(
         argv,
         stdout=subprocess.PIPE,
@@ -334,18 +320,14 @@ class S3ListConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    uri: S3Uri = Field(
-        description="The s3://bucket/prefix listed (a trailing / is added)"
-    )
+    uri: S3Uri = Field(description="The s3://bucket/prefix listed (a trailing / is added)")
     profile: str | None = Field(
         None, min_length=1, description="--profile NAME; None leaves it to the CLI"
     )
     timeout_s: int | None = Field(
         None, gt=0, description="subprocess timeout; None waits indefinitely"
     )
-    aws_executable: str = Field(
-        "aws", description="The AWS CLI to run; resolved on PATH by ls()"
-    )
+    aws_executable: str = Field("aws", description="The AWS CLI to run; resolved on PATH by ls()")
 
     @property
     def argv(self) -> list[str]:
@@ -408,9 +390,7 @@ def ls(config: S3ListConfig) -> list[S3Object]:
                     uri=f"s3://{bucket}/{match[3]}",
                     size=int(match[2]),
                     # The CLI prints this machine's local time.
-                    modified=datetime.strptime(
-                        match[1], "%Y-%m-%d %H:%M:%S"
-                    ).astimezone(),
+                    modified=datetime.strptime(match[1], "%Y-%m-%d %H:%M:%S").astimezone(),
                 )
             )
     return found

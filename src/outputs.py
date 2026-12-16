@@ -50,9 +50,7 @@ class OutputUploadRecord(StrictModel):
             "null for a session pytest ran directly"
         )
     )
-    store: str = Field(
-        description="The output store: an s3://bucket/prefix or a local directory"
-    )
+    store: str = Field(description="The output store: an s3://bucket/prefix or a local directory")
     key: str = Field(
         description=(
             "The zip's path in the store: runs/<graph run id>/sessions/…/"
@@ -62,9 +60,7 @@ class OutputUploadRecord(StrictModel):
     destination: str = Field(description="Where the zip lives: <store>/<key>")
     uploaded_at: datetime = Field(description="When the copy was taken (UTC, aware)")
     uploaded_by: str = Field(description="<user>@<hostname> that took it")
-    files: int = Field(
-        description="Files in the root at upload time (this record excluded)"
-    )
+    files: int = Field(description="Files in the root at upload time (this record excluded)")
     bytes: int = Field(description="Their total size")
     zip_bytes: int | None = Field(
         description=(
@@ -79,9 +75,7 @@ def _manifest_ids(output_root: Path) -> tuple[str, str | None]:
     not a session's output root."""
     manifest = output_root / CONVENTIONS.run_manifest
     if not manifest.is_file():
-        raise ValueError(
-            f"{output_root} is not a run's output root: no {CONVENTIONS.run_manifest}"
-        )
+        raise ValueError(f"{output_root} is not a run's output root: no {CONVENTIONS.run_manifest}")
     with open(manifest) as f:
         raw = yaml.safe_load(f)
     run_id = raw.get("run_id") if isinstance(raw, dict) else None
@@ -106,9 +100,7 @@ def session_key(output_root: Path) -> str:
     for i in range(len(parts) - 2):
         if parts[i : i + 3] == marker:
             below = parts[i + 3 :]
-    return str(
-        PurePosixPath(CONVENTIONS.runs_dirname, graph_run_id, sessions, *below, name)
-    )
+    return str(PurePosixPath(CONVENTIONS.runs_dirname, graph_run_id, sessions, *below, name))
 
 
 def _join(store: str, key: str) -> str:
@@ -119,8 +111,7 @@ def _inventory(output_root: Path) -> list[Path]:
     return sorted(
         path
         for path in output_root.rglob("*")
-        if path.is_file()
-        and path.relative_to(output_root).as_posix() != CONVENTIONS.upload_record
+        if path.is_file() and path.relative_to(output_root).as_posix() != CONVENTIONS.upload_record
     )
 
 
@@ -135,9 +126,7 @@ def _write_zip(output_root: Path, archive: Path) -> None:
                 )
 
 
-def upload_output(
-    output_root: Path, store: str, *, dry_run: bool = False
-) -> OutputUploadRecord:
+def upload_output(output_root: Path, store: str, *, dry_run: bool = False) -> OutputUploadRecord:
     """The whole root as one zip to <store>/<session_key>: upload.yaml
     written first (so it goes in too), the zip built in a temporary
     directory, then one sync of that zip alone (S3) or a copy that replaces
@@ -249,9 +238,7 @@ def find_output(session_id: str, store: str, *, graph_run_id: str | None = None)
         searches = [(sessions, name), (runs, f"*/{sessions}/*{name}")]
     for under, pattern in searches:
         keys = sorted(
-            key
-            for key in _found(store, under, pattern)
-            if PurePosixPath(key).name == name
+            key for key in _found(store, under, pattern) if PurePosixPath(key).name == name
         )
         if len(keys) > 1:
             raise ValueError(

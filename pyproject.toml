@@ -41,6 +41,9 @@ exclude = ["src/tests"]
 [dependency-groups]
 dev = [
     "codespell>=2.4",
+    "mdformat>=1.0",
+    "mdformat-frontmatter>=2.2",
+    "mdformat-gfm>=1.0",
     "mypy>=1.14",
     "pandas-stubs>=2.0",
     "pre-commit>=4.0",
@@ -117,8 +120,7 @@ exclude_also = [
     "^\\s*\\.\\.\\.$",
 ]
 
-# Spelling (pre-commit): code, docs, templates. design/ holds records,
-# not maintained text; uv.lock is generated.
+# Spelling (pre-commit): code, docs, templates. uv.lock is generated.
 [tool.codespell]
 skip = "./uv.lock,./.venv,./.uv,./.git,*.nc"
 ignore-words-list = "siz,notin"  # notin: ast.NotIn

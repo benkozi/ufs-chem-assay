@@ -66,13 +66,8 @@ def test_constants_and_stages(app: Application) -> None:
     assert CatchemSettings().docker_image == ""  # no image: it builds natively
 
 
-def test_everything_a_driver_sweep_asks_is_one_refusal(
-    app: Application, tmp_path: Path
-) -> None:
-    message = (
-        "catchem has no driver suite: it takes part in the source, build and "
-        "test stages only"
-    )
+def test_everything_a_driver_sweep_asks_is_one_refusal(app: Application, tmp_path: Path) -> None:
+    message = "catchem has no driver suite: it takes part in the source, build and test stages only"
     calls = [
         lambda: app.dimensions(None, None),  # type: ignore[arg-type]
         lambda: app.build_config(None, "o", tmp_path),  # type: ignore[arg-type]
@@ -142,16 +137,12 @@ def test_tests_need_the_build_type_cmake_keeps() -> None:
     assert "missing: -DCMAKE_BUILD_TYPE=Debug" in problem
 
 
-def test_source_stage_quotes_a_checkout_path_whole(
-    app: Application, tmp_path: Path
-) -> None:
+def test_source_stage_quotes_a_checkout_path_whole(app: Application, tmp_path: Path) -> None:
     # A root with a space and a `$`: each word is quoted once, as a whole,
     # so the path neither splits nor expands, in the test and in the message.
     root = Path("/scratch/my run/$HOME")
     config = load_run_config(
-        run_config_file(
-            tmp_path, overrides={"applications.catchem": _SECTION}, root_dir=root
-        )
+        run_config_file(tmp_path, overrides={"applications.catchem": _SECTION}, root_dir=root)
     )
     lines = _lines(config, Stage.SOURCE, app)
     clone = root / "CATChem"
@@ -176,9 +167,7 @@ def test_login_build_configures_gates_on_system_kokkos_and_builds(
         f"module use {IDENTITY_CONVENTIONS.harness_root}/modulefiles",
         "module use /envs/stack/modules/Core",
     ]
-    configure = lines.index(
-        f"cmake -S {_CLONE} -B {_CLONE}/build {_ARGS} 2>&1 | tee {log}"
-    )
+    configure = lines.index(f"cmake -S {_CLONE} -B {_CLONE}/build {_ARGS} 2>&1 | tee {log}")
     gate = "Using system Kokkos"
     failing = (
         f"grep -Eq {shlex.quote(gate)} {log} || "
@@ -298,12 +287,8 @@ def test_the_yaml_cpp_check_runs_in_bash(
     build.mkdir()
     (build / "configure.log").write_text(log)
     (build / "CMakeCache.txt").write_text(cache)
-    script = "\n".join(["set -euo pipefail", *check]).replace(
-        f"{_CLONE}/build", str(build)
-    )
-    done = subprocess.run(
-        ["/bin/bash", "-c", script], capture_output=True, text=True, check=False
-    )
+    script = "\n".join(["set -euo pipefail", *check]).replace(f"{_CLONE}/build", str(build))
+    done = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, check=False)
     assert (done.returncode == 0) is ok, done.stderr
     if ok:
         assert done.stdout == cache  # the log names the install that was used
@@ -311,9 +296,7 @@ def test_the_yaml_cpp_check_runs_in_bash(
         assert "yaml-cpp" in done.stderr
 
 
-def test_test_stage_is_one_single_rank_ctest_job(
-    app: Application, tmp_path: Path
-) -> None:
+def test_test_stage_is_one_single_rank_ctest_job(app: Application, tmp_path: Path) -> None:
     config = _config(tmp_path, tests={"enabled": True})
     script = render_stage(Stage.TEST, config, app)
     assert script.name == "test-catchem"
@@ -335,9 +318,7 @@ def test_test_stage_is_one_single_rank_ctest_job(
     assert "module load ufs_ursa.oneapi" in job
 
 
-def test_it_takes_no_part_in_the_driver_stages(
-    app: Application, tmp_path: Path
-) -> None:
+def test_it_takes_no_part_in_the_driver_stages(app: Application, tmp_path: Path) -> None:
     config = _config(tmp_path)
     for stage in (Stage.DATA, Stage.HARNESS, Stage.RESUME):
         with pytest.raises(ValueError, match=f"catchem takes no part in the {stage}"):
@@ -373,7 +354,5 @@ def test_validation_rules(tmp_path: Path) -> None:
     local = run_config_file(
         tmp_path, "local.yaml", overrides={"applications.catchem": dict(_SECTION)}
     )
-    with pytest.raises(
-        ValidationError, match=r"applications\.catchem: .*not the docker runtime"
-    ):
+    with pytest.raises(ValidationError, match=r"applications\.catchem: .*not the docker runtime"):
         load_run_config(local)

@@ -29,9 +29,7 @@ class KokkosSmokeCliConventions(StrictModel):
 
     project_dir: Path = Field(
         Path(__file__).resolve().parent / "cmake",
-        description=(
-            "The project: CMakeLists.txt and smoke.cpp, shipped with the harness."
-        ),
+        description=("The project: CMakeLists.txt and smoke.cpp, shipped with the harness."),
     )
     gates: list[str] = Field(
         ["Found Kokkos ", "Found KokkosKernels "],
@@ -42,9 +40,7 @@ class KokkosSmokeCliConventions(StrictModel):
     )
     passed: str = Field(
         "SMOKE TEST PASSED",
-        description=(
-            "What the executable prints when its parallel_for and axpby checked out."
-        ),
+        description=("What the executable prints when its parallel_for and axpby checked out."),
     )
 
 
@@ -52,12 +48,8 @@ KOKKOS_SMOKE_CLI_CONVENTIONS = KokkosSmokeCliConventions()
 
 
 class KokkosSmokeRunSection(CMakeRunSection):
-    git_url: str = Field(
-        default="", description="Unused: the project ships with the harness"
-    )
-    ref: str = Field(
-        default="", description="Unused: the project ships with the harness"
-    )
+    git_url: str = Field(default="", description="Unused: the project ships with the harness")
+    ref: str = Field(default="", description="Unused: the project ships with the harness")
     modulepath: list[Path] = Field(
         default_factory=lambda: [Path("modulefiles")],
         description=(

@@ -90,9 +90,9 @@ class _FakeS3:
         if isinstance(config.source, Path):  # an upload
             for path in config.source.iterdir():
                 if any(path.match(p) for p in config.include):
-                    self.objects[
-                        f"{str(config.destination).rstrip('/')}/{path.name}"
-                    ] = path.read_bytes()
+                    self.objects[f"{str(config.destination).rstrip('/')}/{path.name}"] = (
+                        path.read_bytes()
+                    )
         else:
             prefix = str(config.source).rstrip("/") + "/"
             for key, data in self.objects.items():
@@ -108,9 +108,7 @@ class _FakeS3:
                     target = config.destination / relative
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(data)
-        return S3SyncResult(
-            argv=config.argv, returncode=0, output=output, dry_run=config.dry_run
-        )
+        return S3SyncResult(argv=config.argv, returncode=0, output=output, dry_run=config.dry_run)
 
 
 def _aws_match(relative: str, pattern: str) -> bool:
@@ -130,9 +128,7 @@ def s3(mocker: MockerFixture) -> _FakeS3:
 
 def test_a_run_session_is_keyed_under_its_graph_run(tmp_path: Path) -> None:
     root = _run_root(tmp_path)
-    assert session_key(root) == (
-        f"runs/{_GRAPH}/sessions/oneapi/simple-maccity/{_RUN_ID}.zip"
-    )
+    assert session_key(root) == (f"runs/{_GRAPH}/sessions/oneapi/simple-maccity/{_RUN_ID}.zip")
 
 
 def test_a_direct_session_is_keyed_under_sessions(tmp_path: Path) -> None:
@@ -169,9 +165,7 @@ def test_record_fields_are_described() -> None:
 # ── upload ───────────────────────────────────────────────────────────────────
 
 
-def test_upload_puts_one_zip_of_the_root_at_its_key(
-    tmp_path: Path, s3: _FakeS3
-) -> None:
+def test_upload_puts_one_zip_of_the_root_at_its_key(tmp_path: Path, s3: _FakeS3) -> None:
     root = _run_root(tmp_path)
     record = upload_output(root, _STORE)
     key = f"runs/{_GRAPH}/sessions/oneapi/simple-maccity/{_RUN_ID}.zip"
@@ -186,9 +180,7 @@ def test_upload_puts_one_zip_of_the_root_at_its_key(
     assert "@" in record.uploaded_by
     assert record.uploaded_at.tzinfo is not None
     (config,) = s3.calls
-    assert (
-        config.destination == f"{_STORE}/runs/{_GRAPH}/sessions/oneapi/simple-maccity"
-    )
+    assert config.destination == f"{_STORE}/runs/{_GRAPH}/sessions/oneapi/simple-maccity"
     assert config.exclude == ["*"]
     assert config.include == [f"{_RUN_ID}.zip"]
     assert not config.delete
@@ -261,9 +253,7 @@ def test_upload_to_a_directory_store_dry_run_writes_nothing(tmp_path: Path) -> N
     assert not (root / CONVENTIONS.upload_record).exists()
 
 
-def test_upload_transfer_errors_propagate(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_upload_transfer_errors_propagate(tmp_path: Path, mocker: MockerFixture) -> None:
     mocker.patch(
         "outputs.sync",
         side_effect=subprocess.CalledProcessError(1, ["aws"], output="denied"),
@@ -343,9 +333,7 @@ def test_round_trip_through_a_directory_store(tmp_path: Path) -> None:
 @pytest.mark.usefixtures("s3")
 def test_download_of_an_absent_session_leaves_nothing(tmp_path: Path) -> None:
     dest = tmp_path / "back"
-    with pytest.raises(
-        ValueError, match=rf"no output for {_RUN_ID} under {re.escape(_STORE)}"
-    ):
+    with pytest.raises(ValueError, match=rf"no output for {_RUN_ID} under {re.escape(_STORE)}"):
         download_output(_RUN_ID, _STORE, dest)
     assert not dest.exists()
 
@@ -360,8 +348,7 @@ def test_download_dry_run_names_the_zip_and_writes_nothing(
     assert target == dest / _RUN_ID
     assert not dest.exists()
     assert any(
-        f"would download {_STORE}/sessions/{_RUN_ID}.zip" in r.getMessage()
-        for r in caplog.records
+        f"would download {_STORE}/sessions/{_RUN_ID}.zip" in r.getMessage() for r in caplog.records
     )
 
 
@@ -405,9 +392,7 @@ def test_a_zip_without_its_record_downloads_too(
     _bad_zip(store, {"run.yaml": b"run_id: x\n"})
     target = download_output(_RUN_ID, str(store), tmp_path / "back")
     assert (target / "run.yaml").read_bytes() == b"run_id: x\n"
-    assert any(
-        r.getMessage() == f"session {_RUN_ID} -> {target}" for r in caplog.records
-    )
+    assert any(r.getMessage() == f"session {_RUN_ID} -> {target}" for r in caplog.records)
 
 
 def _bad_zip(store: Path, members: dict[str, bytes]) -> None:

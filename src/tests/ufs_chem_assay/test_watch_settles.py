@@ -77,9 +77,7 @@ def test_run_records_its_applications_and_watch_and_report_follow(
     assert code == 0
     assert any("watching " in line for line in lines)
     # --application cece matches no nodes in a catchem-only graph.
-    code, lines, _ = _watch(
-        root, mocker, caplog, "--only", "tests", "--application", "cece"
-    )
+    code, lines, _ = _watch(root, mocker, caplog, "--only", "tests", "--application", "cece")
     assert code == 1
     assert any("nothing to watch" in line for line in lines)
 
@@ -122,9 +120,7 @@ def test_a_test_run_whose_build_failed_settles_on_the_first_check(
     build_node.finished_at = now
     write_graph(root, graph)
 
-    code, lines, slept = _watch(
-        root, mocker, caplog, "--only", "tests", "--application", "cece"
-    )
+    code, lines, slept = _watch(root, mocker, caplog, "--only", "tests", "--application", "cece")
     assert code == 1
     assert slept == 0  # build failed -> test immediately blocked -> settled
     persisted = read_graph(root)

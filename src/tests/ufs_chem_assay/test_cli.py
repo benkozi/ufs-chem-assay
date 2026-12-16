@@ -65,16 +65,12 @@ def _config(
     template: str = "ursa.yaml",
     overrides: dict[str, object] | None = None,
 ) -> Path:
-    return run_config_file(
-        tmp_path, template, overrides=overrides, root_dir=tmp_path / "root"
-    )
+    return run_config_file(tmp_path, template, overrides=overrides, root_dir=tmp_path / "root")
 
 
 def _scripts(tmp_path: Path) -> list[str]:
     return sorted(
-        p.name
-        for p in current_layout(tmp_path / "root").scripts_dir.iterdir()
-        if p.suffix == ".sh"
+        p.name for p in current_layout(tmp_path / "root").scripts_dir.iterdir() if p.suffix == ".sh"
     )
 
 
@@ -146,8 +142,7 @@ def test_effective_config_records_overrides(
     assert effective["harness"]["suite_config"] == "ex3-suite.yaml"
     assert effective["root_dir"] == str(tmp_path / "root")
     harness = (
-        current_layout(tmp_path / "root").scripts_dir
-        / "05-harness-cece-simple-maccity.sh"
+        current_layout(tmp_path / "root").scripts_dir / "05-harness-cece-simple-maccity.sh"
     ).read_text()
     assert "--suite-config=ex3-suite.yaml" in harness
     assert "-q batch" in harness
@@ -176,9 +171,7 @@ def test_bad_override_is_a_clean_error(
     assert "nonsense" in errors[0]
 
 
-def test_stage_selection_renders_only_those(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_stage_selection_renders_only_those(tmp_path: Path, mocker: MockerFixture) -> None:
     mocker.patch("cli.commands.run.tick_graph")
     code = main(
         [
@@ -203,9 +196,7 @@ def test_stage_selection_renders_only_those(
     ]
 
 
-def test_all_stages_build_graph_and_start_ready_wave(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_all_stages_build_graph_and_start_ready_wave(tmp_path: Path, mocker: MockerFixture) -> None:
     def _start(_root: Path, _cfg: object, graph: TaskGraph, **_kw: object) -> bool:
         for node in graph.nodes.values():
             if not node.needs:
@@ -236,9 +227,7 @@ def test_corrupt_existing_graph_is_a_clean_error(
     assert "not a task graph" in errors[0]
 
 
-def test_local_config_builds_graph_without_resume(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_local_config_builds_graph_without_resume(tmp_path: Path, mocker: MockerFixture) -> None:
     tick = mocker.patch("cli.commands.run.tick_graph")
     code = main(
         [
@@ -289,9 +278,7 @@ def test_test_stage_renders_the_script_and_its_job_and_depends_on_build(
 ) -> None:
     tick = mocker.patch("cli.commands.run.tick_graph")
     path = _config(tmp_path, overrides=_TESTS_ENABLED)
-    assert (
-        main(["run", f"--config-file={path}", "--application=cece", "--dry-run"]) == 0
-    )
+    assert main(["run", f"--config-file={path}", "--application=cece", "--dry-run"]) == 0
     tick.assert_not_called()
     scripts = current_layout(tmp_path / "root").scripts_dir
     assert _scripts(tmp_path) == sorted([*_CECE_SCRIPTS, "04-test-cece.sh"])
@@ -351,10 +338,7 @@ def test_platform_flag_overrides_file(tmp_path: Path, mocker: MockerFixture) -> 
         == 0
     )
     # The exports follow the overridden platform (local -> docker runtime).
-    harness = (
-        current_layout(tmp_path / "root").scripts_dir
-        / "05-harness-cece-simple-maccity.sh"
-    )
+    harness = current_layout(tmp_path / "root").scripts_dir / "05-harness-cece-simple-maccity.sh"
     assert "export ASSAY_RUNTIME=docker" in harness.read_text()
 
 
@@ -377,9 +361,7 @@ def test_python_m_cli_entrypoint(tmp_path: Path) -> None:
         timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (
-        current_layout(tmp_path / "root").scripts_dir / "01-source-cece.sh"
-    ).is_file()
+    assert (current_layout(tmp_path / "root").scripts_dir / "01-source-cece.sh").is_file()
 
 
 def test_bad_stage_name_is_a_usage_error(tmp_path: Path) -> None:
@@ -414,9 +396,7 @@ def test_uncreatable_root_dir_is_a_clean_error(
     assert "root_dir" in errors[0]
 
 
-def test_root_dir_flag_overrides_the_derived_root(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_root_dir_flag_overrides_the_derived_root(tmp_path: Path, mocker: MockerFixture) -> None:
     mocker.patch("cli.commands.run.tick_graph")
     config = run_config_file(tmp_path)  # no root_dir in the template
     root = tmp_path / "elsewhere"
@@ -443,9 +423,7 @@ def test_comprehensive_run_renders_stage_major_per_application(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     tick = mocker.patch("cli.commands.run.tick_graph")
-    path = _config(
-        tmp_path, overrides={"applications.stub": {"git_url": "u", "ref": "main"}}
-    )
+    path = _config(tmp_path, overrides={"applications.stub": {"git_url": "u", "ref": "main"}})
     assert main(["run", f"--config-file={path}", "--application", "all"]) == 0
     tick.assert_called_once()
     graph = read_graph(tmp_path / "root")
@@ -481,13 +459,8 @@ def test_application_flag_narrows_a_comprehensive_run(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     mocker.patch("cli.commands.run.tick_graph")
-    path = _config(
-        tmp_path, overrides={"applications.stub": {"git_url": "u", "ref": "main"}}
-    )
-    assert (
-        main(["run", f"--config-file={path}", "--application", "stub", "--dry-run"])
-        == 0
-    )
+    path = _config(tmp_path, overrides={"applications.stub": {"git_url": "u", "ref": "main"}})
+    assert main(["run", f"--config-file={path}", "--application", "stub", "--dry-run"]) == 0
     assert _scripts(tmp_path) == [
         "01-source-stub.sh",
         "02-build-stub.sh",
@@ -525,9 +498,7 @@ def test_session_flag_narrows_the_run(
         "05-harness-cece-gcafs-anthro.sh",
         "06-resume-cece-gcafs-anthro.sh",
     ]
-    data = (
-        current_layout(tmp_path / "root").scripts_dir / "03-data-cece.sh"
-    ).read_text()
+    data = (current_layout(tmp_path / "root").scripts_dir / "03-data-cece.sh").read_text()
     assert "--suite-config=gcafs-anthro-suite.yaml" in data
     assert "simple-maccity" not in data  # only the selected session's inputs
     messages = [record.getMessage() for record in caplog.records]
@@ -702,10 +673,7 @@ def test_application_all_and_multi_selectors(
             ]
         )
         assert code == 0
-        assert (
-            sorted(p.name for p in current_layout(root).scripts_dir.glob("*.sh"))
-            == expected
-        )
+        assert sorted(p.name for p in current_layout(root).scripts_dir.glob("*.sh")) == expected
 
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert (
@@ -796,9 +764,7 @@ def test_fetch_stages_the_merged_inputs_of_the_selected_suites(
             _staged(i.url, data_dir / i.dst, "skipped") for i in inputs
         ],
     )
-    code = main(
-        ["fetch", "--application=cece", r"--suite-config=(one|two)-suite\.yaml"]
-    )
+    code = main(["fetch", "--application=cece", r"--suite-config=(one|two)-suite\.yaml"])
     assert code == 0
     stage.assert_called_once()
     inputs, data_dir = stage.call_args.args
@@ -911,9 +877,7 @@ def test_fetch_record_digests_rewrites_the_suite(
     assert any("commit" in m for m in messages)
     # Idempotent: the next fetch verifies and records nothing.
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        assert (
-            main(["fetch", "--suite-config=three-suite.yaml", "--record-digests"]) == 0
-        )
+        assert main(["fetch", "--suite-config=three-suite.yaml", "--record-digests"]) == 0
     assert suite_path.read_text() == text
 
 
@@ -943,9 +907,7 @@ def test_fetch_record_digests_reports_a_failed_rewrite(
     _placed_suite(fetch_env, cece_config_path)
     (fetch_env / "data" / "placed").mkdir()
     (fetch_env / "data" / "placed" / "x.nc").write_bytes(b"placed bytes")
-    mocker.patch(
-        "cli.commands.fetch.rewrite_suite_digests", side_effect=ValueError("boom")
-    )
+    mocker.patch("cli.commands.fetch.rewrite_suite_digests", side_effect=ValueError("boom"))
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         code = main(["fetch", "--suite-config=three-suite.yaml", "--record-digests"])
     assert code == 1
@@ -1007,9 +969,7 @@ def test_fetch_conflicting_inputs_is_a_clean_error(
 
 
 @pytest.fixture
-def publish_env(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suite_dir: Path
-) -> Run:
+def publish_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suite_dir: Path) -> Run:
     """A neutral cwd, a fabricated run of a renamed copy of the maccity suite
     (so the selector finds it beside the built-in one), the suite root on
     the search path, no baseline cache, the S3 wrapper mocked."""
@@ -1039,9 +999,7 @@ def test_publish_baselines_publishes_the_runs_suites_by_default(
     assert code == 0
     uploads = [c for c in _publish_calls(sync) if isinstance(c.source, Path)]
     assert len(uploads) == 3
-    assert all(
-        str(c.destination).startswith("s3://ufs-chem/baselines/") for c in uploads
-    )
+    assert all(str(c.destination).startswith("s3://ufs-chem/baselines/") for c in uploads)
     text = publish_env.suite_path.read_text()
     for combo in publish_env.combos:
         assert f"ulid: {combo.combo_id}" in text
@@ -1070,19 +1028,13 @@ def test_publish_baselines_dry_run_store_and_no_suite_update(
         if isinstance(c.source, Path)
     )
     assert publish_env.suite_path.read_text() == original
-    assert not any(
-        (d / "baseline.yaml").exists() for d in publish_env.root.iterdir() if d.is_dir()
-    )
+    assert not any((d / "baseline.yaml").exists() for d in publish_env.root.iterdir() if d.is_dir())
 
     monkeypatch.setenv("ASSAY_BASELINE_STORE", "s3://env-bucket/p")
-    code = main(
-        ["publish-baselines", f"--output-root={publish_env.root}", "--no-suite-update"]
-    )
+    code = main(["publish-baselines", f"--output-root={publish_env.root}", "--no-suite-update"])
     assert code == 0
     assert publish_env.suite_path.read_text() == original
-    uploads = [
-        c for c in _publish_calls(sync) if isinstance(c.source, Path) and not c.dry_run
-    ]
+    uploads = [c for c in _publish_calls(sync) if isinstance(c.source, Path) and not c.dry_run]
     assert len(uploads) == 3
     assert all(str(c.destination).startswith("s3://env-bucket/p/") for c in uploads)
 
@@ -1097,10 +1049,7 @@ def test_publish_baselines_exit_code_follows_the_records(
     assert code == 1
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert any("append-only" in m for m in errors)
-    assert any(
-        "publish summary: 2 published, 1 failed" in r.getMessage()
-        for r in caplog.records
-    )
+    assert any("publish summary: 2 published, 1 failed" in r.getMessage() for r in caplog.records)
 
 
 def test_publish_baselines_without_run_yaml_is_a_clean_error(
@@ -1157,14 +1106,10 @@ def test_publish_baselines_to_a_directory_store(
     sync = mocker.patch("baselines.publish.sync")
     store = tmp_path / "dropbox"
     store.mkdir()
-    code = main(
-        ["publish-baselines", f"--output-root={publish_env.root}", f"--store={store}"]
-    )
+    code = main(["publish-baselines", f"--output-root={publish_env.root}", f"--store={store}"])
     assert code == 0
     sync.assert_not_called()
-    assert sorted(p.name for p in store.iterdir()) == sorted(
-        c.combo_id for c in publish_env.combos
-    )
+    assert sorted(p.name for p in store.iterdir()) == sorted(c.combo_id for c in publish_env.combos)
 
 
 def test_publish_baselines_fails_fast_without_network(
@@ -1309,9 +1254,7 @@ def _benchmark_rows_for(run: Run) -> list[BenchmarkRow]:
 
 
 @pytest.fixture
-def recorded_run(
-    tmp_path: Path, suite_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> Run:
+def recorded_run(tmp_path: Path, suite_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Run:
     """A fabricated finished run with its per-run benchmarks.csv, selectable
     by name from its own suite directory (the committed file lands there)."""
     monkeypatch.chdir(tmp_path)
@@ -1341,10 +1284,7 @@ def test_record_benchmarks_appends_to_the_suites_configuration_file(
 
 def test_record_benchmarks_dry_run_writes_nothing(recorded_run: Run) -> None:
     target = recorded_run.suite_path.parent / CONVENTIONS.benchmarks
-    assert (
-        main(["record-benchmarks", f"--output-root={recorded_run.root}", "--dry-run"])
-        == 0
-    )
+    assert main(["record-benchmarks", f"--output-root={recorded_run.root}", "--dry-run"]) == 0
     assert not target.exists()
 
 
@@ -1406,9 +1346,7 @@ def test_record_benchmarks_refuses_a_run_of_another_application(
     recorded_run: Run, caplog: pytest.LogCaptureFixture
 ) -> None:
     run_yaml = recorded_run.root / "run.yaml"
-    run_yaml.write_text(
-        run_yaml.read_text().replace("application: cece", "application: other", 1)
-    )
+    run_yaml.write_text(run_yaml.read_text().replace("application: cece", "application: other", 1))
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         code = main(["record-benchmarks", f"--output-root={recorded_run.root}"])
     assert code == 1
@@ -1426,9 +1364,7 @@ def output_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.delenv(key, raising=False)
     root = tmp_path / "output"
     (root / "01JCOMBOCOMBOCOMBOCOMBOCOM").mkdir(parents=True)
-    (root / "run.yaml").write_text(
-        "run_id: 01JRUNRUNRUNRUNRUNRUNRUNRU\napplication: cece\n"
-    )
+    (root / "run.yaml").write_text("run_id: 01JRUNRUNRUNRUNRUNRUNRUNRU\napplication: cece\n")
     (root / "01JCOMBOCOMBOCOMBOCOMBOCOM" / "x.nc").write_bytes(b"nc")
     monkeypatch.setenv("ASSAY_OUTPUT_STORE", str(tmp_path / "store"))
     return root
@@ -1538,13 +1474,9 @@ def test_output_subcommands_report_transfer_failures(
     mocker.patch("cli.commands.output_store.check_reachable")
     mocker.patch(
         "cli.commands.upload_output.upload_output",
-        side_effect=subprocess.CalledProcessError(
-            1, ["aws"], output="x\nAccessDenied\n"
-        ),
+        side_effect=subprocess.CalledProcessError(1, ["aws"], output="x\nAccessDenied\n"),
     )
-    mocker.patch(
-        "cli.commands.download_output.download_output", side_effect=OSError("disk full")
-    )
+    mocker.patch("cli.commands.download_output.download_output", side_effect=OSError("disk full"))
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         assert (
             main(
@@ -1592,14 +1524,10 @@ def test_fetch_with_a_nonexistent_root_is_a_clean_error(
     assert "not an existing directory" in errors[0]
 
 
-def test_publish_baselines_application_flag_alone(
-    publish_env: Run, mocker: MockerFixture
-) -> None:
+def test_publish_baselines_application_flag_alone(publish_env: Run, mocker: MockerFixture) -> None:
     mocker.patch("cli.commands.publish_baselines.check_reachable")
     sync = mocker.patch("baselines.publish.sync", side_effect=fake_sync())
-    code = main(
-        ["publish-baselines", f"--output-root={publish_env.root}", "--application=cece"]
-    )
+    code = main(["publish-baselines", f"--output-root={publish_env.root}", "--application=cece"])
     assert code == 0
     assert sync.call_count == 6
 
@@ -1622,9 +1550,7 @@ def test_publish_baselines_application_and_store_flags_together(
     )
     assert code == 0
     probe.assert_not_called()
-    assert sorted(p.name for p in store.iterdir()) == sorted(
-        c.combo_id for c in publish_env.combos
-    )
+    assert sorted(p.name for p in store.iterdir()) == sorted(c.combo_id for c in publish_env.combos)
     assert publish_env.suite_path.read_text() == original
 
 
@@ -1663,9 +1589,7 @@ def test_publish_baselines_refuses_a_suite_edited_since_the_run(
     sync = mocker.patch("baselines.publish.sync")
     text = publish_env.suite_path.read_text()
     first_ulid = next(line for line in text.splitlines() if "ulid:" in line)
-    publish_env.suite_path.write_text(
-        text.replace(first_ulid, first_ulid + "\n    atol: 0.5", 1)
-    )
+    publish_env.suite_path.write_text(text.replace(first_ulid, first_ulid + "\n    atol: 0.5", 1))
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         code = main(["publish-baselines", f"--output-root={publish_env.root}"])
     assert code == 1
@@ -1680,9 +1604,7 @@ def test_commands_are_the_parsers_subcommands() -> None:
     from cli.main import _parser
 
     subparsers = next(
-        action
-        for action in _parser()._actions
-        if isinstance(action, argparse._SubParsersAction)
+        action for action in _parser()._actions if isinstance(action, argparse._SubParsersAction)
     )
     assert set(subparsers.choices) == {command.value for command in Command}
     assert len({command.value for command in Command}) == len(Command)  # unique
@@ -1699,9 +1621,7 @@ def test_every_command_has_a_handler(mocker: MockerFixture) -> None:
             cli_main,
             "_parser",
             return_value=mocker.Mock(
-                parse_args=mocker.Mock(
-                    return_value=argparse.Namespace(command=command.value)
-                )
+                parse_args=mocker.Mock(return_value=argparse.Namespace(command=command.value))
             ),
         )
         assert main([command.value]) == 7, command
@@ -1751,10 +1671,7 @@ def test_a_comprehensive_run_renders_each_application_its_own_stages(
     # application that has a data stage.
     assert "natural_earth" in (scripts / "03-data-cece.sh").read_text()
     messages = [record.getMessage() for record in caplog.records]
-    assert any(
-        "catchem takes no part in the data, harness, resume stage(s)" in m
-        for m in messages
-    )
+    assert any("catchem takes no part in the data, harness, resume stage(s)" in m for m in messages)
     assert any(
         "kokkos-smoke takes no part in the source, data, harness, resume stage(s)" in m
         for m in messages
@@ -1780,9 +1697,7 @@ def test_the_shared_data_lines_follow_the_first_application_with_a_data_stage(
         == 0
     )
     assert _scripts(tmp_path) == ["03-data-cece.sh"]
-    data = (
-        current_layout(tmp_path / "root").scripts_dir / "03-data-cece.sh"
-    ).read_text()
+    data = (current_layout(tmp_path / "root").scripts_dir / "03-data-cece.sh").read_text()
     assert "natural_earth" in data
 
 

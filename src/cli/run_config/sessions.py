@@ -21,8 +21,7 @@ class SessionConfigConventions(StrictModel):
     session_name_pattern: re.Pattern[str] = Field(
         re.compile(r"^[a-z0-9][a-z0-9-]*$"),
         description=(
-            "Session names become directory and script names: lower-case, digits, "
-            "dashes."
+            "Session names become directory and script names: lower-case, digits, dashes."
         ),
     )
 

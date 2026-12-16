@@ -52,8 +52,7 @@ def dimensions(
         for case_name in sweep.case:
             if case_name not in available:
                 raise ValueError(
-                    f"sweep references unknown case {case_name!r} "
-                    f"(cases: {sorted(available)})"
+                    f"sweep references unknown case {case_name!r} (cases: {sorted(available)})"
                 )
         dims.append(
             (
@@ -88,9 +87,7 @@ def dimensions(
     return dims
 
 
-def build_config(
-    combo: Combo, output_directory: str, config_path: Path
-) -> MonetioConfig:
+def build_config(combo: Combo, output_directory: str, config_path: Path) -> MonetioConfig:
     """Load a fresh `MonetioConfig` from `config_path`, apply `combo`'s swept
     values in canonical order (`case` before `freq`), and redirect `output`
     into `output_directory`."""
@@ -107,8 +104,7 @@ def effective_parameters(
 ) -> list[ParameterRow]:
     """`(target, field, value, swept)` rows for `combos.csv`."""
     swept_values = {
-        (dimension.target, dimension.field): value.value
-        for dimension, value in combo.values
+        (dimension.target, dimension.field): value.value for dimension, value in combo.values
     }
     case_val = swept_values.get((target, "case"), "")
     rows: list[ParameterRow] = [

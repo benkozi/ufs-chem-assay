@@ -80,6 +80,4 @@ def test_enumeration_keeps_the_enum_members() -> None:
         _Algo.A,
         _Algo.B,
     ]
-    assert all(
-        isinstance(value, _Algo) for combo in combos for _, value in combo.values
-    )
+    assert all(isinstance(value, _Algo) for combo in combos for _, value in combo.values)

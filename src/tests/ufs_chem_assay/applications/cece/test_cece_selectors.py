@@ -35,9 +35,7 @@ def _stream_selector(
 ) -> CeceBaselineComparison:
     return CeceBaselineComparison(
         sweep_selector=CeceSweepSelector(
-            cece_data=CeceDataSweepSelector(
-                streams=[StreamSweepSelector(name=name, **fields)]
-            )
+            cece_data=CeceDataSweepSelector(streams=[StreamSweepSelector(name=name, **fields)])
         ),
         ulid=ulid,
         atol=atol,
@@ -49,9 +47,7 @@ def maccity_combos(cece_config_path: Path) -> list[Combo]:
     base = CeceConfig.from_yaml(cece_config_path)
     sweep = CeceSweep(
         cece_data=CeceDataSweep(
-            streams=[
-                StreamSweep(name="MACCITY", mapalgo=[Mapalgo.bilinear, Mapalgo.consd])
-            ]
+            streams=[StreamSweep(name="MACCITY", mapalgo=[Mapalgo.bilinear, Mapalgo.consd])]
         )
     )
     return _combos(sweep, base)
@@ -122,9 +118,7 @@ def test_two_selectors_claiming_one_combination_rejected(
         resolve_baseline_comparisons(_APP, entries, maccity_combos)
 
 
-def test_selector_scopes_fields_to_the_named_stream(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_selector_scopes_fields_to_the_named_stream(tmp_path: Path, cece_config_path: Path) -> None:
     # With two swept streams, a block's fields pin to the name-matched stream
     # only: AUXDATA.tax-extend must not satisfy a MACCITY-scoped taxmode.
     content = yaml.safe_load(cece_config_path.read_text())
@@ -177,12 +171,8 @@ def test_species_selector_matches_by_key_regex_and_entry_position(
 ) -> None:
     base = CeceConfig.from_yaml(cece_config_path)
     sweep = CeceSweep(
-        species={
-            "co": [SpeciesEntrySweep(operation=[Operation.add, Operation.replace])]
-        },
-        cece_data=CeceDataSweep(
-            streams=[StreamSweep(name="MACCITY", mapalgo=[Mapalgo.consd])]
-        ),
+        species={"co": [SpeciesEntrySweep(operation=[Operation.add, Operation.replace])]},
+        cece_data=CeceDataSweep(streams=[StreamSweep(name="MACCITY", mapalgo=[Mapalgo.consd])]),
     )
     combos = _combos(sweep, base)  # co.op-add__..., co.op-replace__...
 
@@ -196,9 +186,7 @@ def test_species_selector_matches_by_key_regex_and_entry_position(
     assert list(resolved) == ["co.op-add__MACCITY.map-consd"]
 
 
-def test_suite_parses_baseline_comparisons_list(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_suite_parses_baseline_comparisons_list(tmp_path: Path, cece_config_path: Path) -> None:
     suite_file = tmp_path / "baseline-suite.yaml"
     suite_file.write_text(
         f"name: baseline-suite\nconfig_path: {cece_config_path}\ntimeout_s: 5\n"
@@ -224,9 +212,7 @@ def test_suite_parses_baseline_comparisons_list(
 def _species_combos(cece_config_path: Path) -> list[Combo]:
     base = CeceConfig.from_yaml(cece_config_path)
     sweep = CeceSweep(
-        species={
-            "co": [SpeciesEntrySweep(operation=[Operation.add, Operation.replace])]
-        }
+        species={"co": [SpeciesEntrySweep(operation=[Operation.add, Operation.replace])]}
     )
     return _combos(sweep, base)
 
@@ -239,7 +225,5 @@ def test_empty_species_entry_selector_matches_any_entry(cece_config_path: Path) 
 
 def test_species_selector_key_must_match_the_species(cece_config_path: Path) -> None:
     combos = _species_combos(cece_config_path)
-    selector = CeceSweepSelector(
-        species={"nox": [SpeciesEntrySweepSelector(operation="add")]}
-    )
+    selector = CeceSweepSelector(species={"nox": [SpeciesEntrySweepSelector(operation="add")]})
     assert not any(_APP.selector_matches(selector, combo) for combo in combos)

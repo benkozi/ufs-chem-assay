@@ -39,29 +39,19 @@ def parse_args() -> argparse.Namespace:
         default=_env("VERSION"),
         help="Version produced by the production run.",
     )
-    parser.add_argument(
-        "--tag", default=_env("TAG"), help="Tag produced by the production run."
-    )
-    parser.add_argument(
-        "--released", nargs="?", const="true", default=_env("RELEASED", "false")
-    )
+    parser.add_argument("--tag", default=_env("TAG"), help="Tag produced by the production run.")
+    parser.add_argument("--released", nargs="?", const="true", default=_env("RELEASED", "false"))
     parser.add_argument(
         "--version-merge", default=_env("VERSION_MERGE"), help="Merge-preview version."
     )
-    parser.add_argument(
-        "--tag-merge", default=_env("TAG_MERGE"), help="Merge-preview tag."
-    )
-    parser.add_argument(
-        "--released-merge", nargs="?", const="true", default=_env("RELEASED_MERGE")
-    )
+    parser.add_argument("--tag-merge", default=_env("TAG_MERGE"), help="Merge-preview tag.")
+    parser.add_argument("--released-merge", nargs="?", const="true", default=_env("RELEASED_MERGE"))
     parser.add_argument(
         "--version-squash",
         default=_env("VERSION_SQUASH"),
         help="Squash-preview version.",
     )
-    parser.add_argument(
-        "--tag-squash", default=_env("TAG_SQUASH"), help="Squash-preview tag."
-    )
+    parser.add_argument("--tag-squash", default=_env("TAG_SQUASH"), help="Squash-preview tag.")
     parser.add_argument(
         "--released-squash", nargs="?", const="true", default=_env("RELEASED_SQUASH")
     )
@@ -75,9 +65,7 @@ def parse_args() -> argparse.Namespace:
         default=_env("DIFF_SQUASH_FILE"),
         help="Projected diff, squash strategy.",
     )
-    parser.add_argument(
-        "--dry-run", nargs="?", const="true", default=_env("DRY_RUN", "false")
-    )
+    parser.add_argument("--dry-run", nargs="?", const="true", default=_env("DRY_RUN", "false"))
     parser.add_argument(
         "--current-version",
         default=_env("CURRENT_VERSION"),
@@ -181,9 +169,7 @@ def describe_actions(
     )
     lines = [header]
     if not released:
-        lines.append(
-            "- No release will be triggered based on conventional commit rules."
-        )
+        lines.append("- No release will be triggered based on conventional commit rules.")
         return lines
     kind = "prerelease" if prerelease else "release"
     lines.append(f"- Git tag `{tag}` will be created ({kind} `{version}`).")
@@ -228,9 +214,7 @@ def generate_report(
     is_dual = dry_run and bool(version_squash or tag_squash or released_squash)
     lines = ["### Semantic Release Plan"]
     if dry_run:
-        lines.append(
-            "**Mode**: Preview (dry run) - no tags or releases created in this run.\n"
-        )
+        lines.append("**Mode**: Preview (dry run) - no tags or releases created in this run.\n")
     else:
         lines.append("**Mode**: Production execution\n")
 
@@ -253,9 +237,7 @@ def generate_report(
         lines.extend(f"| {p} | `{vm}` | `{vs}` |" for p, vm, vs in rows)
         lines.append("")
         lines.extend(
-            describe_actions(
-                "Merge Commit", released_merge, version_merge, tag_merge, pre_merge
-            )
+            describe_actions("Merge Commit", released_merge, version_merge, tag_merge, pre_merge)
         )
         lines.append("")
         lines.extend(
@@ -295,9 +277,7 @@ def generate_report(
             "bump may already be on the branch."
         )
     else:
-        lines.extend(
-            describe_actions("", eff_released, eff_version, eff_tag, prerelease)
-        )
+        lines.extend(describe_actions("", eff_released, eff_version, eff_tag, prerelease))
     diff_text = diff_merge or get_git_diff()
     if dry_run and diff_text:
         lines.extend(_diff_block("", diff_text))
@@ -327,12 +307,8 @@ def main() -> int:
         target, released or released_merge, dry_run
     )
 
-    primary_version = (
-        version if not dry_run else (version_merge or version_squash or version)
-    )
-    primary_released = (
-        released if not dry_run else (released_merge or released_squash or released)
-    )
+    primary_version = version if not dry_run else (version_merge or version_squash or version)
+    primary_released = released if not dry_run else (released_merge or released_squash or released)
     primary_tag = tag if not dry_run else (tag_merge or tag_squash or tag)
     prerelease = is_prerelease(primary_version, target)
 

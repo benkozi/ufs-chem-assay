@@ -69,14 +69,10 @@ class StubApplication(Application):
     ) -> list[tuple[Dimension, tuple[StrEnum, ...]]]:
         raise NotImplementedError
 
-    def build_config(
-        self, combo: Combo, output_directory: str, config_path: Path
-    ) -> DriverConfig:
+    def build_config(self, combo: Combo, output_directory: str, config_path: Path) -> DriverConfig:
         raise NotImplementedError
 
-    def effective_parameters(
-        self, combo: Combo, config: DriverConfig
-    ) -> list[ParameterRow]:
+    def effective_parameters(self, combo: Combo, config: DriverConfig) -> list[ParameterRow]:
         raise NotImplementedError
 
     def expected_output_count(self, config: DriverConfig) -> int:

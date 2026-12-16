@@ -104,9 +104,7 @@ def _messages(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 
 def test_stage_summary_labels() -> None:
-    mod_tc = _node(
-        "00-modulefiles-oneapi", NodeRole.MODULEFILES, Stage.SOURCE, application=None
-    )
+    mod_tc = _node("00-modulefiles-oneapi", NodeRole.MODULEFILES, Stage.SOURCE, application=None)
     mod_none = _node(
         "00-modulefiles",
         NodeRole.MODULEFILES,
@@ -124,18 +122,12 @@ def test_stage_summary_labels() -> None:
     build = _node("02-build-cece-oneapi", NodeRole.BUILD, Stage.BUILD)
     assert StageSummary(node=mod_tc, issues=[]).label == "modulefiles oneapi"
     assert StageSummary(node=mod_none, issues=[]).label == "modulefiles"
-    assert (
-        StageSummary(node=finish, issues=[]).label
-        == "build-finish catchem/oneapi/compute"
-    )
+    assert StageSummary(node=finish, issues=[]).label == "build-finish catchem/oneapi/compute"
     assert StageSummary(node=build, issues=[]).label == "build cece/oneapi"
 
 
 def test_outcome_text_for_all_states() -> None:
-    assert (
-        outcome_text(_node("n", NodeRole.BUILD, Stage.BUILD, state=NodeState.PASSED))
-        == "passed"
-    )
+    assert outcome_text(_node("n", NodeRole.BUILD, Stage.BUILD, state=NodeState.PASSED)) == "passed"
     assert (
         outcome_text(
             _node(
@@ -161,11 +153,7 @@ def test_outcome_text_for_all_states() -> None:
         == "running"
     )
     assert (
-        outcome_text(
-            _node(
-                "n", NodeRole.BUILD, Stage.BUILD, state=NodeState.FAILED, exit_status=2
-            )
-        )
+        outcome_text(_node("n", NodeRole.BUILD, Stage.BUILD, state=NodeState.FAILED, exit_status=2))
         == "failed (exit 2)"
     )
     assert (
@@ -261,9 +249,7 @@ def test_summarize_stage_handles_every_node_state(tmp_path: Path) -> None:
         started_at=_T0,
         finished_at=None,
     )
-    nodes = {
-        n.id: n for n in (passed, failed, blocked, blocked_orphan, pending, running)
-    }
+    nodes = {n.id: n for n in (passed, failed, blocked, blocked_orphan, pending, running)}
 
     s_passed = summarize_stage(passed, nodes)
     assert s_passed.ok
@@ -364,9 +350,7 @@ def test_summarize_tests_missing_ledger_names_blocked_and_upstream_causes(
         toolchain="oneapi",
         lane={NodeRole.MODULEFILES: mod_pending},
     )
-    assert summary_mod.issues[0].detail == (
-        "no test run: 00-modulefiles-oneapi.sh pending"
-    )
+    assert summary_mod.issues[0].detail == ("no test run: 00-modulefiles-oneapi.sh pending")
 
 
 def test_summarize_tests_stale_checks_build_finish_and_respects_dry_run(
@@ -459,9 +443,7 @@ def test_a_test_run_the_latest_test_node_names_is_never_stale(
     ULID's, and failed; the run was flagged stale against its own node."""
     tests_root = tmp_path / "tests" / "cece"
     run = make_test_run(tests_root)
-    apptests.record_local(
-        run, application="cece", toolchain="oneapi", provenance=_PROVENANCE
-    )
+    apptests.record_local(run, application="cece", toolchain="oneapi", provenance=_PROVENANCE)
     (tests_root / "tests.out").write_text("tic: x\ntoc: y\n")
     apptests.evaluate(tests_root, tests_root, exit_status=1)
     minted = ULID.from_str(run.test_run_id).datetime

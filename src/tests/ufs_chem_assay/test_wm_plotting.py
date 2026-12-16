@@ -30,23 +30,17 @@ from transfer.payload import payload_files
 
 @pytest.fixture(autouse=True)
 def no_natural_earth(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "cartopy.feature.NaturalEarthFeature.geometries", lambda _self: iter(())
-    )
+    monkeypatch.setattr("cartopy.feature.NaturalEarthFeature.geometries", lambda _self: iter(()))
 
 
-def _history(
-    path: Path, offset: float = 0.0, *, level_offset_only: bool = True
-) -> None:
+def _history(path: Path, offset: float = 0.0, *, level_offset_only: bool = True) -> None:
     """A write-component file: tracer(time, pfull, grid_yt, grid_xt) with
     2-D lon/lat; `offset` is added to the lowest level (pfull -1) only."""
     values = np.ones((2, 3, 4, 5), dtype="float32")
     values[0, -1] += offset
     if not level_offset_only:
         values += offset
-    lon, lat = np.meshgrid(
-        np.linspace(0, 360, 5, endpoint=False), np.linspace(-80, 80, 4)
-    )
+    lon, lat = np.meshgrid(np.linspace(0, 360, 5, endpoint=False), np.linspace(-80, 80, 4))
     dataset = xr.Dataset(
         {
             "so2": (("time", "pfull", "grid_yt", "grid_xt"), values),
@@ -182,9 +176,7 @@ def test_the_bias_scale_is_symmetric_at_the_difference() -> None:
     assert wm_bias_scale("so2", 0.0, BiasColorScale.linear).vmax == 0.5
 
 
-def test_a_symlog_bias_scale_keeps_the_maximum_and_puts_the_core_decades_below() -> (
-    None
-):
+def test_a_symlog_bias_scale_keeps_the_maximum_and_puts_the_core_decades_below() -> None:
     # A few hotspot cells set the maximum: symlog keeps it exact (never
     # clipped) and shows differences down to max / 10**decades.
     scale = wm_bias_scale("dust4", 1000.0, BiasColorScale.symlog, decades=3)
@@ -204,6 +196,4 @@ def test_wm_plots_never_ride_in_the_payload(tmp_path: Path) -> None:
     (run_dir / "wm-plots" / "t" / "a.png").write_bytes(b"png")
     graph = TaskGraph(run_id="01JRUN1", created_at=datetime.now(UTC), nodes={})
     found = [str(under) for _path, under in payload_files(root, graph, [root])]
-    assert found == [
-        "runs/01JRUN1/tests/ufs-weather-model/01JTESTRUN/wm-artifacts/wm-summary.yaml"
-    ]
+    assert found == ["runs/01JRUN1/tests/ufs-weather-model/01JTESTRUN/wm-artifacts/wm-summary.yaml"]

@@ -96,9 +96,7 @@ def _set_node(
     )
     if replace_graph_run:
         previous = {
-            nid: n
-            for nid, n in {**graph.previous_nodes, **graph.nodes}.items()
-            if nid != node_id
+            nid: n for nid, n in {**graph.previous_nodes, **graph.nodes}.items() if nid != node_id
         }
         graph = TaskGraph(
             run_id=run_id,
@@ -232,9 +230,7 @@ def _payload(root: Path, name: str, *, zipped: bool = False) -> Path:
     return archive
 
 
-def _report(
-    caplog: pytest.LogCaptureFixture, *args: object, expect: int = 0
-) -> list[str]:
+def _report(caplog: pytest.LogCaptureFixture, *args: object, expect: int = 0) -> list[str]:
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert main(["report", *map(str, args)]) == expect
@@ -271,10 +267,7 @@ def test_a_failed_payload_is_reported_where_it_is(
     # The reasons come from the junit report beside the ledger, whose own
     # junit_path is the removed root's.
     assert "      log_check:" in messages
-    assert (
-        "        | log_check: value 1639284 exceeds 1200000: below 1200000 run:"
-        in messages
-    )
+    assert "        | log_check: value 1639284 exceeds 1200000: below 1200000 run:" in messages
     assert "    .out tail (15):" in messages
     # Where to look next is in the payload, under the name it was given: a
     # zip is read in a scratch directory that no longer exists.
@@ -325,9 +318,7 @@ def test_capture_pulls_lines_out_of_a_payloads_junit_reports(
     # are still in its junit reports. With the ledger's own patterns too.
     root = _root(tmp_path, mocker, "a", _MEASURING, failed=False, capture=["28 check"])
     payload = _payload(root, "p", zipped=True)
-    assert not any(
-        "captured (" in m for m in _report(caplog, f"--transfer={payload}", "--tail=0")
-    )
+    assert not any("captured (" in m for m in _report(caplog, f"--transfer={payload}", "--tail=0"))
     messages = _report(caplog, f"--transfer={payload}")
     assert "  captured (1):" in messages
     messages = _report(
@@ -336,10 +327,7 @@ def test_capture_pulls_lines_out_of_a_payloads_junit_reports(
     start = messages.index("  captured (2):")
     assert messages[start + 1 : start + 3] == [
         "    log_c48: -- log_check: 28 check(s) passed",
-        (
-            "    log_realistic: -- log_check: below 2000000: largest value 961832 in 6 "
-            "match(es)"
-        ),
+        ("    log_realistic: -- log_check: below 2000000: largest value 961832 in 6 match(es)"),
     ]
 
 
@@ -347,9 +335,7 @@ def test_capture_works_on_a_root_too(
     tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
     root = _root(tmp_path, mocker, "a", _MEASURING, failed=False)
-    messages = _report(
-        caplog, f"--root-dir={root}", "--only=tests", "--capture=largest value 8"
-    )
+    messages = _report(caplog, f"--root-dir={root}", "--only=tests", "--capture=largest value 8")
     assert "  captured (1):" in messages
     assert not any(m.startswith("  ran: ") for m in messages)  # the checkout is here
     assert "is not a regular expression" in "\n".join(
@@ -417,8 +403,7 @@ def test_a_payload_with_sessions_says_where_they_are(
         f"report ({payload}/report.txt)"
     ) in messages
     assert (
-        messages[-1]
-        == "report: no issue in 0 session(s) and 1 test run(s) and 2 stage(s); exit 0"
+        messages[-1] == "report: no issue in 0 session(s) and 1 test run(s) and 2 stage(s); exit 0"
     )
 
 
@@ -498,10 +483,7 @@ def test_against_says_what_changed_since_the_earlier_payload(
         "  cece ref: feature/x -> develop",
         "  cece tests.ntasks: 2 -> 4",
         "  cece tests.minutes: 3 -> 5",
-        (
-            "  tests cece: 3 passed / 1 failed / 1 skipped -> 5 passed / 0 failed / "
-            "0 skipped"
-        ),
+        ("  tests cece: 3 passed / 1 failed / 1 skipped -> 5 passed / 0 failed / 0 skipped"),
         "    commit: 36da92e -> 93af18e",
         "    harness: abc123 -> 323b3b4-dirty",
         (
@@ -546,10 +528,7 @@ def test_against_compares_captured_lines_read_with_the_newer_runs_patterns(
     )
     head = [
         "  refs and test job sizes: unchanged",
-        (
-            "  tests cece: 2 passed / 0 failed / 0 skipped -> 2 passed / 0 failed / "
-            "0 skipped"
-        ),
+        ("  tests cece: 2 passed / 0 failed / 0 skipped -> 2 passed / 0 failed / 0 skipped"),
     ]
     high = "-- log_check: below 2000000: largest value 1639284 in 6 match(es)"
     low = "-- log_check: below 2000000: largest value 839160 in 6 match(es)"
@@ -571,9 +550,7 @@ def test_against_compares_captured_lines_read_with_the_newer_runs_patterns(
         "    no change in commits, arguments, results or durations",
     ]
     # --capture reaches both payloads of the comparison.
-    messages = _report(
-        caplog, f"--transfer={old}", f"--against={new}", "--capture=value 1?[68]3"
-    )
+    messages = _report(caplog, f"--transfer={old}", f"--against={new}", "--capture=value 1?[68]3")
     start = messages.index(f"changes since {new}:")
     assert messages[start + 1 :] == [*head, f"    captured log_c48: {low} -> {high}"]
 
@@ -590,10 +567,7 @@ def test_against_says_when_there_is_nothing_to_compare(
     start = messages.index(f"changes since {same}:")
     assert messages[start + 1 :] == [
         "  refs and test job sizes: unchanged",
-        (
-            "  tests cece: 2 passed / 0 failed / 1 skipped -> 2 passed / 0 failed / "
-            "1 skipped"
-        ),
+        ("  tests cece: 2 passed / 0 failed / 1 skipped -> 2 passed / 0 failed / 1 skipped"),
         "    the same run in both transfers: nothing to compare",
     ]
     # A tests root only one of the two has; and an earlier payload whose own
@@ -643,17 +617,12 @@ def test_against_compares_a_test_run_the_earlier_payload_carried_over(
     old = _payload(old_root, "old-payload")
     assert _graph(old).run_id == "01JRUN2"
     assert (old / "runs/01JRUN1/tests/cece/01JOLD/tests.yaml").is_file()
-    new = _payload(
-        _root(tmp_path, mocker, "new", _PASSING, failed=False), "new-payload"
-    )
+    new = _payload(_root(tmp_path, mocker, "new", _PASSING, failed=False), "new-payload")
     messages = _report(caplog, f"--transfer={new}", f"--against={old}", "--tail=1")
     start = messages.index(f"changes since {old}:")
     assert messages[start + 1 :] == [
         "  refs and test job sizes: unchanged",
-        (
-            "  tests cece: 2 passed / 0 failed / 1 skipped -> 2 passed / 0 failed / "
-            "1 skipped"
-        ),
+        ("  tests cece: 2 passed / 0 failed / 1 skipped -> 2 passed / 0 failed / 1 skipped"),
         "    no change in commits, arguments, results or durations",
     ]
 
@@ -683,9 +652,7 @@ def test_payloads_that_lack_things_are_still_read_and_compared(
         ),
     )
     old = _payload(old_root, "old-payload")
-    new = _payload(
-        _root(tmp_path, mocker, "new", _PASSING, failed=False), "new-payload"
-    )
+    new = _payload(_root(tmp_path, mocker, "new", _PASSING, failed=False), "new-payload")
     # The newer payload: a task graph with only its test node (nothing says
     # which other stages ran), a run twice as long with twice the memory (its
     # own row, in its directory), and a second lane whose ledger cannot be
@@ -703,9 +670,7 @@ def test_payloads_that_lack_things_are_still_read_and_compared(
     run_dir = lane_test_run_dir(new, _graph(new), None, "cece", None)
     assert run_dir is not None
     rows = run_dir / CONVENTIONS.test_run_benchmark
-    rows.write_text(
-        rows.read_text().replace(",60.0,", ",120.0,").replace(",1000,", ",2000,")
-    )
+    rows.write_text(rows.read_text().replace(",60.0,", ",120.0,").replace(",1000,", ",2000,"))
     _lane_copy(new, "broken", "01JTESTRUNBROKEN").write_text("jobs: []\n")
     messages = _report(caplog, f"--transfer={new}", f"--against={old}", expect=1)
     assert any(m.startswith("tests broken  not evaluated") for m in messages)
@@ -722,9 +687,7 @@ def test_payloads_that_lack_things_are_still_read_and_compared(
         "    wall time: 60 s -> 120 s (+100%)",
         "    job peak memory: 1000 KB -> 2000 KB (+100%)",
     ]
-    assert messages[start + 9] == (
-        "    3 test(s) added: CeceCore.Init, CeceIo.Write, CeceMpi.Four"
-    )
+    assert messages[start + 9] == ("    3 test(s) added: CeceCore.Init, CeceIo.Write, CeceMpi.Four")
     # The unreadable root is in neither comparison.
     assert not any("broken" in m for m in messages[start:])
 
@@ -738,9 +701,7 @@ def test_payloads_that_lack_things_are_still_read_and_compared(
         "p/a/../../../x",
     ],
 )
-def test_a_payload_with_a_member_outside_it_is_refused(
-    tmp_path: Path, member: str
-) -> None:
+def test_a_payload_with_a_member_outside_it_is_refused(tmp_path: Path, member: str) -> None:
     archive = tmp_path / "p.zip"
     with zipfile.ZipFile(archive, "w") as zf:
         zf.writestr("p/report.txt", "ok")

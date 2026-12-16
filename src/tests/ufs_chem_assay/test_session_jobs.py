@@ -127,9 +127,7 @@ def slurm_env(tmp_path: Path) -> dict[str, str]:
     return env
 
 
-def _pytest(
-    tmp_path: Path, env: dict[str, str], *args: str
-) -> subprocess.CompletedProcess[str]:
+def _pytest(tmp_path: Path, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             sys.executable,
@@ -357,10 +355,7 @@ def test_deferred_actions_and_the_resume_usage_errors(
         assert needle in result.stderr, (args, result.stderr)
     # A dry-run root has run.yaml but no ledger.
     assert (
-        _pytest(
-            tmp_path, slurm_env, "--dry-run", "--combo-output-root=combo_runs"
-        ).returncode
-        == 0
+        _pytest(tmp_path, slurm_env, "--dry-run", "--combo-output-root=combo_runs").returncode == 0
     )
     result = _pytest(tmp_path, slurm_env, "--resume", "--combo-output-root=combo_runs")
     assert result.returncode == 4

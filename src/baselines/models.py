@@ -97,14 +97,10 @@ class BaselineManifest(StrictModel):
     application_commit: str = Field(
         description="HEAD commit of the application checkout the run was built from"
     )
-    suite: str = Field(
-        description="Unique name of the suite the combination belongs to"
-    )
+    suite: str = Field(description="Unique name of the suite the combination belongs to")
     combo: str = Field(description="Canonical combination name")
     run_id: str = Field(description="Session ULID of the run that produced it")
-    harness_version: str = Field(
-        description="Harness package version that produced the run"
-    )
+    harness_version: str = Field(description="Harness package version that produced the run")
     harness_commit: str | None = Field(
         description="Harness checkout HEAD (-dirty when edited); null outside a checkout"
     )
@@ -130,8 +126,7 @@ class BaselineManifest(StrictModel):
     )
     files: list[BaselineFile] = Field(
         description=(
-            "Every file under the combination directory (this manifest excepted), "
-            "sorted by path"
+            "Every file under the combination directory (this manifest excepted), sorted by path"
         )
     )
 
@@ -161,9 +156,7 @@ class PublishRecord(StrictModel):
     suite_path: Path = Field(description="The suite file the entry lives in")
     combo: str = Field(description="Canonical combination name the entry selects")
     ulid: str = Field(description="The new baseline's ULID (the run's combo_id)")
-    previous_ulid: str = Field(
-        description="The ULID the entry pins before this publish"
-    )
+    previous_ulid: str = Field(description="The ULID the entry pins before this publish")
     source_dir: Path = Field(description="The combination's output directory")
     store: str = Field(description="The s3://bucket/prefix or directory published to")
     action: Action = Field(
@@ -173,9 +166,7 @@ class PublishRecord(StrictModel):
             "already published, or nothing to compare; failed: see detail"
         )
     )
-    detail: str = Field(
-        description="Why: the gate's verdict, the probe's finding, the error"
-    )
+    detail: str = Field(description="Why: the gate's verdict, the probe's finding, the error")
     suite_updated: bool = Field(description="Whether the suite file was rewritten")
 
     @property

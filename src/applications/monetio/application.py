@@ -68,14 +68,10 @@ class MonetioApplication(Application):
         assert isinstance(sweep, suite.MonetioSweep), type(sweep)
         return combos.dimensions(sweep, _config(base_config), target=self.name)
 
-    def build_config(
-        self, combo: Combo, output_directory: str, config_path: Path
-    ) -> MonetioConfig:
+    def build_config(self, combo: Combo, output_directory: str, config_path: Path) -> MonetioConfig:
         return combos.build_config(combo, output_directory, config_path)
 
-    def effective_parameters(
-        self, combo: Combo, config: DriverConfig
-    ) -> list[ParameterRow]:
+    def effective_parameters(self, combo: Combo, config: DriverConfig) -> list[ParameterRow]:
         return combos.effective_parameters(combo, _config(config), target=self.name)
 
     def expected_output_count(self, config: DriverConfig) -> int:

@@ -122,23 +122,15 @@ class SlurmAccounting(StrictModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     job_id: str = Field(description="The Slurm job id")
-    submit: datetime | None = Field(
-        description="Submit time (the cluster's local clock)"
-    )
-    start: datetime | None = Field(
-        description="Start time; None when the job never started"
-    )
+    submit: datetime | None = Field(description="Submit time (the cluster's local clock)")
+    start: datetime | None = Field(description="Start time; None when the job never started")
     end: datetime | None = Field(description="End time; None when unknown")
     elapsed_s: float | None = Field(description="Elapsed, in seconds")
-    queue_s: float | None = Field(
-        description="Start - Submit, in seconds; None without both"
-    )
+    queue_s: float | None = Field(description="Start - Submit, in seconds; None without both")
     max_rss_kb: int | None = Field(
         description="The largest MaxRSS over the job's steps, in KiB; None when none reported"
     )
-    state: str | None = Field(
-        description="State as printed (COMPLETED, TIMEOUT, CANCELLED by …)"
-    )
+    state: str | None = Field(description="State as printed (COMPLETED, TIMEOUT, CANCELLED by …)")
     exit_code: int | None = Field(description="The first number of ExitCode (N:M)")
 
     @property
@@ -207,9 +199,7 @@ def parse_sacct(output: str, job_id: str) -> SlurmAccounting | None:
     )
 
 
-def slurm_accounting(
-    job_id: str, clusters: str | None = None
-) -> SlurmAccounting | None:
+def slurm_accounting(job_id: str, clusters: str | None = None) -> SlurmAccounting | None:
     """Ask `sacct` for a finished job, retrying once after a short pause
     (accounting can trail completion by seconds) — on the job's own
     cluster (`-M`) when it was submitted to a named one. None, logged once,
@@ -267,12 +257,8 @@ def parse_tic_toc(out_text: str) -> float | None:
     if tic is None or toc is None:
         return None
     try:
-        start = datetime.strptime(tic.group(1), CONVENTIONS.clock_format).replace(
-            tzinfo=UTC
-        )
-        end = datetime.strptime(toc.group(1), CONVENTIONS.clock_format).replace(
-            tzinfo=UTC
-        )
+        start = datetime.strptime(tic.group(1), CONVENTIONS.clock_format).replace(tzinfo=UTC)
+        end = datetime.strptime(toc.group(1), CONVENTIONS.clock_format).replace(tzinfo=UTC)
     except ValueError:
         return None
     return (end - start).total_seconds()
@@ -285,9 +271,7 @@ class BenchmarkRow(StrictModel):
     """One executed combination of one run — identity, provenance, launch,
     timings, memory, outcome, baseline links. The CSV columns, in this order."""
 
-    recorded_at: datetime = Field(
-        description="When the session wrote the row (UTC, aware)"
-    )
+    recorded_at: datetime = Field(description="When the session wrote the row (UTC, aware)")
     run_id: str = Field(description="Session ULID (the output root)")
     application: str = Field(description="Registry name of the application")
     suite: str = Field(description="Unique suite name")
@@ -317,12 +301,8 @@ class BenchmarkRow(StrictModel):
     modulefile: str | None = Field(
         description="Modulefile the driver jobs loaded; null outside slurm"
     )
-    sbatch_args: str | None = Field(
-        description="run.yaml's launch.sbatch_args; null outside slurm"
-    )
-    srun_args: str | None = Field(
-        description="run.yaml's launch.srun_args; null outside slurm"
-    )
+    sbatch_args: str | None = Field(description="run.yaml's launch.sbatch_args; null outside slurm")
+    srun_args: str | None = Field(description="run.yaml's launch.srun_args; null outside slurm")
     job_env: str | None = Field(
         description="run.yaml's launch.job_env as NAME=VALUE pairs, space-joined (the ASSAY_JOB_ENV spelling); null outside slurm"
     )
@@ -341,22 +321,14 @@ class BenchmarkRow(StrictModel):
     wall_s: float | None = Field(
         description="toc - tic from the .out; null without toc (killed) or without the lines"
     )
-    queue_s: float | None = Field(
-        description="Slurm Start - Submit; null without accounting"
-    )
-    elapsed_s: float | None = Field(
-        description="Slurm Elapsed; null without accounting"
-    )
+    queue_s: float | None = Field(description="Slurm Start - Submit; null without accounting")
+    elapsed_s: float | None = Field(description="Slurm Elapsed; null without accounting")
     max_rss_kb: int | None = Field(
         description="Slurm MaxRSS over the job's steps, KiB; null without accounting"
     )
     slurm_job_id: str | None = Field(description="The Slurm job id; null outside slurm")
-    slurm_state: str | None = Field(
-        description="Slurm State as printed; null without accounting"
-    )
-    nc_files: int = Field(
-        description="NetCDF files in the combination directory (top level)"
-    )
+    slurm_state: str | None = Field(description="Slurm State as printed; null without accounting")
+    nc_files: int = Field(description="NetCDF files in the combination directory (top level)")
     output_bytes: int = Field(description="Their total size in bytes")
     baseline_ulid: str | None = Field(
         description="The ULID the suite entry pinned and the run compared against; null without an entry or for the placeholder"
@@ -411,36 +383,22 @@ class TestBenchmarkRow(StrictModel):
         description="Harness checkout HEAD (-dirty when edited); null outside a checkout"
     )
     slurm_job_id: str | None = Field(description="The Slurm job id; null outside slurm")
-    slurm_state: str | None = Field(
-        description="Slurm State as printed; null without accounting"
-    )
+    slurm_state: str | None = Field(description="Slurm State as printed; null without accounting")
     exit_code: int = Field(
         description="The run's verdict: the test command's exit status (0: all passed)"
     )
     wall_s: float | None = Field(
         description="toc - tic around the test command; null without both lines"
     )
-    queue_s: float | None = Field(
-        description="Slurm Start - Submit; null without accounting"
-    )
-    elapsed_s: float | None = Field(
-        description="Slurm Elapsed; null without accounting"
-    )
+    queue_s: float | None = Field(description="Slurm Start - Submit; null without accounting")
+    elapsed_s: float | None = Field(description="Slurm Elapsed; null without accounting")
     max_rss_kb: int | None = Field(
         description="Slurm MaxRSS over the job's steps, KiB; null without accounting"
     )
-    tests_total: int | None = Field(
-        description="Tests in the junit report; null without a report"
-    )
-    tests_passed: int | None = Field(
-        description="Tests that passed; null without a report"
-    )
-    tests_failed: int | None = Field(
-        description="Tests that failed; null without a report"
-    )
-    tests_skipped: int | None = Field(
-        description="Tests skipped or not run; null without a report"
-    )
+    tests_total: int | None = Field(description="Tests in the junit report; null without a report")
+    tests_passed: int | None = Field(description="Tests that passed; null without a report")
+    tests_failed: int | None = Field(description="Tests that failed; null without a report")
+    tests_skipped: int | None = Field(description="Tests skipped or not run; null without a report")
     ctest_s: float | None = Field(
         description="The tests' own durations, summed (the junit's); null without a report"
     )
@@ -467,9 +425,7 @@ def _cells(row: StrictModel) -> list[str]:
     return ["" if dumped[name] is None else str(dumped[name]) for name in dumped]
 
 
-def _write_csv(
-    model: type[StrictModel], rows: Sequence[StrictModel], path: Path
-) -> None:
+def _write_csv(model: type[StrictModel], rows: Sequence[StrictModel], path: Path) -> None:
     with open(path, "w", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(list(model.model_fields))
@@ -583,9 +539,8 @@ def _append_locked(
         )
         return AppendResult(appended=len(rows), skipped=offered - len(rows))
     header = _header(repo_csv)
-    if (
-        model.__name__ in BENCHMARK_CONVENTIONS.migrated_on_append
-        and header in _older_headers(model)
+    if model.__name__ in BENCHMARK_CONVENTIONS.migrated_on_append and header in _older_headers(
+        model
     ):
         rows_before = _read_csv(model, repo_csv, legacy=True)
         _write_csv(model, rows_before, repo_csv)
@@ -651,9 +606,7 @@ def append_benchmarks(repo_csv: Path, rows: Sequence[BenchmarkRow]) -> AppendRes
     return _append(BenchmarkRow, lambda row: (row.run_id, row.combo_id), repo_csv, rows)
 
 
-def append_test_benchmarks(
-    csv_path: Path, rows: Sequence[TestBenchmarkRow]
-) -> AppendResult:
+def append_test_benchmarks(csv_path: Path, rows: Sequence[TestBenchmarkRow]) -> AppendResult:
     """Grow a test-benchmarks file — a tests root's (one row per evaluated
     run) or the committed per-application one — by the rows whose run_id is
     not there yet; the same append-only, reload-and-restore discipline as
@@ -678,9 +631,7 @@ def _driver_result(
     return "failed"
 
 
-def _exit_code(
-    error: Exception | None, accounting: SlurmAccounting | None
-) -> int | None:
+def _exit_code(error: Exception | None, accounting: SlurmAccounting | None) -> int | None:
     if accounting is not None and accounting.exit_code is not None:
         return accounting.exit_code
     if isinstance(error, subprocess.CalledProcessError):
@@ -733,13 +684,9 @@ def collect_row(
         modulefile=run.modulefile,
         sbatch_args=launch.sbatch_args if launch else None,
         srun_args=launch.srun_args if launch else None,
-        job_env=" ".join(f"{k}={v}" for k, v in launch.job_env.items())
-        if launch
-        else None,
+        job_env=" ".join(f"{k}={v}" for k, v in launch.job_env.items()) if launch else None,
         timeout_s=timeout_s,
-        driver_result=_driver_result(
-            error, test_results.get("test_driver_execution"), accounting
-        ),
+        driver_result=_driver_result(error, test_results.get("test_driver_execution"), accounting),
         exit_code=_exit_code(error, accounting),
         duration_s=duration_s,
         wall_s=parse_tic_toc(out_text),

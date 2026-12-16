@@ -80,10 +80,7 @@ class TestCheckPermissions:
             "run_gh_api",
             return_value=(0, '{"repositories": [{"full_name": "x/y"}]}'),
         )
-        assert (
-            verify.check_permissions(self.REPO, "sha", "1", ["develop"], "123", "app")
-            == 1
-        )
+        assert verify.check_permissions(self.REPO, "sha", "1", ["develop"], "123", "app") == 1
         assert "not installed" in capsys.readouterr().out
 
     def test_ref_creation_failure(
@@ -94,10 +91,7 @@ class TestCheckPermissions:
             (1, "forbidden"),
         ]
         mocker.patch.object(verify, "run_gh_api", side_effect=responses)
-        assert (
-            verify.check_permissions(self.REPO, "sha", "1", ["develop"], "123", "app")
-            == 1
-        )
+        assert verify.check_permissions(self.REPO, "sha", "1", ["develop"], "123", "app") == 1
         assert "Contents: Read and write" in capsys.readouterr().out
 
     def test_success_cleans_up_probe_ref_and_warns_on_missing_bypass(
@@ -115,14 +109,8 @@ class TestCheckPermissions:
             (0, ruleset),  # ruleset detail
         ]
         api = mocker.patch.object(verify, "run_gh_api", side_effect=responses)
-        assert (
-            verify.check_permissions(self.REPO, "sha", "42", ["develop"], "123", "app")
-            == 0
-        )
-        calls = [
-            c.args + tuple(c.kwargs.get(k) for k in ("method",))
-            for c in api.call_args_list
-        ]
+        assert verify.check_permissions(self.REPO, "sha", "42", ["develop"], "123", "app") == 0
+        calls = [c.args + tuple(c.kwargs.get(k) for k in ("method",)) for c in api.call_args_list]
         assert any("ci-perm-check-42" in str(c) and "DELETE" in str(c) for c in calls)
         assert "::warning::" in capsys.readouterr().out
 
@@ -141,10 +129,7 @@ class TestCheckPermissions:
             (0, ruleset),
         ]
         mocker.patch.object(verify, "run_gh_api", side_effect=responses)
-        assert (
-            verify.check_permissions(self.REPO, "sha", "42", ["develop"], "123", "app")
-            == 0
-        )
+        assert verify.check_permissions(self.REPO, "sha", "42", ["develop"], "123", "app") == 0
         assert "::warning::" not in capsys.readouterr().out
 
 
@@ -159,9 +144,7 @@ class TestReportHelpers:
 
     def test_extract_version_from_toml(self) -> None:
         assert (
-            report_release.extract_version_from_toml(
-                '[project]\nname = "x"\nversion = "v0.1.0"\n'
-            )
+            report_release.extract_version_from_toml('[project]\nname = "x"\nversion = "v0.1.0"\n')
             == "0.1.0"
         )
         assert report_release.extract_version_from_toml("[project]\n") == ""
@@ -278,9 +261,7 @@ def pr_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 class TestPrepareReleasePreview:
-    def test_merge_strategy_puts_target_branch_on_merge_ref(
-        self, pr_repo: Path
-    ) -> None:
+    def test_merge_strategy_puts_target_branch_on_merge_ref(self, pr_repo: Path) -> None:
         merge_sha = _git(pr_repo, "rev-parse", "HEAD")
         prepare_release_preview.prepare_preview("develop", "", "merge")
         assert _git(pr_repo, "rev-parse", "--abbrev-ref", "HEAD") == "develop"
@@ -289,14 +270,10 @@ class TestPrepareReleasePreview:
 
     def test_squash_strategy_synthesizes_one_titled_commit(self, pr_repo: Path) -> None:
         prepare_release_preview.prepare_preview("develop", "", "merge")
-        prepare_release_preview.prepare_preview(
-            "develop", "feat!: the squash", "squash"
-        )
+        prepare_release_preview.prepare_preview("develop", "feat!: the squash", "squash")
         assert _git(pr_repo, "rev-parse", "--abbrev-ref", "HEAD") == "develop"
         assert _git(pr_repo, "log", "-1", "--pretty=%s") == "feat!: the squash"
-        assert _git(pr_repo, "rev-parse", "HEAD~1") == _git(
-            pr_repo, "rev-parse", "origin/develop"
-        )
+        assert _git(pr_repo, "rev-parse", "HEAD~1") == _git(pr_repo, "rev-parse", "origin/develop")
         assert (pr_repo / "feature.txt").exists()
 
     @pytest.mark.usefixtures("pr_repo")
@@ -310,9 +287,7 @@ class TestDetermineCurrentVersion:
     def test_from_tag_on_target(self) -> None:
         prepare_release_preview.prepare_preview("develop", "", "merge")
         assert (
-            report_release.determine_current_version(
-                "develop", released=False, dry_run=True
-            )
+            report_release.determine_current_version("develop", released=False, dry_run=True)
             == "0.1.0-rc.1"
         )
 

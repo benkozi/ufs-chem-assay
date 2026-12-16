@@ -22,9 +22,7 @@ def selected_stages(
     return [stage for stage in Stage if stage in requested]
 
 
-def selected_sessions(
-    config: RunConfig, requested: list[str] | None
-) -> list[ResolvedSession]:
+def selected_sessions(config: RunConfig, requested: list[str] | None) -> list[ResolvedSession]:
     """The configured sessions, in the config's order, narrowed to the
     requested names; naming an unconfigured session is an error, as is
     naming any on a config without sessions:."""
@@ -39,15 +37,12 @@ def selected_sessions(
     unknown = sorted(set(requested) - set(config.sessions))
     if unknown:
         raise ValueError(
-            f"--session {unknown} not in the run config's sessions "
-            f"({list(config.sessions)})"
+            f"--session {unknown} not in the run config's sessions ({list(config.sessions)})"
         )
     return [session for session in sessions if session.name in requested]
 
 
-def toolchain_configs(
-    config: RunConfig, requested: list[str] | None
-) -> list[RunConfig]:
+def toolchain_configs(config: RunConfig, requested: list[str] | None) -> list[RunConfig]:
     """The config as each selected toolchain builds it, in the config's
     order. Without a toolchains: map: the config itself (naming a toolchain
     is then an error). With one: the requested names ('all' selects every
@@ -57,9 +52,7 @@ def toolchain_configs(
     names = list(config.toolchains)
     if not names:
         if requested:
-            raise ValueError(
-                f"--toolchain {requested}: the run config has no toolchains: map"
-            )
+            raise ValueError(f"--toolchain {requested}: the run config has no toolchains: map")
         return [config]
     if requested is None:
         if config.selected_toolchains:
@@ -74,14 +67,10 @@ def toolchain_configs(
     else:
         tokens = [token for item in requested for token in item.split()]
         if not tokens:
-            raise ValueError(
-                "--toolchain requires at least one toolchain name or 'all'"
-            )
+            raise ValueError("--toolchain requires at least one toolchain name or 'all'")
         unknown = sorted(set(tokens) - {"all"} - set(names))
         if unknown:
-            raise ValueError(
-                f"--toolchain {unknown} not in the run config's toolchains ({names})"
-            )
+            raise ValueError(f"--toolchain {unknown} not in the run config's toolchains ({names})")
         chosen = names if "all" in tokens else tokens
     return [config.for_toolchain(name) for name in names if name in chosen]
 
@@ -137,10 +126,7 @@ def check_builds(
     if not tokens:
         raise ValueError("--build requires at least one build name or 'all'")
     known = {
-        name
-        for app in applications
-        for name in config.build_names(app.name)
-        if name is not None
+        name for app in applications for name in config.build_names(app.name) if name is not None
     }
     unknown = sorted(set(tokens) - {"all"} - known)
     if unknown:
@@ -151,9 +137,7 @@ def check_builds(
     return [] if "all" in tokens else [n for n in tokens if n in known]
 
 
-def one_build_config(
-    config: RunConfig, app: Application, requested: str | None
-) -> RunConfig:
+def one_build_config(config: RunConfig, app: Application, requested: str | None) -> RunConfig:
     """The config as the one variant of `app` a per-build command works on
     builds it: the named one; without a name, the only one there is (no
     builds: map, or a single variant)."""
@@ -173,9 +157,7 @@ def one_build_config(
     return config.for_build(app.name, requested)
 
 
-def selected_applications(
-    config: RunConfig, requested: list[str] | None
-) -> list[Application]:
+def selected_applications(config: RunConfig, requested: list[str] | None) -> list[Application]:
     """The configured applications, in the config's order, narrowed to the
     requested ones ('all' selects every configured application; tokens may be
     space-separated); naming an unconfigured application is a ValueError.
@@ -183,14 +165,10 @@ def selected_applications(
     config's selected_applications), else every configured application."""
     if requested is None:
         names = config.selected_applications or config.application_names
-        return [
-            get_application(name) for name in config.application_names if name in names
-        ]
+        return [get_application(name) for name in config.application_names if name in names]
     tokens = _tokens(requested)
     if not tokens:
-        raise ValueError(
-            "--application requires at least one application name or 'all'"
-        )
+        raise ValueError("--application requires at least one application name or 'all'")
     unknown = sorted(set(tokens) - {"all"} - set(config.applications))
     if unknown:
         raise ValueError(
@@ -199,6 +177,4 @@ def selected_applications(
         )
     if "all" in tokens:
         return [get_application(name) for name in config.application_names]
-    return [
-        get_application(name) for name in config.application_names if name in tokens
-    ]
+    return [get_application(name) for name in config.application_names if name in tokens]

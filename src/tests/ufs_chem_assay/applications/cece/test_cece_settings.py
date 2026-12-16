@@ -11,9 +11,7 @@ from applications.cece.settings import CeceSettings
 
 
 @pytest.fixture
-def clean_cece_env(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> pytest.MonkeyPatch:
+def clean_cece_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> pytest.MonkeyPatch:
     for key in (
         "CECE_ROOT_DIR",
         "CECE_ROOT",
@@ -104,9 +102,7 @@ def test_env_file_supplies_values_and_ignores_harness_keys(tmp_path: Path) -> No
     assert settings.modulefile == "cece_ursa.gnu"
 
 
-def test_real_env_beats_env_file(
-    clean_cece_env: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_real_env_beats_env_file(clean_cece_env: pytest.MonkeyPatch, tmp_path: Path) -> None:
     (tmp_path / ".env").write_text("cece_root_dir=/from/dotenv\n")
     clean_cece_env.setenv("CECE_ROOT_DIR", "/from/env")
     assert CeceSettings().root_dir == Path("/from/env")

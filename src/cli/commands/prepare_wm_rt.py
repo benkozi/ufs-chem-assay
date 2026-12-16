@@ -87,9 +87,7 @@ def handler(args: argparse.Namespace) -> int:
 
     section = variant.applications[app.name]
     if not isinstance(section, UfsWeatherModelRunSection):
-        logger.error(
-            "prepare-wm-rt: %s is not a ufs-weather-model application", app.name
-        )
+        logger.error("prepare-wm-rt: %s is not a ufs-weather-model application", app.name)
         return 1
 
     checkout = variant.checkout_dir(app)
@@ -125,9 +123,7 @@ def handler(args: argparse.Namespace) -> int:
         logger.error("prepare-wm-rt: %s", exc)
         return 1
 
-    rt_conf_path, wrapper_paths = write_rt_conf_and_wrappers(
-        checkout, run_dir, generated
-    )
+    rt_conf_path, wrapper_paths = write_rt_conf_and_wrappers(checkout, run_dir, generated)
     manifest = WmRunManifest(
         compiler=compiler,
         targets=list(section.targets),
@@ -145,9 +141,7 @@ def handler(args: argparse.Namespace) -> int:
         rt_args=list(section.rt_args),
     )
     manifest_path = run_dir / "wm-run-env.yaml"
-    manifest_path.write_text(
-        yaml.safe_dump(manifest.model_dump(mode="json"), sort_keys=False)
-    )
+    manifest_path.write_text(yaml.safe_dump(manifest.model_dump(mode="json"), sort_keys=False))
     logger.info(
         "prepare-wm-rt: wrote %s (%d wrapper(s)) and %s",
         rt_conf_path,

@@ -117,14 +117,7 @@ def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 def _ledger(run_dir: Path, *, evaluated: bool, job_id: str | None = None) -> TestLedger:
     """A test run under the run, its ledger written."""
-    test_run = (
-        run_dir
-        / "tests"
-        / "oneapi"
-        / "catchem"
-        / "compute"
-        / "01M9V0000000000000000000T1"
-    )
+    test_run = run_dir / "tests" / "oneapi" / "catchem" / "compute" / "01M9V0000000000000000000T1"
     test_run.mkdir(parents=True)
     ledger = TestLedger(
         run_id=test_run.name,
@@ -213,9 +206,7 @@ def test_the_plan_lists_exactly_what_apply_removes(
     assert plan[-1].endswith("; nothing removed without --apply")
     code, applied = _clean(tmp_path, caplog, "--keep=1", "--apply")
     assert code == 0
-    assert [
-        m.removeprefix("clean: removed ") for m in applied if "removed runs/" in m
-    ] == would
+    assert [m.removeprefix("clean: removed ") for m in applied if "removed runs/" in m] == would
     assert [r for r in runs if _run_dir(tmp_path, r).is_dir()] == [runs[2]]
     root = tmp_path / "root"
     for kept in (
@@ -259,12 +250,8 @@ def test_selection_by_count_and_age() -> None:
     ids = [newest, new, old]
     assert clean.selected_runs(ids, keep=None, older_than=None, now=now) == []
     assert clean.selected_runs(ids, keep=1, older_than=None, now=now) == [new, old]
-    assert clean.selected_runs(
-        ids, keep=None, older_than=timedelta(days=14), now=now
-    ) == [old]
-    assert clean.selected_runs(
-        ids, keep=2, older_than=timedelta(minutes=30), now=now
-    ) == [old]
+    assert clean.selected_runs(ids, keep=None, older_than=timedelta(days=14), now=now) == [old]
+    assert clean.selected_runs(ids, keep=2, older_than=timedelta(minutes=30), now=now) == [old]
 
 
 @pytest.mark.parametrize(
@@ -308,9 +295,7 @@ def test_arguments_that_do_not_fit_are_refused(
 def test_a_config_that_does_not_load_is_an_error(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    code, messages = _clean(
-        tmp_path, caplog, "--keep=1", config=tmp_path / "missing.yaml"
-    )
+    code, messages = _clean(tmp_path, caplog, "--keep=1", config=tmp_path / "missing.yaml")
     assert code == 1
     assert "missing.yaml" in messages[-1]
 
@@ -349,10 +334,7 @@ def test_the_current_run_and_what_it_carries_over_stay(
     assert code == 0
     assert _run_dir(tmp_path, runs[0]).is_dir()
     assert not _run_dir(tmp_path, runs[1]).exists()
-    assert (
-        f"clean: kept runs/{runs[0]}: its nodes are carried over by {runs[2]}"
-        in messages
-    )
+    assert f"clean: kept runs/{runs[0]}: its nodes are carried over by {runs[2]}" in messages
 
 
 def test_a_run_carried_over_needs_no_transfer_of_its_own(
@@ -369,10 +351,7 @@ def test_a_run_carried_over_needs_no_transfer_of_its_own(
     assert _warnings(caplog) == []
     assert _run_dir(tmp_path, runs[0]).is_dir()
     assert not _run_dir(tmp_path, runs[1]).exists()
-    assert (
-        f"clean: kept runs/{runs[0]}: its nodes are carried over by {runs[2]}"
-        in messages
-    )
+    assert f"clean: kept runs/{runs[0]}: its nodes are carried over by {runs[2]}" in messages
     assert [call.args[1].run_id for call in gap.call_args_list] == [runs[1]]
 
 
@@ -398,9 +377,7 @@ def test_the_current_run_stays_even_when_selected(
     _mirror(tmp_path, *runs)
     graph = read_run_graph(tmp_path / "root", runs[0])
     assert graph is not None
-    (tmp_path / "root" / "graph.json").write_text(
-        json.dumps(graph.model_dump(mode="json"))
-    )
+    (tmp_path / "root" / "graph.json").write_text(json.dumps(graph.model_dump(mode="json")))
     code, messages = _clean(tmp_path, caplog, "--keep=1", "--apply")
     assert code == 0
     assert f"clean: kept runs/{runs[0]}: the current run" in messages
@@ -417,8 +394,7 @@ def test_a_run_with_an_unevaluated_test_run_stays(
     assert code == 0
     assert _run_dir(tmp_path, runs[0]).is_dir()
     assert (
-        f"clean: kept runs/{runs[0]}: live: test run {ledger.run_id} is not evaluated"
-        in messages
+        f"clean: kept runs/{runs[0]}: live: test run {ledger.run_id} is not evaluated" in messages
     )
 
 
@@ -434,9 +410,7 @@ def test_a_run_whose_job_is_still_queued_stays(
     code, messages = _clean(tmp_path, caplog, "--keep=1", "--apply")
     assert code == 0
     squeue.assert_called_once_with(["4242"], clusters="c7")
-    assert (
-        f"clean: kept runs/{runs[0]}: live: job(s) still in the queue: 4242" in messages
-    )
+    assert f"clean: kept runs/{runs[0]}: live: job(s) still in the queue: 4242" in messages
     assert not _run_dir(tmp_path, runs[1]).exists()
 
 
@@ -505,9 +479,9 @@ def test_a_later_runs_history_does_not_unmirror_an_earlier_run(
     _mirror(tmp_path, *runs)
     history = tmp_path / "root" / "oneapi" / "tests" / "catchem" / "compute"
     (history / "benchmarks.csv").write_text("history\nanother row\n")
-    (
-        tmp_path / "root" / "oneapi" / "CATChem" / "build-compute" / "CMakeCache.txt"
-    ).write_text("rebuilt\n")
+    (tmp_path / "root" / "oneapi" / "CATChem" / "build-compute" / "CMakeCache.txt").write_text(
+        "rebuilt\n"
+    )
     code, _ = _clean(tmp_path, caplog, "--keep=1", "--apply")
     assert code == 0
     assert not _run_dir(tmp_path, runs[0]).exists()
@@ -530,9 +504,7 @@ def test_without_the_store_enabled_unmirrored_is_required(
     assert code == 1
     assert "transfer.s3 is not enabled" in messages[-1]
     assert all(_run_dir(tmp_path, r).is_dir() for r in runs)
-    code, _ = _clean(
-        tmp_path, caplog, "--keep=1", "--unmirrored", "--apply", config=config
-    )
+    code, _ = _clean(tmp_path, caplog, "--keep=1", "--unmirrored", "--apply", config=config)
     assert code == 0
     assert not _run_dir(tmp_path, runs[0]).exists()
 
@@ -603,14 +575,11 @@ def test_a_removal_that_fails_is_an_error(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     _mirror(tmp_path, *runs)
-    mocker.patch(
-        "cli.clean.remove", side_effect=PermissionError(13, "Permission denied")
-    )
+    mocker.patch("cli.clean.remove", side_effect=PermissionError(13, "Permission denied"))
     code, messages = _clean(tmp_path, caplog, "--keep=2", "--apply")
     assert code == 1
     assert any(
-        m.startswith(f"clean: cannot remove runs/{runs[0]} (")
-        and m.endswith("Permission denied")
+        m.startswith(f"clean: cannot remove runs/{runs[0]} (") and m.endswith("Permission denied")
         for m in messages
     )
 
@@ -647,10 +616,7 @@ def test_an_s3_store_is_listed_once_per_run(
     bucket = _Bucket(mocker)
     config = _config(tmp_path, store="s3://ufs-chem/assay-output")
     for run_id in runs:
-        assert (
-            main(["transfer", f"--config-file={config}", f"--run={run_id}", "--to=s3"])
-            == 0
-        )
+        assert main(["transfer", f"--config-file={config}", f"--run={run_id}", "--to=s3"]) == 0
     listed = mocker.spy(clean, "keys_under")
     code, _ = _clean(tmp_path, caplog, "--keep=1", "--apply", config=config)
     assert code == 0
@@ -669,9 +635,7 @@ def test_a_listing_that_fails_keeps_the_run(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     mocker.patch("transfer.store.check_reachable")
-    mocker.patch(
-        "transfer.store.ls", side_effect=FileNotFoundError("'aws' not found on PATH")
-    )
+    mocker.patch("transfer.store.ls", side_effect=FileNotFoundError("'aws' not found on PATH"))
     config = _config(tmp_path, store="s3://ufs-chem/assay-output")
     code, _ = _clean(tmp_path, caplog, "--keep=2", "--apply", config=config)
     assert code == 1
@@ -682,9 +646,7 @@ def test_a_listing_that_fails_keeps_the_run(
     )
 
 
-def test_there_is_no_legacy_option(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_there_is_no_legacy_option(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     with pytest.raises(SystemExit):
         _clean(tmp_path, caplog, "--legacy")
 
@@ -709,9 +671,7 @@ def test_working_state_build_removes_that_build_tree_alone(
     assert not (checkout / "build-compute").exists()
     assert (checkout / "build-musica" / "CMakeCache.txt").is_file()
     assert (checkout / "src.F90").is_file()
-    assert any(
-        m.startswith("clean: removed oneapi/CATChem/build-compute (") for m in messages
-    )
+    assert any(m.startswith("clean: removed oneapi/CATChem/build-compute (") for m in messages)
 
 
 def test_working_state_checkout_takes_its_build_trees_with_it(
@@ -723,17 +683,11 @@ def test_working_state_checkout_takes_its_build_trees_with_it(
     )
     assert code == 0
     assert not (tmp_path / "root" / "oneapi" / "CATChem").exists()
-    assert [
-        m.split(" (")[0] for m in messages if m.startswith("clean: removed oneapi")
-    ] == ["clean: removed oneapi/CATChem"]
+    assert [m.split(" (")[0] for m in messages if m.startswith("clean: removed oneapi")] == [
+        "clean: removed oneapi/CATChem"
+    ]
     assert (
-        tmp_path
-        / "root"
-        / "oneapi"
-        / "tests"
-        / "catchem"
-        / "compute"
-        / "benchmarks.csv"
+        tmp_path / "root" / "oneapi" / "tests" / "catchem" / "compute" / "benchmarks.csv"
     ).is_file()
 
 
@@ -746,9 +700,7 @@ def test_working_state_is_refused_while_the_root_is_live(
     graph = read_graph(tmp_path / "root")
     assert graph is not None
     graph.dry_run = False
-    (tmp_path / "root" / "graph.json").write_text(
-        json.dumps(graph.model_dump(mode="json"))
-    )
+    (tmp_path / "root" / "graph.json").write_text(json.dumps(graph.model_dump(mode="json")))
     running = mocker.patch("cli.commands.clean.live_running_nodes", return_value=[])
     code, messages = _clean(tmp_path, caplog, "--working-state=build")
     assert code == 1
@@ -762,9 +714,7 @@ def test_working_state_is_refused_while_the_root_is_live(
     assert (tmp_path / "root" / "oneapi" / "CATChem" / "build-compute").is_dir()
     _ledger(_run_dir(tmp_path, runs[0]), evaluated=False)
     graph.dry_run = True
-    (tmp_path / "root" / "graph.json").write_text(
-        json.dumps(graph.model_dump(mode="json"))
-    )
+    (tmp_path / "root" / "graph.json").write_text(json.dumps(graph.model_dump(mode="json")))
     code, messages = _clean(tmp_path, caplog, "--working-state=build")
     assert code == 1
     assert messages[-1].endswith(
@@ -784,9 +734,7 @@ def test_a_reconcile_that_fails_falls_back_to_the_recorded_states(
     graph.dry_run = False
     for node in graph.nodes.values():
         node.state = NodeState.PASSED
-    (tmp_path / "root" / "graph.json").write_text(
-        json.dumps(graph.model_dump(mode="json"))
-    )
+    (tmp_path / "root" / "graph.json").write_text(json.dumps(graph.model_dump(mode="json")))
     mocker.patch("cli.commands.clean.load_effective", side_effect=ValueError("gone"))
     mocker.patch("cli.commands.clean.live_running_nodes", side_effect=KeyError("x"))
     code, _ = _clean(tmp_path, caplog, "--working-state=build", "--apply")
@@ -821,8 +769,7 @@ def test_working_state_is_refused_while_a_ledger_cannot_be_read(
     code, messages = _clean(tmp_path, caplog, "--working-state=build", "--apply")
     assert code == 1
     assert messages[-1].startswith(
-        "clean: --working-state refused while the root is live "
-        f"(unreadable: {runs[0]}: "
+        f"clean: --working-state refused while the root is live (unreadable: {runs[0]}: "
     )
     assert "not a test ledger" in messages[-1]
     assert (tmp_path / "root" / "oneapi" / "CATChem" / "build-compute").is_dir()
@@ -848,9 +795,7 @@ def test_working_state_never_removes_the_roots_own_state(
     )
     assert (root / "graph.json").is_file()
     assert (root / "runs").is_dir()
-    assert (
-        root / "oneapi" / "tests" / "catchem" / "compute" / "benchmarks.csv"
-    ).is_file()
+    assert (root / "oneapi" / "tests" / "catchem" / "compute" / "benchmarks.csv").is_file()
 
 
 def test_working_state_through_another_path_to_the_root(
@@ -877,8 +822,6 @@ def test_size_of_counts_files_without_following_links(tmp_path: Path) -> None:
     (tmp_path / "d" / "a").write_bytes(b"12345")
     os.symlink(tmp_path / "d" / "a", tmp_path / "d" / "link")
     assert clean.size_of(tmp_path / "d" / "a") == 5
-    assert (
-        clean.size_of(tmp_path / "d") == 5 + (tmp_path / "d" / "link").lstat().st_size
-    )
+    assert clean.size_of(tmp_path / "d") == 5 + (tmp_path / "d" / "link").lstat().st_size
     clean.remove(tmp_path / "d" / "link")
     assert (tmp_path / "d" / "a").is_file()

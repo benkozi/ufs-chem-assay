@@ -41,9 +41,7 @@ class JobConventions(StrictModel):
 
     slurm_client_timeout_s: int = Field(
         60,
-        description=(
-            "Seconds a Slurm client (squeue, sacct) may take before it is given up on"
-        ),
+        description=("Seconds a Slurm client (squeue, sacct) may take before it is given up on"),
     )
     queued_unknown: str = Field(
         "UNKNOWN",
@@ -132,9 +130,7 @@ class SubmittedJob(SlurmJob):
     suite: str = Field(description="The suite the combination belongs to")
     combo: str = Field(description="The combination's canonical name")
     combo_id: str = Field(description="The combination's runtime ULID")
-    out_path: Path = Field(
-        description="Where Slurm writes the job's output (<combo_id>.out)"
-    )
+    out_path: Path = Field(description="Where Slurm writes the job's output (<combo_id>.out)")
 
 
 class JobLedger(StrictModel):
@@ -230,9 +226,7 @@ class TestLedger(StrictModel):
             "anything of the run is written"
         )
     )
-    graph_run_id: str = Field(
-        description="The graph run the test run belongs to (`run`'s ULID)"
-    )
+    graph_run_id: str = Field(description="The graph run the test run belongs to (`run`'s ULID)")
     application: str = Field(description="The application (registry name)")
     toolchain: str | None = Field(
         default=None,
@@ -242,16 +236,12 @@ class TestLedger(StrictModel):
         default=None,
         description="The build variant the tests ran against; null for the unnamed build",
     )
-    submitted_by: str = Field(
-        description="user@host of the process that launched the run"
-    )
+    submitted_by: str = Field(description="user@host of the process that launched the run")
     provenance: TestProvenance = Field(description="What the run ran against")
     job: TestJob | None = Field(
         description="The run's Slurm job; null for a run in place (native, docker)"
     )
-    out_path: Path = Field(
-        description="The run's output (tic/toc lines around the tests)"
-    )
+    out_path: Path = Field(description="The run's output (tic/toc lines around the tests)")
     junit_path: Path = Field(description="The junit report the test command writes")
     junit_parts: list[str] = Field(
         default_factory=list,
@@ -317,9 +307,7 @@ class SlurmAccountingMissing(RuntimeError):
 class SlurmJobError(subprocess.CalledProcessError):
     """A Slurm driver job ended nonzero; carries the job id for accounting."""
 
-    def __init__(
-        self, returncode: int, cmd: list[str], output: bytes, job_id: str
-    ) -> None:
+    def __init__(self, returncode: int, cmd: list[str], output: bytes, job_id: str) -> None:
         super().__init__(returncode, cmd, output=output)
         self.job_id = job_id
 
@@ -351,9 +339,7 @@ def read_ledger(output_root: Path) -> JobLedger:
     missing or does not validate."""
     path = ledger_path(output_root)
     if not path.is_file():
-        raise ValueError(
-            f"{output_root} has no {CONVENTIONS.job_ledger}: nothing submitted"
-        )
+        raise ValueError(f"{output_root} has no {CONVENTIONS.job_ledger}: nothing submitted")
     try:
         with open(path) as f:
             return JobLedger.model_validate(yaml.safe_load(f))
@@ -364,9 +350,7 @@ def read_ledger(output_root: Path) -> JobLedger:
 def _write_whole(ledger: StrictModel, path: Path) -> Path:
     tmp = path.with_name(f".{path.name}.tmp")
     with open(tmp, "w") as f:
-        yaml.safe_dump(
-            ledger.model_dump(mode="json"), f, default_flow_style=False, sort_keys=False
-        )
+        yaml.safe_dump(ledger.model_dump(mode="json"), f, default_flow_style=False, sort_keys=False)
     os.replace(tmp, path)
     return path
 
@@ -386,9 +370,7 @@ def read_test_ledger(run_dir: Path) -> TestLedger:
     when it is missing or does not validate."""
     path = path_of_test_ledger(run_dir)
     if not path.is_file():
-        raise ValueError(
-            f"{run_dir} has no {CONVENTIONS.test_ledger}: no test run recorded"
-        )
+        raise ValueError(f"{run_dir} has no {CONVENTIONS.test_ledger}: no test run recorded")
     try:
         with open(path) as f:
             return TestLedger.model_validate(yaml.safe_load(f))
@@ -473,9 +455,7 @@ def queue_states(job_ids: Iterable[str], clusters: str | None = None) -> dict[st
             timeout=JOB_CONVENTIONS.slurm_client_timeout_s,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        logger.warning(
-            "squeue unavailable (%s); treating %s job(s) as queued", exc, len(ids)
-        )
+        logger.warning("squeue unavailable (%s); treating %s job(s) as queued", exc, len(ids))
         return dict.fromkeys(ids, JOB_CONVENTIONS.queued_unknown)
     states: dict[str, str] = {}
     for line in completed.stdout.splitlines():
