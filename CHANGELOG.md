@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.1.0-rc.17 (2026-12-16)
+
+### Features
+
+- **ufs-weather-model**: Compare rt.sh output against baselines, with one directory and zip per run
+  ([#62](https://github.com/benkozi/ufs-chem-assay/pull/62),
+  [`d9b5344`](https://github.com/benkozi/ufs-chem-assay/commit/d9b5344d4189a3048bcd018392122129ce22021a))
+
+
 ## v0.1.0-rc.16 (2026-12-11)
 
 ### Chores
