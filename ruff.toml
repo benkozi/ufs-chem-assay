@@ -18,7 +18,8 @@ line-length = 100
 #   DTZ  naive datetimes
 #   PT   pytest style: raises with match, fixtures and parametrize used right
 #   ARG  unused function/method/lambda arguments
-extend-select = ["I", "B", "UP", "SIM", "RUF", "T20", "DTZ", "PT", "ARG"]
+#   PLR0915  functions over 50 statements
+extend-select = ["I", "B", "UP", "SIM", "RUF", "T20", "DTZ", "PT", "ARG", "PLR0915"]
 # TRY004 wants TypeError from an isinstance check; the harness raises
 # ValueError for malformed user input (a run config whose top level is not
 # a mapping, an override whose parent is not a mapping), which cli/main.py
@@ -41,3 +42,6 @@ ignore = ["TRY004"]
 [lint.flake8-unused-arguments]
 # `**kwargs` in a mock's side_effect lambda is the signature, not a value.
 ignore-variadic-names = true
+
+[lint.pylint]
+max-statements = 50

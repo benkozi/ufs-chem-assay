@@ -779,6 +779,70 @@ def summarize_session(
     return summary
 
 
+def _missing_manifest_issue(
+    root: Path,
+    node: GraphNode | None,
+    all_nodes: Mapping[str, GraphNode] | None,
+) -> Issue:
+    if node is not None and node.state is not NodeState.PASSED:
+        if node.state is NodeState.BLOCKED and node.blocked_by:
+            cause = _cause_text(node.blocked_by, all_nodes)
+            why = f"{node.script} blocked by {node.blocked_by} ({cause})"
+        else:
+            why = f"{node.script} {outcome_text(node)}"
+        detail = f"no {CONVENTIONS.run_manifest} at {root}; {why}"
+    else:
+        detail = f"no {CONVENTIONS.run_manifest} at {root}; the harness stage has not run"
+    return Issue(kind=IssueKind.NOT_SUBMITTED, detail=detail)
+
+
+def _tally_combinations(
+    root: Path,
+    combinations: list[tuple[str, str, str]],
+    rows: list[TestReportRow],
+    by_combo_id: dict[str, BenchmarkRow],
+    job_ids: dict[str, str],
+    log: _LogLines,
+    log_path: Path | None,
+    tail: int,
+) -> tuple[int, int, dict[str, int], list[Issue]]:
+    known = frozenset(
+        form for _combo_id, suite, name in combinations for form in (name, f"{suite}/{name}")
+    )
+    clean = not_run = 0
+    comparisons: Counter[str] = Counter()
+    combo_issues: list[Issue] = []
+    for combo_id, suite, name in combinations:
+        mine = [row for row in rows if row.combo_id == combo_id]
+        if not mine:
+            not_run += 1
+            continue
+        bench = by_combo_id.get(combo_id)
+        issue = _combination_issue(
+            root,
+            combo_id,
+            suite,
+            name,
+            mine,
+            bench,
+            job_ids.get(combo_id),
+            log,
+            log_path,
+            tail,
+            known,
+        )
+        if issue is None:
+            clean += 1
+        else:
+            combo_issues.append(issue)
+        # The comparison ran whenever the driver passed: count it then.
+        if bench is not None and (
+            issue is None or issue.kind not in RUN_REPORT_CONVENTIONS.driver_kinds
+        ):
+            comparisons[_comparison_bucket(bench)] += 1
+    return clean, not_run, dict(comparisons), combo_issues
+
+
 def _classify_session(
     root: Path,
     *,
@@ -792,21 +856,7 @@ def _classify_session(
     log = _parse_log(log_path)
     issues: list[Issue] = []
     if not (root / CONVENTIONS.run_manifest).is_file():
-        if node is not None and node.state is not NodeState.PASSED:
-            if node.state is NodeState.BLOCKED and node.blocked_by:
-                cause = _cause_text(node.blocked_by, all_nodes)
-                why = f"{node.script} blocked by {node.blocked_by} ({cause})"
-            else:
-                why = f"{node.script} {outcome_text(node)}"
-            detail = f"no {CONVENTIONS.run_manifest} at {root}; {why}"
-        else:
-            detail = f"no {CONVENTIONS.run_manifest} at {root}; the harness stage has not run"
-        issues.append(
-            Issue(
-                kind=IssueKind.NOT_SUBMITTED,
-                detail=detail,
-            )
-        )
+        issues.append(_missing_manifest_issue(root, node, all_nodes))
         return _summary(root, application, session, log=log_path, issues=issues)
     run = read_run(root)
     combinations = _combinations(root)
@@ -920,39 +970,10 @@ def _classify_session(
         )
         for message in log.pipeline
     )
-    known = frozenset(
-        form for _combo_id, suite, name in combinations for form in (name, f"{suite}/{name}")
+    clean, not_run, comparisons, combo_issues = _tally_combinations(
+        root, combinations, rows, by_combo_id, job_ids, log, log_path, tail
     )
-    clean = not_run = 0
-    comparisons: Counter[str] = Counter()
-    for combo_id, suite, name in combinations:
-        mine = [row for row in rows if row.combo_id == combo_id]
-        if not mine:
-            not_run += 1
-            continue
-        bench = by_combo_id.get(combo_id)
-        issue = _combination_issue(
-            root,
-            combo_id,
-            suite,
-            name,
-            mine,
-            bench,
-            job_ids.get(combo_id),
-            log,
-            log_path,
-            tail,
-            known,
-        )
-        if issue is None:
-            clean += 1
-        else:
-            issues.append(issue)
-        # The comparison ran whenever the driver passed: count it then.
-        if bench is not None and (
-            issue is None or issue.kind not in RUN_REPORT_CONVENTIONS.driver_kinds
-        ):
-            comparisons[_comparison_bucket(bench)] += 1
+    issues.extend(combo_issues)
     return _summary(
         root,
         application,
@@ -961,7 +982,7 @@ def _classify_session(
         tests=tests,
         clean=clean,
         not_run=not_run,
-        comparisons=dict(comparisons),
+        comparisons=comparisons,
         issues=issues,
         **common,
     )
@@ -1120,6 +1141,98 @@ def _stale(test_run_id: str, lane: Mapping[NodeRole, GraphNode]) -> Issue | None
     )
 
 
+def _missing_test_ledger_summary(
+    root: Path,
+    run_dir: Path | None,
+    application: str,
+    toolchain: str | None,
+    build: str | None,
+    lane: Mapping[NodeRole, GraphNode],
+    all_nodes: Mapping[str, GraphNode] | None,
+) -> TestsSummary:
+    test_node = lane.get(NodeRole.TEST)
+    if test_node is not None and test_node.state is NodeState.BLOCKED and test_node.blocked_by:
+        cause_text = _cause_text(test_node.blocked_by, all_nodes, lane)
+        detail = f"no test run: blocked by {test_node.blocked_by} ({cause_text})"
+    else:
+        cause = next(
+            (
+                node
+                for role in RUN_REPORT_CONVENTIONS.test_lane
+                if (node := lane.get(role)) is not None and node.state is not NodeState.PASSED
+            ),
+            None,
+        )
+        detail = (
+            (
+                "no test run recorded (the lane's test node names none): the test stage has not run"
+                if run_dir is None
+                else f"no test run recorded ({run_dir} has no "
+                f"{CONVENTIONS.test_ledger}): the test stage has not run"
+            )
+            if cause is None
+            else f"no test run: {cause.script} {outcome_text(cause)}"
+        )
+    return TestsSummary(
+        application=application,
+        toolchain=toolchain,
+        build=build,
+        root=root,
+        run_dir=run_dir,
+        run_id=None,
+        state=SessionState.NOT_SUBMITTED,
+        exit_status=None,
+        evaluated_at=None,
+        submitted_by=None,
+        job_id=None,
+        tests=None,
+        wall_s=None,
+        out=None,
+        junit=None,
+        issues=[Issue(kind=IssueKind.NOT_SUBMITTED, detail=detail)],
+    )
+
+
+def _failed_test_issue(
+    exit_status: int | None,
+    out_path: Path,
+    counts: TestCounts | None,
+    row: TestBenchmarkRow | None,
+    failed: Sequence[JunitFailure],
+    job_id: str | None,
+    existing: list[Path],
+    tail: int,
+) -> Issue:
+    slurm_state = row.slurm_state if row else None
+    if counts is not None and counts.failed:
+        kind = IssueKind.TESTS_FAILED
+        detail = f"{counts.failed} of {counts.total} tests failed"
+    else:
+        kind = IssueKind.TESTS_JOB_FAILED
+        subject = (
+            f"the test job ended {slurm_state or 'in an unknown state'}"
+            if job_id is not None
+            else "the test command failed"
+        )
+        reason = "with no junit report" if counts is None else "without a failed test in its report"
+        detail = f"{subject} (exit {exit_status}) {reason}"
+    return Issue(
+        kind=kind,
+        detail=detail,
+        job_id=job_id,
+        slurm_state=slurm_state,
+        exit_code=exit_status,
+        failed_tests=[failure.name for failure in failed],
+        reasons=[
+            FailureReason(name=failure.name, lines=lines)
+            for failure in failed
+            if (lines := reason_lines(failure, tail))
+        ],
+        out_tail=tail_lines(out_path, tail) or [],
+        paths=existing,
+    )
+
+
 def summarize_tests(
     root: Path,
     *,
@@ -1152,47 +1265,8 @@ def summarize_tests(
     regular expression)."""
     lane = lane or {}
     if run_dir is None or not path_of_test_ledger(run_dir).is_file():
-        test_node = lane.get(NodeRole.TEST)
-        if test_node is not None and test_node.state is NodeState.BLOCKED and test_node.blocked_by:
-            cause_text = _cause_text(test_node.blocked_by, all_nodes, lane)
-            detail = f"no test run: blocked by {test_node.blocked_by} ({cause_text})"
-        else:
-            cause = next(
-                (
-                    node
-                    for role in RUN_REPORT_CONVENTIONS.test_lane
-                    if (node := lane.get(role)) is not None and node.state is not NodeState.PASSED
-                ),
-                None,
-            )
-            detail = (
-                (
-                    "no test run recorded (the lane's test node names none): "
-                    "the test stage has not run"
-                    if run_dir is None
-                    else f"no test run recorded ({run_dir} has no "
-                    f"{CONVENTIONS.test_ledger}): the test stage has not run"
-                )
-                if cause is None
-                else f"no test run: {cause.script} {outcome_text(cause)}"
-            )
-        return TestsSummary(
-            application=application,
-            toolchain=toolchain,
-            build=build,
-            root=root,
-            run_dir=run_dir,
-            run_id=None,
-            state=SessionState.NOT_SUBMITTED,
-            exit_status=None,
-            evaluated_at=None,
-            submitted_by=None,
-            job_id=None,
-            tests=None,
-            wall_s=None,
-            out=None,
-            junit=None,
-            issues=[Issue(kind=IssueKind.NOT_SUBMITTED, detail=detail)],
+        return _missing_test_ledger_summary(
+            root, run_dir, application, toolchain, build, lane, all_nodes
         )
     try:
         ledger = read_test_ledger(run_dir)
@@ -1268,36 +1342,9 @@ def summarize_tests(
         )
     elif ledger.exit_status != 0:
         failed = details.failed[:tail] if details is not None and tail > 0 else []
-        slurm_state = row.slurm_state if row else None
-        if counts is not None and counts.failed:
-            kind = IssueKind.TESTS_FAILED
-            detail = f"{counts.failed} of {counts.total} tests failed"
-        else:
-            kind = IssueKind.TESTS_JOB_FAILED
-            subject = (
-                f"the test job ended {slurm_state or 'in an unknown state'}"
-                if job_id is not None
-                else "the test command failed"
-            )
-            reason = (
-                "with no junit report" if counts is None else "without a failed test in its report"
-            )
-            detail = f"{subject} (exit {ledger.exit_status}) {reason}"
         issues.append(
-            Issue(
-                kind=kind,
-                detail=detail,
-                job_id=job_id,
-                slurm_state=slurm_state,
-                exit_code=ledger.exit_status,
-                failed_tests=[failure.name for failure in failed],
-                reasons=[
-                    FailureReason(name=failure.name, lines=lines)
-                    for failure in failed
-                    if (lines := reason_lines(failure, tail))
-                ],
-                out_tail=tail_lines(ledger.out_path, tail) or [],
-                paths=existing,
+            _failed_test_issue(
+                ledger.exit_status, ledger.out_path, counts, row, failed, job_id, existing, tail
             )
         )
     comparisons = read_comparisons(run_dir)

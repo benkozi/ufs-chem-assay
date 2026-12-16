@@ -33,12 +33,7 @@ _NAME = f"assay-ursa-{_RUN}"  # a default name: platform, graph run
 _DIGEST = "0123456789ab"
 
 
-@pytest.mark.data_integration
-def test_a_run_zip_goes_to_the_store_once_and_comes_back(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    store = f"{_TEST_PREFIX}/{ULID()}"
-    root_id = str(ULID())
+def _make_live_payload(tmp_path: Path, store: str, root_id: str) -> tuple[Payload, Path]:
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     archive = scratch / f"{_NAME}.zip"
@@ -69,6 +64,16 @@ def test_a_run_zip_goes_to_the_store_once_and_comes_back(
             comparisons=[],
         ),
     )
+    return payload, archive
+
+
+@pytest.mark.data_integration
+def test_a_run_zip_goes_to_the_store_once_and_comes_back(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = f"{_TEST_PREFIX}/{ULID()}"
+    root_id = str(ULID())
+    payload, archive = _make_live_payload(tmp_path, store, root_id)
     empty = tmp_path / "empty"
     empty.mkdir()
     key = f"{store}/runs/{_RUN}/{_NAME}.{_DIGEST}.zip"

@@ -1162,20 +1162,9 @@ class TestStartReadyNodesAndConcurrency:
         assert child.state is NodeState.BLOCKED
         assert child.blocked_by == "02-build-cece-gnu"
 
-    def test_slurm_test_missing_requires_and_submit_paths(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        config = _make_config(tmp_path)
-        from applications.registry import get_application
-
-        app = get_application("cece")
-        section = config.applications["cece"]
-        plan = app.test_plan(section, "junit")
-        assert plan is not None
-        req_file = config.checkout_dir(app) / plan.requires
-
-        # 1. Missing requires -> FAILED without calling apptests.submit, child BLOCKED
-        t1 = _node(
+    @staticmethod
+    def _cece_test_node() -> GraphNode:
+        return _node(
             "04-test-cece",
             role=NodeRole.TEST,
             stage=Stage.TEST,
@@ -1183,6 +1172,19 @@ class TestStartReadyNodesAndConcurrency:
             qos="debug",
             sbatch_script="04-test-cece.sbatch",
         )
+
+    def test_slurm_test_missing_requires_fails_and_blocks_child(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = _make_config(tmp_path)
+        from applications.registry import get_application
+
+        app = get_application("cece")
+        plan = app.test_plan(config.applications["cece"], "junit")
+        assert plan is not None
+        req_file = config.checkout_dir(app) / plan.requires
+
+        t1 = self._cece_test_node()
         c1 = _node("after", needs=["04-test-cece"])
         monkeypatch.setattr(
             apptests,
@@ -1196,17 +1198,20 @@ class TestStartReadyNodesAndConcurrency:
         assert c1.state is NodeState.BLOCKED
         assert c1.blocked_by == "04-test-cece"
 
-        # 2. Present requires + submit succeeds -> RUNNING
+    def test_slurm_test_respects_qos_cap_and_submits_with_retries(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = _make_config(tmp_path)
+        from applications.registry import get_application
+
+        app = get_application("cece")
+        plan = app.test_plan(config.applications["cece"], "junit")
+        assert plan is not None
+        req_file = config.checkout_dir(app) / plan.requires
         req_file.parent.mkdir(parents=True, exist_ok=True)
         req_file.write_text("ok\n")
-        t2 = _node(
-            "04-test-cece",
-            role=NodeRole.TEST,
-            stage=Stage.TEST,
-            kind=NodeKind.SLURM,
-            qos="debug",
-            sbatch_script="04-test-cece.sbatch",
-        )
+
+        t2 = self._cece_test_node()
         submitted: list[tuple[apptests.TestRun, Path | None]] = []
 
         def _submit(test_run: apptests.TestRun, _root: Path, **kw: object) -> TestLedger:
@@ -1258,15 +1263,20 @@ class TestStartReadyNodesAndConcurrency:
         assert previous == first.run_dir
         assert t2.test_run_id == second.test_run_id
 
-        # 3. apptests.submit raises TestsStillQueued -> FAILED
-        t3 = _node(
-            "04-test-cece",
-            role=NodeRole.TEST,
-            stage=Stage.TEST,
-            kind=NodeKind.SLURM,
-            qos="debug",
-            sbatch_script="04-test-cece.sbatch",
-        )
+    def test_slurm_test_submit_still_queued_marks_failed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = _make_config(tmp_path)
+        from applications.registry import get_application
+
+        app = get_application("cece")
+        plan = app.test_plan(config.applications["cece"], "junit")
+        assert plan is not None
+        req_file = config.checkout_dir(app) / plan.requires
+        req_file.parent.mkdir(parents=True, exist_ok=True)
+        req_file.write_text("ok\n")
+
+        t3 = self._cece_test_node()
         monkeypatch.setattr(
             apptests,
             "submit",

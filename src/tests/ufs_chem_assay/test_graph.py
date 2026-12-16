@@ -125,6 +125,65 @@ class TestPersistence:
 
 
 class TestUrsaWmDag:
+    @staticmethod
+    def _assert_toolchain_nodes(graph: TaskGraph, scripts_dir: Path, tc: str) -> None:
+        mod = f"00-modulefiles-{tc}"
+        src_cece = f"01-source-cece-{tc}"
+        src_cat = f"01-source-catchem-{tc}"
+        bld_cece = f"02-build-cece-{tc}"
+        fin_cece = f"02-build-finish-cece-{tc}"
+        bld_cat = f"02-build-catchem-{tc}"
+        tst_cece = f"04-test-cece-{tc}"
+        tst_cat = f"04-test-catchem-{tc}"
+
+        assert graph.nodes[mod].needs == []
+        assert graph.nodes[mod].role is NodeRole.MODULEFILES
+        assert graph.nodes[mod].stage is Stage.SOURCE
+        assert graph.nodes[mod].application is None
+        assert graph.nodes[mod].toolchain == tc
+        assert graph.nodes[mod].kind is NodeKind.LOCAL
+        assert graph.nodes[mod].qos is None
+        assert (scripts_dir / f"{mod}.sh").is_file()
+
+        for src in (src_cece, src_cat):
+            assert graph.nodes[src].needs == []
+            assert graph.nodes[src].role is NodeRole.SOURCE
+            assert graph.nodes[src].kind is NodeKind.LOCAL
+
+        assert graph.nodes[bld_cece].needs == [mod, src_cece]
+        assert graph.nodes[bld_cece].role is NodeRole.BUILD
+        assert graph.nodes[bld_cece].kind is NodeKind.SLURM
+        assert graph.nodes[bld_cece].sbatch_script == f"{bld_cece}.sbatch"
+        assert graph.nodes[bld_cece].qos == "debug"
+        assert graph.nodes[bld_cece].timeout_s == 20 * 60
+        assert graph.nodes[bld_cece].queue_wait_s == 3600
+        assert (scripts_dir / f"{bld_cece}.sbatch").is_file()
+
+        assert graph.nodes[fin_cece].needs == [bld_cece]
+        assert graph.nodes[fin_cece].role is NodeRole.BUILD_FINISH
+        assert graph.nodes[fin_cece].stage is Stage.BUILD
+        assert graph.nodes[fin_cece].kind is NodeKind.LOCAL
+        assert graph.nodes[fin_cece].sbatch_script is None
+        assert graph.nodes[fin_cece].qos is None
+        assert (scripts_dir / f"{fin_cece}.sh").is_file()
+
+        assert graph.nodes[bld_cat].needs == [mod, src_cat]
+        assert graph.nodes[bld_cat].kind is NodeKind.SLURM
+        assert graph.nodes[bld_cat].timeout_s == 30 * 60
+        assert graph.nodes[bld_cat].queue_wait_s == 3600
+
+        assert graph.nodes[tst_cece].needs == [fin_cece]
+        assert graph.nodes[tst_cece].role is NodeRole.TEST
+        assert graph.nodes[tst_cece].kind is NodeKind.SLURM
+        assert graph.nodes[tst_cece].sbatch_script == f"{tst_cece}.sbatch"
+        assert graph.nodes[tst_cece].qos == "debug"
+        assert graph.nodes[tst_cece].timeout_s == 15 * 60
+        assert graph.nodes[tst_cece].queue_wait_s == 3600
+
+        assert graph.nodes[tst_cat].needs == [bld_cat]
+        assert graph.nodes[tst_cat].kind is NodeKind.SLURM
+        assert graph.nodes[tst_cat].timeout_s == 15 * 60
+
     def test_sixteen_node_dag_and_exact_edges(self, tmp_path: Path) -> None:
         cfg_file = run_config_file(tmp_path, template="ursa-wm.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
@@ -151,65 +210,7 @@ class TestUrsaWmDag:
         assert len(graph.nodes) == 16
 
         for tc in ("oneapi", "gnu"):
-            mod = f"00-modulefiles-{tc}"
-            src_cece = f"01-source-cece-{tc}"
-            src_cat = f"01-source-catchem-{tc}"
-            bld_cece = f"02-build-cece-{tc}"
-            fin_cece = f"02-build-finish-cece-{tc}"
-            bld_cat = f"02-build-catchem-{tc}"
-            tst_cece = f"04-test-cece-{tc}"
-            tst_cat = f"04-test-catchem-{tc}"
-
-            assert graph.nodes[mod].needs == []
-            assert graph.nodes[mod].role is NodeRole.MODULEFILES
-            assert graph.nodes[mod].stage is Stage.SOURCE
-            assert graph.nodes[mod].application is None
-            assert graph.nodes[mod].toolchain == tc
-            assert graph.nodes[mod].kind is NodeKind.LOCAL
-            assert graph.nodes[mod].qos is None
-            assert (scripts_dir / f"{mod}.sh").is_file()
-
-            assert graph.nodes[src_cece].needs == []
-            assert graph.nodes[src_cece].role is NodeRole.SOURCE
-            assert graph.nodes[src_cece].kind is NodeKind.LOCAL
-
-            assert graph.nodes[src_cat].needs == []
-            assert graph.nodes[src_cat].role is NodeRole.SOURCE
-            assert graph.nodes[src_cat].kind is NodeKind.LOCAL
-
-            assert graph.nodes[bld_cece].needs == [mod, src_cece]
-            assert graph.nodes[bld_cece].role is NodeRole.BUILD
-            assert graph.nodes[bld_cece].kind is NodeKind.SLURM
-            assert graph.nodes[bld_cece].sbatch_script == f"{bld_cece}.sbatch"
-            assert graph.nodes[bld_cece].qos == "debug"
-            assert graph.nodes[bld_cece].timeout_s == 20 * 60
-            assert graph.nodes[bld_cece].queue_wait_s == 3600
-            assert (scripts_dir / f"{bld_cece}.sbatch").is_file()
-
-            assert graph.nodes[fin_cece].needs == [bld_cece]
-            assert graph.nodes[fin_cece].role is NodeRole.BUILD_FINISH
-            assert graph.nodes[fin_cece].stage is Stage.BUILD
-            assert graph.nodes[fin_cece].kind is NodeKind.LOCAL
-            assert graph.nodes[fin_cece].sbatch_script is None
-            assert graph.nodes[fin_cece].qos is None
-            assert (scripts_dir / f"{fin_cece}.sh").is_file()
-
-            assert graph.nodes[bld_cat].needs == [mod, src_cat]
-            assert graph.nodes[bld_cat].kind is NodeKind.SLURM
-            assert graph.nodes[bld_cat].timeout_s == 30 * 60
-            assert graph.nodes[bld_cat].queue_wait_s == 3600
-
-            assert graph.nodes[tst_cece].needs == [fin_cece]
-            assert graph.nodes[tst_cece].role is NodeRole.TEST
-            assert graph.nodes[tst_cece].kind is NodeKind.SLURM
-            assert graph.nodes[tst_cece].sbatch_script == f"{tst_cece}.sbatch"
-            assert graph.nodes[tst_cece].qos == "debug"
-            assert graph.nodes[tst_cece].timeout_s == 15 * 60
-            assert graph.nodes[tst_cece].queue_wait_s == 3600
-
-            assert graph.nodes[tst_cat].needs == [bld_cat]
-            assert graph.nodes[tst_cat].kind is NodeKind.SLURM
-            assert graph.nodes[tst_cat].timeout_s == 15 * 60
+            self._assert_toolchain_nodes(graph, scripts_dir, tc)
 
         # Zero cross-toolchain edges.
         for node in graph.nodes.values():

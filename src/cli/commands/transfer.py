@@ -172,6 +172,109 @@ def _deliver(destination: Destination, payload: Payload) -> DeliveryOutcome:
     return DeliveryOutcome(kind=destination.kind, status="delivered", location=delivered.location)
 
 
+def _prepare_destinations(
+    destinations: list[Destination], name: str, *, dry_run: bool
+) -> tuple[list[Destination], list[DeliveryOutcome]] | None:
+    """Prepare destinations and check name collisions before anything is written."""
+    outcomes: list[DeliveryOutcome] = []
+    ready: list[Destination] = []
+    for destination in destinations:
+        try:
+            if not dry_run:
+                destination.prepare()
+            reason = destination.taken(name)
+        except DeliveryError as exc:
+            logger.error("transfer: %s: %s", destination.kind, exc)
+            outcomes.append(DeliveryOutcome(kind=destination.kind, status="failed"))
+            continue
+        if reason is not None:
+            logger.error("transfer: %s: %s: pass another --name", destination.kind, reason)
+            return None
+        ready.append(destination)
+    if not ready:
+        logger.error("transfer: nothing archived: no destination is ready")
+        return None
+    return ready, outcomes
+
+
+def _log_dry_run_archive(variants: dict[bool, list[tuple[Path, Path]]], name: str) -> None:
+    slim = {under for _path, under in variants.get(False, [])}
+    for path, under in variants[max(variants)]:
+        only = "" if not slim or under in slim else " (output store only)"
+        logger.info("dry run: would archive %s as %s/%s%s", path, name, under.as_posix(), only)
+    logger.info("dry run: would archive the report as %s/%s", name, PAYLOAD_CONVENTIONS.report)
+    logger.info(
+        "dry run: would archive the run's manifest as %s/%s",
+        name,
+        PAYLOAD_CONVENTIONS.manifest,
+    )
+
+
+def _build_payloads(
+    scratch: Path,
+    name: str,
+    root: Path,
+    graph: TaskGraph,
+    root_id: str,
+    config: RunConfig,
+    variants: dict[bool, list[tuple[Path, Path]]],
+    shared: list[tuple[Path, Path]],
+    *,
+    dry_run: bool,
+) -> dict[bool, Payload] | None:
+    report = scratch / PAYLOAD_CONVENTIONS.report
+    manifest: RunManifest | None = None
+    manifest_file: Path | None = None
+    if dry_run:
+        report.write_text("dry run: no report\n")
+    else:
+        status, rendered = report_to(root, report, graph.run_id)
+        logger.info("transfer: report exit %s", status)
+        # The run's content, from the report just rendered; the same
+        # for an unchanged run (transfer/manifest.py).
+        manifest = build_manifest(graph, root_id, config.platform, rendered)
+        manifest_file = scratch / "manifest.json"
+        write_manifest(manifest, manifest_file)
+    payloads: dict[bool, Payload] = {}
+    for plots, files in variants.items():
+        archive = scratch / ("store" if plots else "slim") / f"{name}.zip"
+        archive.parent.mkdir()
+        try:
+            write_payload(archive, files, report, manifest=manifest_file)
+        except OSError as exc:
+            logger.error("transfer: cannot write the payload: %s", exc.strerror or exc)
+            return None
+        payloads[plots] = Payload(
+            name=name,
+            run_id=graph.run_id,
+            root_id=root_id,
+            archive=archive,
+            digest=files_digest(files),
+            unzipped=sum(path.stat().st_size for path, _ in files) + report.stat().st_size,
+            shared=shared,
+            manifest=manifest,
+        )
+    return payloads
+
+
+def _plan_dry_run_delivery(
+    destinations: list[Destination],
+    payloads: dict[bool, Payload],
+    outcomes: list[DeliveryOutcome],
+) -> int:
+    for destination in destinations:
+        try:
+            lines = destination.plan(payloads[destination.with_plots])
+        except DeliveryError as exc:
+            logger.error("transfer: %s: %s", destination.kind, exc)
+            outcomes.append(DeliveryOutcome(kind=destination.kind, status="failed"))
+            continue
+        for line in lines:
+            logger.info("dry run: %s: %s", destination.kind, line)
+    logger.info("transfer: dry run; nothing delivered")
+    return _missed(outcomes)
+
+
 def handler(args: argparse.Namespace) -> int:
     try:
         config = RunConfig.from_yaml(args.config_file, resolve_application=get_application)
@@ -185,9 +288,9 @@ def handler(args: argparse.Namespace) -> int:
     graph = _graph(root, args.run)
     if graph is None:
         return 1
-    name = args.name
-    if name is None:
-        name = default_payload_name(config.platform, graph.run_id)
+    name = (
+        args.name if args.name is not None else default_payload_name(config.platform, graph.run_id)
+    )
     if not is_plain_name(name):
         logger.error(
             "transfer: --name %r is not a plain file name (letters, digits, "
@@ -196,29 +299,10 @@ def handler(args: argparse.Namespace) -> int:
         )
         return 1
 
-    # First, before anything is written: what preparing brings in (a pull)
-    # may hold the name, and a destination that cannot be made ready, or
-    # cannot say whether it holds the name, gets nothing. A dry run prepares
-    # nothing but still asks about the name.
-    outcomes: list[DeliveryOutcome] = []
-    ready: list[Destination] = []
-    for destination in destinations:
-        try:
-            if not args.dry_run:
-                destination.prepare()
-            reason = destination.taken(name)
-        except DeliveryError as exc:
-            logger.error("transfer: %s: %s", destination.kind, exc)
-            outcomes.append(DeliveryOutcome(kind=destination.kind, status="failed"))
-            continue
-        if reason is not None:
-            logger.error("transfer: %s: %s: pass another --name", destination.kind, reason)
-            return 1
-        ready.append(destination)
-    if not ready:
-        logger.error("transfer: nothing archived: no destination is ready")
+    prepared = _prepare_destinations(destinations, name, dry_run=args.dry_run)
+    if prepared is None:
         return 1
-    destinations = ready
+    destinations, outcomes = prepared
 
     try:
         root_id = root_record(root, config.platform).root_id
@@ -234,76 +318,28 @@ def handler(args: argparse.Namespace) -> int:
     }
     shared = shared_files(root, roots)
     if args.dry_run:
-        slim = {under for _path, under in variants.get(False, [])}
-        for path, under in variants[max(variants)]:
-            only = "" if not slim or under in slim else " (output store only)"
-            logger.info(
-                "dry run: would archive %s as %s/%s%s",
-                path,
-                name,
-                under.as_posix(),
-                only,
-            )
-        logger.info(
-            "dry run: would archive the report as %s/%s",
-            name,
-            PAYLOAD_CONVENTIONS.report,
-        )
-        logger.info(
-            "dry run: would archive the run's manifest as %s/%s",
-            name,
-            PAYLOAD_CONVENTIONS.manifest,
-        )
+        _log_dry_run_archive(variants, name)
     else:
         logger.info("transfer: graph run %s of %s as %s.zip", graph.run_id, root, name)
     with tempfile.TemporaryDirectory() as scratch:
         # The run's report on the live root; its issues are still the
         # report. A dry run writes the zips in scratch too, for their sizes
         # and digests, with no report.
-        report = Path(scratch) / PAYLOAD_CONVENTIONS.report
-        manifest: RunManifest | None = None
-        manifest_file: Path | None = None
+        payloads = _build_payloads(
+            Path(scratch),
+            name,
+            root,
+            graph,
+            root_id,
+            config,
+            variants,
+            shared,
+            dry_run=args.dry_run,
+        )
+        if payloads is None:
+            return 1
         if args.dry_run:
-            report.write_text("dry run: no report\n")
-        else:
-            status, rendered = report_to(root, report, graph.run_id)
-            logger.info("transfer: report exit %s", status)
-            # The run's content, from the report just rendered; the same
-            # for an unchanged run (transfer/manifest.py).
-            manifest = build_manifest(graph, root_id, config.platform, rendered)
-            manifest_file = Path(scratch) / "manifest.json"
-            write_manifest(manifest, manifest_file)
-        payloads: dict[bool, Payload] = {}
-        for plots, files in variants.items():
-            archive = Path(scratch) / ("store" if plots else "slim") / f"{name}.zip"
-            archive.parent.mkdir()
-            try:
-                write_payload(archive, files, report, manifest=manifest_file)
-            except OSError as exc:
-                logger.error("transfer: cannot write the payload: %s", exc.strerror or exc)
-                return 1
-            payloads[plots] = Payload(
-                name=name,
-                run_id=graph.run_id,
-                root_id=root_id,
-                archive=archive,
-                digest=files_digest(files),
-                unzipped=sum(path.stat().st_size for path, _ in files) + report.stat().st_size,
-                shared=shared,
-                manifest=manifest,
-            )
-        if args.dry_run:
-            for destination in destinations:
-                try:
-                    lines = destination.plan(payloads[destination.with_plots])
-                except DeliveryError as exc:
-                    logger.error("transfer: %s: %s", destination.kind, exc)
-                    outcomes.append(DeliveryOutcome(kind=destination.kind, status="failed"))
-                    continue
-                for line in lines:
-                    logger.info("dry run: %s: %s", destination.kind, line)
-            logger.info("transfer: dry run; nothing delivered")
-            return _missed(outcomes)
+            return _plan_dry_run_delivery(destinations, payloads, outcomes)
         outcomes += [_deliver(d, payloads[d.with_plots]) for d in destinations]
     return _missed(outcomes)
 

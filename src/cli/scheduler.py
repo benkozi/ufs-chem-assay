@@ -563,6 +563,31 @@ def _start_slurm_test(
     return True
 
 
+def _try_start_slurm_job(
+    root_dir: Path,
+    config: RunConfig,
+    graph: TaskGraph,
+    node: GraphNode,
+    active_qos: dict[str, int],
+    clock: Clock,
+) -> bool | None:
+    """Start a SLURM BUILD or TEST node if its QOS cap allows.
+
+    Returns None when QOS-capped, True when submitted, or False when submission
+    failed synchronously.
+    """
+    if not _qos_allows(graph, active_qos, node.qos):
+        return None
+    ok = (
+        _start_slurm_build(root_dir, config, node, clock)
+        if node.role is NodeRole.BUILD
+        else _start_slurm_test(root_dir, config, graph, node, clock)
+    )
+    if ok and node.qos is not None:
+        active_qos[node.qos] = active_qos.get(node.qos, 0) + 1
+    return ok
+
+
 def _start_ready_nodes(
     root_dir: Path,
     config: RunConfig,
@@ -594,23 +619,12 @@ def _start_ready_nodes(
             active_local += 1
             started.append(node.id)
             changed = True
-        elif node.role is NodeRole.BUILD:
-            if not _qos_allows(graph, active_qos, node.qos):
+        elif node.role in (NodeRole.BUILD, NodeRole.TEST):
+            outcome = _try_start_slurm_job(root_dir, config, graph, node, active_qos, clock)
+            if outcome is None:
                 continue
             changed = True
-            if _start_slurm_build(root_dir, config, node, clock):
-                if node.qos is not None:
-                    active_qos[node.qos] = active_qos.get(node.qos, 0) + 1
-                started.append(node.id)
-            else:
-                sync_failed = True
-        elif node.role is NodeRole.TEST:
-            if not _qos_allows(graph, active_qos, node.qos):
-                continue
-            changed = True
-            if _start_slurm_test(root_dir, config, graph, node, clock):
-                if node.qos is not None:
-                    active_qos[node.qos] = active_qos.get(node.qos, 0) + 1
+            if outcome:
                 started.append(node.id)
             else:
                 sync_failed = True

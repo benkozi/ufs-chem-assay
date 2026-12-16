@@ -247,11 +247,8 @@ def _probe_and_upload(calls: list[S3SyncConfig], ulid: str) -> tuple[S3SyncConfi
     return probe, upload
 
 
-def test_publish_probes_writes_the_manifest_syncs_and_repoints(
-    run: Run, mocker: MockerFixture
-) -> None:
+def test_publish_probes_syncs_and_repoints_the_suite(run: Run, mocker: MockerFixture) -> None:
     sync = mocker.patch("baselines.publish.sync", side_effect=fake_sync())
-    before = datetime.now(UTC)
     records = _publish(run, _plan(run))
     assert [r.action for r in records] == ["published"] * 3
     assert all(r.suite_updated for r in records)
@@ -269,6 +266,22 @@ def test_publish_probes_writes_the_manifest_syncs_and_repoints(
     assert upload.exclude == []
     assert upload.include == []
     assert not upload.delete
+
+    # The suite now pins the three new ULIDs and nothing else changed.
+    text = run.suite_path.read_text()
+    for record in records:
+        assert f"    ulid: {record.ulid}\n" in text
+        assert record.previous_ulid not in text
+    assert "# Each entry's sweep_selector mirrors `sweep`" in text  # comments kept
+    reloaded = load_suite(run.suite_path)
+    assert [e.ulid for e in reloaded.baseline_comparisons] == [r.ulid for r in records]
+
+
+def test_publish_writes_complete_baseline_manifest(run: Run, mocker: MockerFixture) -> None:
+    mocker.patch("baselines.publish.sync", side_effect=fake_sync())
+    before = datetime.now(UTC)
+    records = _publish(run, _plan(run))
+    bilinear = records[0]
 
     manifest = BaselineManifest.model_validate(
         yaml.safe_load((bilinear.source_dir / BASELINE_CONVENTIONS.manifest).read_text())
@@ -302,15 +315,6 @@ def test_publish_probes_writes_the_manifest_syncs_and_repoints(
     payload = (bilinear.source_dir / "cece_20100101_010000.nc").read_bytes()
     assert first.bytes == len(payload)
     assert first.sha256 == hashlib.sha256(payload).hexdigest()
-
-    # The suite now pins the three new ULIDs and nothing else changed.
-    text = run.suite_path.read_text()
-    for record in records:
-        assert f"    ulid: {record.ulid}\n" in text
-        assert record.previous_ulid not in text
-    assert "# Each entry's sweep_selector mirrors `sweep`" in text  # comments kept
-    reloaded = load_suite(run.suite_path)
-    assert [e.ulid for e in reloaded.baseline_comparisons] == [r.ulid for r in records]
 
 
 def test_publish_primes_the_local_cache_when_configured(
