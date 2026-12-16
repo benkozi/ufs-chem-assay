@@ -101,6 +101,12 @@ Use the harness logger, `logs.get_logger(__name__)`. `print` is a lint error (ru
 - A change to behaviour, the CLI, a run-config key, a setting or the API updates [`README.md`](README.md) in the same change.
 - The docs' YAML snippets are tested against the real models, so keep them valid.
 
+### 7. Markdown prose: unwrapped
+
+- Don't hard-wrap Markdown prose: write one paragraph or list item per line and let editors and GitHub wrap it.
+- Don't rewrap a paragraph that is already wrapped when editing it; pre-commit unwraps it automatically.
+- **Enforced by** `mdformat --wrap no` in pre-commit (with `mdformat-gfm` and `mdformat-frontmatter`), covering all Markdown except `CHANGELOG.md`. Python code blocks inside Markdown are formatted to 100 columns by `ruff format`.
+
 ______________________________________________________________________
 
 ## 🚧 Boundaries
