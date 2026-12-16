@@ -87,9 +87,7 @@ def _publish(
 
 def test_gate_passes_when_only_the_old_comparison_failed(run: Run) -> None:
     combo = run.combos[0]
-    ok, reason = publishable(
-        report_rows("s", combo, failed=("test_baseline_comparison",))
-    )
+    ok, reason = publishable(report_rows("s", combo, failed=("test_baseline_comparison",)))
     assert ok
     assert reason == "driver passed; no other test failed"
 
@@ -219,9 +217,7 @@ def test_load_run_refuses_a_suite_edited_since_the_run(run: Run) -> None:
     # change to the entries is.
     consd = run.combo("MACCITY.map-consd")
     rewrite_suite_ulid(run.suite_path, PREVIOUS_ULIDS[1], consd.combo_id)
-    _, suites, _ = load_run(
-        run.root, run.app, [(run.suite_path, load_suite(run.suite_path))]
-    )
+    _, suites, _ = load_run(run.root, run.app, [(run.suite_path, load_suite(run.suite_path))])
     assert suites[0].baselines["MACCITY.map-consd"].ulid == consd.combo_id
     text = run.suite_path.read_text().replace(
         f"    ulid: {consd.combo_id}\n", f"    ulid: {consd.combo_id}\n    atol: 0.5\n"
@@ -232,9 +228,7 @@ def test_load_run_refuses_a_suite_edited_since_the_run(run: Run) -> None:
         load_run(run.root, run.app, [(run.suite_path, edited)])
 
 
-def test_load_run_refuses_a_suite_the_run_did_not_execute(
-    run: Run, suite_dir: Path
-) -> None:
+def test_load_run_refuses_a_suite_the_run_did_not_execute(run: Run, suite_dir: Path) -> None:
     other = load_suite(suite_dir / "exhaustive-maccity-run-only-suite.yaml")
     with pytest.raises(ValueError, match="exhaustive-maccity-run-only"):
         load_run(run.root, run.app, [(run.suite_path, run.suite), (Path("x"), other)])
@@ -247,13 +241,9 @@ def test_default_selector_names_the_runs_suites(run: Run) -> None:
 # ── publish ───────────────────────────────────────────────────────────────────
 
 
-def _probe_and_upload(
-    calls: list[S3SyncConfig], ulid: str
-) -> tuple[S3SyncConfig, S3SyncConfig]:
+def _probe_and_upload(calls: list[S3SyncConfig], ulid: str) -> tuple[S3SyncConfig, S3SyncConfig]:
     probe = next(c for c in calls if c.dry_run and c.source == f"{_STORE}/{ulid}/")
-    upload = next(
-        c for c in calls if isinstance(c.source, Path) and ulid in str(c.destination)
-    )
+    upload = next(c for c in calls if isinstance(c.source, Path) and ulid in str(c.destination))
     return probe, upload
 
 
@@ -281,9 +271,7 @@ def test_publish_probes_writes_the_manifest_syncs_and_repoints(
     assert not upload.delete
 
     manifest = BaselineManifest.model_validate(
-        yaml.safe_load(
-            (bilinear.source_dir / BASELINE_CONVENTIONS.manifest).read_text()
-        )
+        yaml.safe_load((bilinear.source_dir / BASELINE_CONVENTIONS.manifest).read_text())
     )
     assert manifest.ulid == bilinear.ulid
     assert manifest.store == _STORE
@@ -302,9 +290,7 @@ def test_publish_probes_writes_the_manifest_syncs_and_repoints(
     assert "@" in manifest.published_by
     assert manifest.superseded_ulid == PREVIOUS_ULIDS[0]
     swept = [p for p in manifest.parameters if p.swept]
-    assert [(p.target, p.field, p.value) for p in swept] == [
-        ("MACCITY", "mapalgo", "bilinear")
-    ]
+    assert [(p.target, p.field, p.value) for p in swept] == [("MACCITY", "mapalgo", "bilinear")]
     assert len(manifest.parameters) == 6
     paths = [f.path for f in manifest.files]
     assert paths == sorted(paths)
@@ -352,9 +338,7 @@ def test_publish_refuses_an_occupied_prefix_on_a_fresh_publish(
     assert [r.action for r in results] == ["published", "failed", "published"]
     assert "append-only" in results[1].detail
     assert not (results[1].source_dir / BASELINE_CONVENTIONS.manifest).exists()
-    uploads = [
-        c for c in (call.args[0] for call in sync.call_args_list) if not c.dry_run
-    ]
+    uploads = [c for c in (call.args[0] for call in sync.call_args_list) if not c.dry_run]
     assert len(uploads) == 2  # the refused one was never uploaded
     text = run.suite_path.read_text()
     assert PREVIOUS_ULIDS[1] in text  # the consd entry untouched
@@ -381,9 +365,7 @@ def test_publish_resumes_when_the_directory_was_published_before(
     calls = [call.args[0] for call in sync.call_args_list]
     assert len(calls) == 3
     assert all(c.dry_run for c in calls)
-    assert (
-        first[0].source_dir / BASELINE_CONVENTIONS.manifest
-    ).read_text() == manifest_before
+    assert (first[0].source_dir / BASELINE_CONVENTIONS.manifest).read_text() == manifest_before
     assert all(f"ulid: {r.ulid}\n" in run.suite_path.read_text() for r in results)
 
 
@@ -416,9 +398,7 @@ def test_publish_dry_run_writes_nothing(
     assert all(c.dry_run for c in calls)
     uploads = [c for c in calls if isinstance(c.source, Path)]
     assert all(not c.only_show_errors for c in uploads)
-    assert not any(
-        (r.source_dir / BASELINE_CONVENTIONS.manifest).exists() for r in results
-    )
+    assert not any((r.source_dir / BASELINE_CONVENTIONS.manifest).exists() for r in results)
     assert not cache.exists()
     assert run.suite_path.read_text() == original
     assert any("superseded_ulid" in rec.getMessage() for rec in caplog.records)
@@ -433,15 +413,11 @@ def test_publish_without_suite_update_leaves_the_file_alone(
     assert [r.action for r in results] == ["published"] * 3
     assert not any(r.suite_updated for r in results)
     assert run.suite_path.read_text() == original
-    manifest = yaml.safe_load(
-        (results[0].source_dir / BASELINE_CONVENTIONS.manifest).read_text()
-    )
+    manifest = yaml.safe_load((results[0].source_dir / BASELINE_CONVENTIONS.manifest).read_text())
     assert manifest["superseded_ulid"] == PREVIOUS_ULIDS[0]
 
 
-def test_publish_sync_failure_is_recorded_not_raised(
-    run: Run, mocker: MockerFixture
-) -> None:
+def test_publish_sync_failure_is_recorded_not_raised(run: Run, mocker: MockerFixture) -> None:
     records = _plan(run)
     target = records[1].destination
 
@@ -459,9 +435,7 @@ def test_publish_sync_failure_is_recorded_not_raised(
     assert PREVIOUS_ULIDS[1] in run.suite_path.read_text()
 
 
-def test_publish_only_touches_would_publish_records(
-    run: Run, mocker: MockerFixture
-) -> None:
+def test_publish_only_touches_would_publish_records(run: Run, mocker: MockerFixture) -> None:
     sync = mocker.patch("baselines.publish.sync", side_effect=fake_sync())
     records = _plan(run)
     skipped = records[0].model_copy(update={"action": "skipped", "detail": "x"})
@@ -485,9 +459,7 @@ def test_publish_session_reads_run_yaml_and_publishes(
     )
     assert [r.action for r in results] == ["published"] * 3
     assert sync.call_count == 6
-    assert all(
-        (cache / r.ulid / BASELINE_CONVENTIONS.manifest).is_file() for r in results
-    )
+    assert all((cache / r.ulid / BASELINE_CONVENTIONS.manifest).is_file() for r in results)
     assert all(f"ulid: {r.ulid}\n" in run.suite_path.read_text() for r in results)
 
 
@@ -540,9 +512,7 @@ def test_directory_store_is_append_only_and_resumes(
             )
     again = _publish(run, _plan(run, store=str(store)), baseline_root=None)
     assert [r.action for r in again] == ["published", "failed", "published"]
-    assert all(
-        "already in the store" in r.detail for r in again if r.action == "published"
-    )
+    assert all("already in the store" in r.detail for r in again if r.action == "published")
     assert run.suite_path.read_text() == original_text
 
 
@@ -646,9 +616,7 @@ def test_rewrite_refuses_zero_and_ambiguous_matches(run: Run) -> None:
     text = run.suite_path.read_text().replace(PREVIOUS_ULIDS[2], PREVIOUS_ULIDS[1])
     run.suite_path.write_text(text)
     with pytest.raises(ValueError, match="2 `ulid:` lines"):
-        rewrite_suite_ulid(
-            run.suite_path, PREVIOUS_ULIDS[1], "01JNEWNEWNEWNEWNEWNEWNEWNE"
-        )
+        rewrite_suite_ulid(run.suite_path, PREVIOUS_ULIDS[1], "01JNEWNEWNEWNEWNEWNEWNEWNE")
     assert run.suite_path.read_text() == text
 
 
@@ -679,9 +647,7 @@ def _store_dir_with(tmp_path: Path, ulids: list[str]) -> Path:
     for ulid in ulids:
         (store / ulid / "plots-overview").mkdir(parents=True)
         (store / ulid / "cece_20100101_010000.nc").write_bytes(b"nc " + ulid.encode())
-        (store / ulid / BASELINE_CONVENTIONS.manifest).write_text(
-            f"ulid: {ulid}\nstore: x\n"
-        )
+        (store / ulid / BASELINE_CONVENTIONS.manifest).write_text(f"ulid: {ulid}\nstore: x\n")
     return store
 
 
@@ -783,9 +749,7 @@ def test_unreachable_store_fails_every_absent_baseline_naming_fetch(
 ) -> None:
     root = tmp_path / "root"
     (root / _ulids(run)[0]).mkdir(parents=True)
-    mocker.patch(
-        "baselines.stage.check_reachable", side_effect=ConnectionError("no network")
-    )
+    mocker.patch("baselines.stage.check_reachable", side_effect=ConnectionError("no network"))
     sync = mocker.patch("baselines.stage.sync")
     results = ensure_baselines([run.suite], _STORE, root)
     assert [r.state for r in results] == ["local", "failed", "failed"]
@@ -803,9 +767,7 @@ def test_states_are_logged_once_grouped_by_state_and_reason(
     store = _store_dir_with(tmp_path, ulids[1:])
     root = tmp_path / "root"
     (root / ulids[0]).mkdir(parents=True)
-    with caplog.at_level(
-        "INFO", logger=f"{IDENTITY_CONVENTIONS.harness_name}.baselines"
-    ):
+    with caplog.at_level("INFO", logger=f"{IDENTITY_CONVENTIONS.harness_name}.baselines"):
         results = ensure_baselines([run.suite], str(store), root)
     assert [r.state for r in results] == ["local", "synced", "synced"]
     messages = [r.getMessage() for r in caplog.records]
@@ -815,18 +777,14 @@ def test_states_are_logged_once_grouped_by_state_and_reason(
     ]
     assert all(r.levelno == logging.INFO for r in caplog.records)
     caplog.clear()
-    with caplog.at_level(
-        "INFO", logger=f"{IDENTITY_CONVENTIONS.harness_name}.baselines"
-    ):
+    with caplog.at_level("INFO", logger=f"{IDENTITY_CONVENTIONS.harness_name}.baselines"):
         results = ensure_baselines([run.suite], _STORE, None)
     errors = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert len(errors) == 1
     assert (
         errors[0]
         .getMessage()
-        .startswith(
-            f"3 baselines failed ({', '.join(ulids)}): absent and ASSAY_BASELINE_ROOT_DIR"
-        )
+        .startswith(f"3 baselines failed ({', '.join(ulids)}): absent and ASSAY_BASELINE_ROOT_DIR")
     )
     assert not any(ulid in r.detail for r in results for ulid in ulids)
 
@@ -889,9 +847,7 @@ def test_cache_already_present_and_cache_copy_failure(
     mocker.patch("baselines.publish.sync", side_effect=fake_sync())
     cache = tmp_path / "cache"
     records = _plan(run)
-    (cache / records[0].ulid).mkdir(
-        parents=True
-    )  # a fresh publish into an occupied cache
+    (cache / records[0].ulid).mkdir(parents=True)  # a fresh publish into an occupied cache
     with caplog.at_level("WARNING"):
         results = _publish(run, records[:1], baseline_root=cache)
     assert results[0].action == "published"
@@ -899,9 +855,7 @@ def test_cache_already_present_and_cache_copy_failure(
     mocker.patch("baselines.publish.shutil.copytree", side_effect=OSError("ro"))
     with caplog.at_level("ERROR"):
         results = _publish(run, records[1:2], baseline_root=cache)
-    assert (
-        results[0].action == "published"
-    )  # the store has it; the cache is best effort
+    assert results[0].action == "published"  # the store has it; the cache is best effort
     assert any("cache copy" in r.getMessage() for r in caplog.records)
 
 
@@ -912,9 +866,7 @@ def test_repoint_failure_keeps_the_baseline_published(
     records = _plan(run)
     # The entry's ulid line vanishes before the repoint: nothing to rewrite.
     run.suite_path.write_text(
-        run.suite_path.read_text().replace(
-            records[0].previous_ulid, "01JGONEGONEGONEGONEGONEGON"
-        )
+        run.suite_path.read_text().replace(records[0].previous_ulid, "01JGONEGONEGONEGONEGONEGON")
     )
     with caplog.at_level("ERROR"):
         results = _publish(run, records[:1])

@@ -30,8 +30,7 @@ class AnalysisConventions(StrictModel):
     stats_per_variable: int = Field(
         8,
         description=(
-            "How many statistics each variable gets: count, sum, mean, std, min, max, "
-            "median"
+            "How many statistics each variable gets: count, sum, mean, std, min, max, median"
         ),
     )
 
@@ -142,9 +141,7 @@ def spatial_variables(ds: xr.Dataset) -> list[str]:
     fields: list[str] = []
     for name, var in ds.data_vars.items():
         dims = set(var.dims)
-        if np.issubdtype(var.dtype, np.number) and (
-            {"lat", "lon"} <= dims or "node" in dims
-        ):
+        if np.issubdtype(var.dtype, np.number) and ({"lat", "lon"} <= dims or "node" in dims):
             fields.append(str(name))
         else:
             logger.debug("skipping non-spatial variable %s %s", name, tuple(dims))
@@ -197,9 +194,7 @@ def compute_file_stats(
                 mean=float(mean),
                 std=float(std),
                 min=float(minimum),
-                min_positive=(
-                    None if np.isnan(float(min_positive)) else float(min_positive)
-                ),
+                min_positive=(None if np.isnan(float(min_positive)) else float(min_positive)),
                 max=float(maximum),
                 median=float(median),
             )

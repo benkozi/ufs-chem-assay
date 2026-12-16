@@ -115,9 +115,7 @@ def test_env_root_dir_satisfies_requirement(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("root", ["missing", "not-a-checkout"])
-def test_harness_only_session_never_touches_the_checkout(
-    tmp_path: Path, root: str
-) -> None:
+def test_harness_only_session_never_touches_the_checkout(tmp_path: Path, root: str) -> None:
     # The harness suite shares the session conftest with the driver tests,
     # but collects none of them: a set-but-missing (or non-git) CECE_ROOT_DIR
     # must not fail it — the setup script exports the root before CECE is
@@ -133,9 +131,7 @@ def test_harness_only_session_never_touches_the_checkout(
             sys.executable,
             "-m",
             "pytest",
-            str(
-                _RUNNER_ROOT / "src" / "tests" / "ufs_chem_assay" / "test_platforms.py"
-            ),
+            str(_RUNNER_ROOT / "src" / "tests" / "ufs_chem_assay" / "test_platforms.py"),
             "-q",
             "-p",
             "no:cacheprovider",
@@ -262,9 +258,7 @@ def test_missing_declared_input_is_usage_error_naming_fetch(tmp_path: Path) -> N
     result = _run_pytest([], tmp_path, {"CECE_ROOT_DIR": str(tmp_path)})
     assert result.returncode == _USAGE_ERROR, result.stdout + result.stderr
     assert str(tmp_path / "data" / "MACCity_4x5.nc") in result.stderr
-    assert (
-        "ufs-chem-assay fetch --suite-config=simple-maccity-suite.yaml" in result.stderr
-    )
+    assert "ufs-chem-assay fetch --suite-config=simple-maccity-suite.yaml" in result.stderr
 
 
 def test_dry_run_needs_no_inputs(tmp_path: Path) -> None:

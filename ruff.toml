@@ -2,6 +2,7 @@
 # extended the CECE repo-root ruff.toml, whose only content was spack-specific
 # per-file-ignores that do not apply here).
 target-version = "py311"
+line-length = 100
 
 [lint]
 # Beyond ruff's default rule set (the expanded set since ruff 0.16 --
@@ -40,10 +41,3 @@ ignore = ["TRY004"]
 [lint.flake8-unused-arguments]
 # `**kwargs` in a mock's side_effect lambda is the signature, not a value.
 ignore-variadic-names = true
-
-[format]
-# ruff >= 0.16 formats Python code blocks inside Markdown. design/ holds
-# records, not maintained code (codespell, yamlfix/yamllint, and the
-# whitespace hooks skip it for the same reason); README and docs/ keep it.
-# The relative glob: a bare "design" matches nothing here (verified, 0.17.0).
-exclude = ["design/**"]

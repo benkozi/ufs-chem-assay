@@ -51,9 +51,7 @@ def test_ursa_defaults_to_the_slurm_runtime() -> None:
     assert _slurm().runtime is Runtime.SLURM
 
 
-@pytest.mark.parametrize(
-    ("seconds", "minutes"), [(10, 1), (60, 1), (61, 2), (120, 2), (300, 5)]
-)
+@pytest.mark.parametrize(("seconds", "minutes"), [(10, 1), (60, 1), (61, 2), (120, 2), (300, 5)])
 def test_timeout_rounds_up_to_whole_minutes(seconds: int, minutes: int) -> None:
     assert slurm_minutes(seconds) == minutes
 
@@ -135,21 +133,14 @@ def test_render_job_script_golden() -> None:
     assert "export FI_PROVIDER=tcp" in body
     # The PMI fix: MPI programs inside a batch job must be launched by srun;
     # the srun options are the ASSAY_SRUN_ARGS setting, rendered verbatim.
-    launch = body.index(
-        "srun --ntasks=1 ./build/cece_standalone_driver /host/out/01ABC/01ABC.yaml"
-    )
+    launch = body.index("srun --ntasks=1 ./build/cece_standalone_driver /host/out/01ABC/01ABC.yaml")
     # Wall time and memory in the .out (the author's cece_job.sh): tic/toc
     # around the launch, then RDHPCS's report-mem, guarded so the script runs
     # (and exits 0) on any Slurm machine.
     assert body[launch - 1] == 'echo "tic: $(date -u +%Y-%m-%dT%H:%M:%SZ)"'
     assert body[launch + 1] == 'echo "toc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"'
-    assert (
-        body[-1]
-        == "if command -v report-mem >/dev/null 2>&1; then report-mem || true; fi"
-    )
-    assert body.index("module load cece_ursa.intelllvm") < body.index(
-        "export I_MPI_FABRICS=shm"
-    )
+    assert body[-1] == "if command -v report-mem >/dev/null 2>&1; then report-mem || true; fi"
+    assert body.index("module load cece_ursa.intelllvm") < body.index("export I_MPI_FABRICS=shm")
 
 
 def test_render_job_script_without_modules_or_env() -> None:
@@ -197,10 +188,7 @@ def test_write_job_script_renders_from_settings(tmp_path: Path) -> None:
         "module load cece_ursa.intelllvm",
         "module list",
     ]
-    assert (
-        f"srun --ntasks=1 ./build/cece_standalone_driver {tmp_path}/x.yaml"
-        in text.splitlines()
-    )
+    assert f"srun --ntasks=1 ./build/cece_standalone_driver {tmp_path}/x.yaml" in text.splitlines()
 
 
 def test_write_job_script_loads_the_configured_module_environment(
@@ -396,9 +384,7 @@ def test_finish_driver_job_fails_a_job_that_did_not_complete_whatever_its_exit_c
         (None, False),
     ],
 )
-def test_accounting_says_whether_the_job_completed(
-    state: str | None, completed: bool
-) -> None:
+def test_accounting_says_whether_the_job_completed(state: str | None, completed: bool) -> None:
     accounting = _accounting("x", 0).model_copy(update={"state": state})
     assert accounting.completed is completed
 
@@ -468,9 +454,7 @@ def test_slurm_roots_are_host_roots() -> None:
 
 def test_docker_and_native_paths_unchanged_by_the_new_runtime() -> None:
     docker = Settings(platform=Platform.LOCAL)
-    assert (
-        build_command(docker, _APP, _CECE, PurePosixPath("/work/x.yaml"))[0] == "docker"
-    )
+    assert build_command(docker, _APP, _CECE, PurePosixPath("/work/x.yaml"))[0] == "docker"
     native = Settings(platform=Platform.URSA, runtime=Runtime.NATIVE)
     assert build_command(native, _APP, _CECE, PurePosixPath("/h/x.yaml")) == [
         "/host/cece/build/cece_standalone_driver",

@@ -58,15 +58,11 @@ def rendered(tmp_path: Path) -> Path:
     """A `run --dry-run` of the Ursa template at tmp_path/root: the
     effective config and the scripts are on disk, nothing executed."""
     config = run_config_file(tmp_path, root_dir=tmp_path / "root")
-    assert (
-        main(["run", f"--config-file={config}", "--application=cece", "--dry-run"]) == 0
-    )
+    assert main(["run", f"--config-file={config}", "--application=cece", "--dry-run"]) == 0
     return tmp_path / "root"
 
 
-def _activate_sessions(
-    root: Path, *, harness_state: NodeState = NodeState.RUNNING
-) -> None:
+def _activate_sessions(root: Path, *, harness_state: NodeState = NodeState.RUNNING) -> None:
     """Turn a dry-run graph into a live graph where upstream source/build/data
     nodes have passed and harness nodes are in `harness_state` (Phase B, pid=None)."""
     graph = read_graph(root)
@@ -98,9 +94,7 @@ def _fake_local_resume(
     """Stand-in for `cli.scheduler._spawn_local_worker` that immediately writes
     the exit file and evaluates the session's ledger."""
 
-    def _spawn(
-        root_dir: Path, graph: object, node: object, clock: Callable[[], datetime]
-    ) -> None:
+    def _spawn(root_dir: Path, graph: object, node: object, clock: Callable[[], datetime]) -> None:
         from cli.graph import GraphNode, TaskGraph
 
         assert isinstance(graph, TaskGraph)
@@ -171,10 +165,7 @@ def test_watch_once_reports_status_without_starting(
     spawn.assert_not_called()
     states.assert_not_called()  # nothing running to ask about
     messages = [r.getMessage() for r in caplog.records]
-    assert any(
-        "watch: 4 pending, 0 running, 3 passed, 0 failed, 0 blocked" in m
-        for m in messages
-    )
+    assert any("watch: 4 pending, 0 running, 3 passed, 0 failed, 0 blocked" in m for m in messages)
 
 
 def test_watch_evaluates_each_session_when_its_jobs_are_gone(
@@ -183,9 +174,7 @@ def test_watch_evaluates_each_session_when_its_jobs_are_gone(
     _activate_sessions(rendered)
     _ledger(rendered, "simple-maccity", ["10", "11", "12"])
     _ledger(rendered, "gcafs-anthro", ["20"])
-    states = mocker.patch(
-        "cli.scheduler.queue_states", side_effect=[{"20": "RUNNING"}, {}, {}]
-    )
+    states = mocker.patch("cli.scheduler.queue_states", side_effect=[{"20": "RUNNING"}, {}, {}])
     spawn = mocker.patch(
         "cli.scheduler._spawn_local_worker",
         side_effect=_fake_local_resume(rendered, write_clean=True),
@@ -245,9 +234,7 @@ def test_watch_reports_a_resume_that_died_and_moves_on(
     assert read_ledger(_session_root(rendered, "simple-maccity")).evaluated_at is None
 
 
-def test_watch_narrows_to_sessions_and_applications(
-    rendered: Path, mocker: MockerFixture
-) -> None:
+def test_watch_narrows_to_sessions_and_applications(rendered: Path, mocker: MockerFixture) -> None:
     _activate_sessions(rendered)
     _ledger(rendered, "gcafs-anthro", ["20"])
     mocker.patch("cli.scheduler.queue_states", return_value={})
@@ -321,9 +308,7 @@ def test_watch_clean_errors(
     assert "ufs-chem-assay run" in caplog.records[-1].getMessage()
     # Re-create live graph to test selector errors.
     config = run_config_file(tmp_path, root_dir=rendered)
-    assert (
-        main(["run", f"--config-file={config}", "--application=cece", "--dry-run"]) == 0
-    )
+    assert main(["run", f"--config-file={config}", "--application=cece", "--dry-run"]) == 0
     _activate_sessions(rendered)
     # An unconfigured session or application.
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
@@ -362,8 +347,7 @@ def test_watch_interrupt_ends_the_tick(
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _watch(rendered, "--session", "gcafs-anthro") == 130
     assert any(
-        f"ufs-chem-assay cancel --root-dir={rendered}" in r.getMessage()
-        for r in caplog.records
+        f"ufs-chem-assay cancel --root-dir={rendered}" in r.getMessage() for r in caplog.records
     )
 
 
@@ -401,9 +385,7 @@ def _cli_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.name == _CLI_LOGGER]
 
 
-def test_report_over_the_effective_config(
-    rendered: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_report_over_the_effective_config(rendered: Path, caplog: pytest.LogCaptureFixture) -> None:
     # Nothing submitted yet: two not-submitted sessions, exit 1.
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _report(rendered) == 1
@@ -417,10 +399,7 @@ def test_report_over_the_effective_config(
     clean_root(_session_root(rendered, "simple-maccity"))
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
-        assert (
-            _report(rendered, "--session", "simple-maccity", "--application", "cece")
-            == 0
-        )
+        assert _report(rendered, "--session", "simple-maccity", "--application", "cece") == 0
     messages = [r.getMessage() for r in caplog.records]
     assert messages[-1] == "report: no issue in 1 session(s); exit 0"
     assert _report(rendered) == 1
@@ -460,9 +439,7 @@ def test_report_reads_the_logs_and_writes_yaml(
     messages = [r.getMessage() for r in caplog.records]
     assert "    test_nc_file_count: AssertionError: 2 != 3" in messages
     assert f"    see: {log}" in messages
-    assert messages[-2] == (
-        "report: 1 issue(s) in 1 of 1 session(s) and 3 stage(s); exit 1"
-    )
+    assert messages[-2] == ("report: 1 issue(s) in 1 of 1 session(s) and 3 stage(s); exit 1")
     assert messages[-1] == f"wrote {out}"
     with open(out) as f:
         loaded = RunReport.model_validate(yaml.safe_load(f))
@@ -487,10 +464,7 @@ def test_report_output_root(
         assert main(["report", f"--output-root={root}", "--tail", "0"]) == 0
     messages = _cli_messages(caplog)
     assert messages[0] == "logs: none (output root given directly)"
-    assert (
-        messages[1]
-        == "report: 1 session(s) (generated " + messages[1].split("(generated ")[1]
-    )
+    assert messages[1] == "report: 1 session(s) (generated " + messages[1].split("(generated ")[1]
     # The directory name stands in for the session; the application is run.yaml's.
     assert messages[2].startswith(f"simple-maccity  run {RUN_ID}  evaluated (exit 0)")
     assert messages[-1] == "report: no issue in 1 session(s); exit 0"
@@ -522,9 +496,7 @@ def test_report_clean_errors(
     # A config without submit_only is reportable (unlike watchable): its
     # nameless session renders as the application.
     local = run_config_file(tmp_path, "local.yaml", root_dir=tmp_path / "local-root")
-    assert (
-        main(["run", f"--config-file={local}", "--application=cece", "--dry-run"]) == 0
-    )
+    assert main(["run", f"--config-file={local}", "--application=cece", "--dry-run"]) == 0
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert _report(tmp_path / "local-root") == 1
     messages = [r.getMessage().split() for r in caplog.records]

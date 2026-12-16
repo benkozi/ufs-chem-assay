@@ -16,9 +16,7 @@ class CatchemApplication(NoDriverApplication):
     checkout_dirname = "CATChem"
     settings_model = CatchemSettings
     run_section_model = cli.CatchemRunSection
-    stages: ClassVar[frozenset[Stage]] = frozenset(
-        {Stage.SOURCE, Stage.BUILD, Stage.TEST}
-    )
+    stages: ClassVar[frozenset[Stage]] = frozenset({Stage.SOURCE, Stage.BUILD, Stage.TEST})
 
     def stage_lines(
         self, stage: Stage, config: RunConfigView, section: ApplicationRunSection

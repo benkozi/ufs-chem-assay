@@ -77,8 +77,7 @@ class ComparisonConventions(StrictModel):
             "diff_median",
         ],
         description=(
-            "The per-variable statistic columns, shared by both CSV writers so they "
-            "cannot drift."
+            "The per-variable statistic columns, shared by both CSV writers so they cannot drift."
         ),
     )
     metadata_columns: list[str] = Field(
@@ -155,9 +154,7 @@ class VariableComparison(StrictModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str = Field(description="Variable name")
-    dtype_match: bool = Field(
-        description="Whether realization and baseline dtypes are identical"
-    )
+    dtype_match: bool = Field(description="Whether realization and baseline dtypes are identical")
     data_match: bool = Field(
         description="Whether the data matched (bit-for-bit or within atol + rtol * |baseline|)"
     )
@@ -180,24 +177,14 @@ class VariableComparison(StrictModel):
         None,
         description="Number of elements failing the data check under the tolerances (NaN-position mismatches included); data_match iff 0",
     )
-    diff_sum: float | None = Field(
-        None, description="Sum of the difference values (nan-aware)"
-    )
-    diff_mean: float | None = Field(
-        None, description="Mean of the difference values (nan-aware)"
-    )
+    diff_sum: float | None = Field(None, description="Sum of the difference values (nan-aware)")
+    diff_mean: float | None = Field(None, description="Mean of the difference values (nan-aware)")
     diff_std: float | None = Field(
         None, description="Standard deviation of the difference values (nan-aware)"
     )
-    diff_min: float | None = Field(
-        None, description="Minimum difference value (nan-aware)"
-    )
-    diff_max: float | None = Field(
-        None, description="Maximum difference value (nan-aware)"
-    )
-    diff_median: float | None = Field(
-        None, description="Median difference value (nan-aware)"
-    )
+    diff_min: float | None = Field(None, description="Minimum difference value (nan-aware)")
+    diff_max: float | None = Field(None, description="Maximum difference value (nan-aware)")
+    diff_median: float | None = Field(None, description="Median difference value (nan-aware)")
     detail: str | None = Field(
         None, description="Human-readable mismatch detail; None when everything matched"
     )
@@ -249,12 +236,8 @@ class FileComparison(StrictModel):
     format_match: bool = Field(
         description="Whether the NetCDF data models (e.g. NETCDF4) are identical"
     )
-    dimensions_match: bool = Field(
-        description="Whether dimension names and sizes are identical"
-    )
-    variables_match: bool = Field(
-        description="Whether the variable name sets are identical"
-    )
+    dimensions_match: bool = Field(description="Whether dimension names and sizes are identical")
+    variables_match: bool = Field(description="Whether the variable name sets are identical")
     global_attributes_match: bool = Field(
         description="Whether the global attribute dictionaries are identical"
     )
@@ -294,9 +277,7 @@ class FileComparison(StrictModel):
 
 def _nccmp_options(text: str) -> tuple[dict[str, list[str]], list[str]]:
     """The lists the modeled options fill, and every other option, verbatim."""
-    found: dict[str, list[str]] = {
-        key: [] for key in COMPARISON_CONVENTIONS.nccmp_lists
-    }
+    found: dict[str, list[str]] = {key: [] for key in COMPARISON_CONVENTIONS.nccmp_lists}
     try:
         tokens = shlex.split(text)
     except ValueError:
@@ -362,9 +343,7 @@ class NccmpRules(StrictModel):
         """The rules of a test's CMP_DATAONLY, nccmp_exclude and
         nccmp_exclude_attr (option strings, passed to nccmp verbatim, so any
         option may sit in either)."""
-        lists: dict[str, list[str]] = {
-            key: [] for key in COMPARISON_CONVENTIONS.nccmp_lists
-        }
+        lists: dict[str, list[str]] = {key: [] for key in COMPARISON_CONVENTIONS.nccmp_lists}
         unsupported: list[str] = []
         for text in (nccmp_exclude, nccmp_exclude_attr):
             found, others = _nccmp_options(text)
@@ -384,9 +363,7 @@ class BaselineComparisonResult(StrictModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run_id: str = Field(
-        description="Session ULID of the run that produced the realization"
-    )
+    run_id: str = Field(description="Session ULID of the run that produced the realization")
     application: str = Field(
         description="Registry name of the application the realization was produced by"
     )
@@ -398,9 +375,7 @@ class BaselineComparisonResult(StrictModel):
     rtol: float = Field(
         description="Relative data tolerance used, scaled by |baseline| (both 0 = bit-for-bit)"
     )
-    file_names_match: bool = Field(
-        description="Whether the NetCDF file name sets are identical"
-    )
+    file_names_match: bool = Field(description="Whether the NetCDF file name sets are identical")
     config_match: bool = Field(
         description=(
             "Whether the combination's generated driver configuration equals the "
@@ -411,9 +386,7 @@ class BaselineComparisonResult(StrictModel):
     config_detail: str | None = Field(
         None, description="Why the configurations differ; None when they match"
     )
-    files: list[FileComparison] = Field(
-        description="Per-file outcomes for the common files"
-    )
+    files: list[FileComparison] = Field(description="Per-file outcomes for the common files")
     passed: bool = Field(description="Whether the whole comparison passed")
 
     def failure_summary(self) -> str:
@@ -459,11 +432,7 @@ def resolve_baseline_comparisons(
     resolved: dict[str, BaselineComparison] = {}
     for position, entry in enumerate(comparisons):
         selector_repr = entry.sweep_selector.model_dump(exclude_none=True)
-        matches = [
-            combo
-            for combo in combos
-            if app.selector_matches(entry.sweep_selector, combo)
-        ]
+        matches = [combo for combo in combos if app.selector_matches(entry.sweep_selector, combo)]
         if not matches:
             raise ValueError(
                 f"baseline_comparisons[{position}] (ulid {entry.ulid}, selector {selector_repr}) "
@@ -549,8 +518,7 @@ def _compare_variable(
         )
 
     if not (
-        np.issubdtype(realization.dtype, np.number)
-        and np.issubdtype(baseline.dtype, np.number)
+        np.issubdtype(realization.dtype, np.number) and np.issubdtype(baseline.dtype, np.number)
     ):
         real_arr = np.asarray(realization.values)
         base_arr = np.asarray(baseline.values)
@@ -602,9 +570,7 @@ def _compare_variable(
     base = dsa.asarray(baseline.data)
     # Differences in float64: an integer difference never wraps.
     real_f, base_f = real.astype(np.float64), base.astype(np.float64)
-    if np.issubdtype(realization.dtype, np.floating) or np.issubdtype(
-        baseline.dtype, np.floating
-    ):
+    if np.issubdtype(realization.dtype, np.floating) or np.issubdtype(baseline.dtype, np.floating):
         nan_positions_equal = dsa.isnan(real_f) == dsa.isnan(base_f)
         both_nan = (dsa.isnan(real_f) & dsa.isnan(base_f)) if nan_equal else None
         elements_ok = _close(real, base, atol, rtol, both_nan) & nan_positions_equal
@@ -758,12 +724,8 @@ def _compare_file(
         # other global attribute is exact, name and value.
         volatile = set(ignore_global_attributes)
         global_attributes_match = set(real.attrs) == set(base.attrs) and (
-            _stringified_attrs(
-                {k: v for k, v in real.attrs.items() if k not in volatile}
-            )
-            == _stringified_attrs(
-                {k: v for k, v in base.attrs.items() if k not in volatile}
-            )
+            _stringified_attrs({k: v for k, v in real.attrs.items() if k not in volatile})
+            == _stringified_attrs({k: v for k, v in base.attrs.items() if k not in volatile})
         )
 
         variables = [
@@ -809,11 +771,7 @@ def _compare_file(
                     )
                 )
             # Global attributes the verdict does not judge are metadata.
-            unjudged = (
-                set(real_globals) | set(base_globals)
-                if not judged_globals
-                else global_skip
-            )
+            unjudged = set(real_globals) | set(base_globals) if not judged_globals else global_skip
             changes += _attribute_changes(
                 COMPARISON_CONVENTIONS.global_variable,
                 real_globals,
@@ -837,11 +795,7 @@ def _compare_file(
                     _stringified_attrs(dict(base[variable.name].attrs)),
                     skip=() if variable.values_match else ("checksum",),
                 )
-            parity = (
-                variables_match
-                and globals_ok
-                and all(bool(v.values_match) for v in variables)
-            )
+            parity = variables_match and globals_ok and all(bool(v.values_match) for v in variables)
             if tolerance is not None:
                 loose = (
                     variables_match
@@ -872,9 +826,7 @@ def _compare_file(
         metadata_changes=changes,
     )
     verdict = passed if parity is None else parity
-    logger.info(
-        "compared %s: %s", realization_path.name, "passed" if verdict else "FAILED"
-    )
+    logger.info("compared %s: %s", realization_path.name, "passed" if verdict else "FAILED")
     return comparison
 
 
@@ -956,9 +908,7 @@ def compare_with_baseline(
         )
 
     files = [
-        _compare_file(
-            combo_dir / name, baseline_dir / name, atol, rtol, ignore_global_attributes
-        )
+        _compare_file(combo_dir / name, baseline_dir / name, atol, rtol, ignore_global_attributes)
         for name in sorted(real_names & base_names)
     ]
     config_match, config_detail = (
@@ -987,22 +937,17 @@ def compare_with_baseline(
     if passed:
         logger.info("comparison passed for combo %s", combo)
     else:
-        logger.error(
-            "comparison FAILED for combo %s: %s", combo, result.failure_summary()
-        )
+        logger.error("comparison FAILED for combo %s: %s", combo, result.failure_summary())
     return result
 
 
 def _statistic_cells(variable: VariableComparison) -> dict[str, object]:
     return {
-        column: getattr(variable, column)
-        for column in COMPARISON_CONVENTIONS.statistic_columns
+        column: getattr(variable, column) for column in COMPARISON_CONVENTIONS.statistic_columns
     }
 
 
-def write_comparison_csv(
-    result: BaselineComparisonResult, csv_path: Path
-) -> pd.DataFrame:
+def write_comparison_csv(result: BaselineComparisonResult, csv_path: Path) -> pd.DataFrame:
     """Flatten one combination's comparison result to CSV: one row per
     (file, variable), replacing the former YAML artifact."""
     rows = []
@@ -1057,9 +1002,7 @@ class MemberComparison(StrictModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    member: str = Field(
-        description="The path relative to both directories (RESTART/... included)"
-    )
+    member: str = Field(description="The path relative to both directories (RESTART/... included)")
     kind: Literal["netcdf", "bytes"] = Field(
         description="netcdf when the extension starts with nc (rt.sh's rule), else bytes (rt.sh's cmp)"
     )
@@ -1120,18 +1063,14 @@ class DirectoryComparison(StrictModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     run_dir: Path = Field(description="The run directory (rt.sh's RUNDIR)")
-    baseline_dir: Path = Field(
-        description="The baseline directory rt.sh compared against"
-    )
+    baseline_dir: Path = Field(description="The baseline directory rt.sh compared against")
     baseline_dir_exists: bool = Field(
         description="Whether the baseline directory exists; nothing is compared when it does not"
     )
     atol: float = Field(description="The looser check's absolute tolerance (0: none)")
     rtol: float = Field(description="The looser check's relative tolerance (0: none)")
     rules: NccmpRules = Field(description="The nccmp rules the verdict follows")
-    members: list[MemberComparison] = Field(
-        description="One entry per member, in the order given"
-    )
+    members: list[MemberComparison] = Field(description="One entry per member, in the order given")
 
     @property
     def passed(self) -> bool:
@@ -1183,14 +1122,10 @@ def _compare_member(
                 byte_identical=filecmp.cmp(run_path, base_path, shallow=False),
                 detail="byte comparison only",
             )
-        file = _compare_file(
-            run_path, base_path, 0.0, 0.0, rules=rules, tolerance=tolerance
-        )
+        file = _compare_file(run_path, base_path, 0.0, 0.0, rules=rules, tolerance=tolerance)
     except (OSError, ValueError, RuntimeError) as exc:
         logger.error("cannot compare %s: %s", member, exc)
-        return MemberComparison(
-            member=member, kind=kind, status="error", detail=str(exc)
-        )
+        return MemberComparison(member=member, kind=kind, status="error", detail=str(exc))
     return MemberComparison(member=member, kind=kind, status="compared", file=file)
 
 
@@ -1289,9 +1224,7 @@ def write_metadata_changes_csv(
     result: DirectoryComparison, test: str, csv_path: Path
 ) -> pd.DataFrame:
     """Every metadata change of the comparison, one row each."""
-    rows = [
-        {"test": test, **change.model_dump()} for change in result.metadata_changes()
-    ]
+    rows = [{"test": test, **change.model_dump()} for change in result.metadata_changes()]
     frame = pd.DataFrame(rows, columns=COMPARISON_CONVENTIONS.metadata_columns)
     frame.to_csv(csv_path, index=False)
     logger.info("wrote %s metadata change(s) to %s", len(frame), csv_path)

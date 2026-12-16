@@ -102,13 +102,9 @@ class InputFile(StrictModel):
     def _relative_and_clean(cls, value: PurePosixPath) -> PurePosixPath:
         parts = value.parts
         if not parts or value.is_absolute():
-            raise ValueError(
-                f"dst must be a non-empty relative path, got {str(value)!r}"
-            )
+            raise ValueError(f"dst must be a non-empty relative path, got {str(value)!r}")
         if any(part in ("..", ".") for part in parts):
-            raise ValueError(
-                f"dst must not contain '.' or '..' parts, got {str(value)!r}"
-            )
+            raise ValueError(f"dst must not contain '.' or '..' parts, got {str(value)!r}")
         return value
 
     @field_validator("sources", mode="after")
@@ -133,9 +129,7 @@ class InputFile(StrictModel):
                     "must declare sha256 — without both, any non-empty file would pass"
                 )
             if self.public:
-                raise ValueError(
-                    f"inputs: {str(self.dst)!r} has no url, so public has no meaning"
-                )
+                raise ValueError(f"inputs: {str(self.dst)!r} has no url, so public has no meaning")
         elif self.sources:
             raise ValueError(
                 f"inputs: {str(self.dst)!r} has a url, so sources has no meaning "
@@ -286,9 +280,7 @@ class Plotting(StrictModel):
     floor is a rule (decades below the maximum, never below the suite-wide
     smallest positive value) or an explicit value."""
 
-    enabled: bool = Field(
-        True, description="Render spatial plots per NetCDF into <combo>/plots/"
-    )
+    enabled: bool = Field(True, description="Render spatial plots per NetCDF into <combo>/plots/")
     gif_enabled: bool = Field(
         True, description="Assemble the per-variable plots into an animated GIF"
     )
@@ -312,8 +304,7 @@ class Plotting(StrictModel):
         None,
         gt=0,
         description=(
-            "log/symlog: an explicit floor in data units; overrides decades "
-            "(ignored under linear)"
+            "log/symlog: an explicit floor in data units; overrides decades (ignored under linear)"
         ),
     )
     bias_scale: BiasColorScale = Field(
@@ -528,9 +519,7 @@ class RunManifest(StrictModel):
             "null for a session pytest ran directly"
         ),
     )
-    application: str = Field(
-        description="Registry name of the application the session ran"
-    )
+    application: str = Field(description="Registry name of the application the session ran")
     # Required-but-nullable: every writer must state the SHA explicitly —
     # null is the deliberate "no checkout configured" record (checkout-less
     # dry-runs), never an accidental omission.
@@ -560,9 +549,7 @@ class RunManifest(StrictModel):
             "from a git checkout"
         ),
     )
-    platform: Platform = Field(
-        description="Machine the session ran on (settings.platform)"
-    )
+    platform: Platform = Field(description="Machine the session ran on (settings.platform)")
     runtime: Runtime = Field(
         description="How the driver was spawned: docker, native, or slurm (settings.runtime)"
     )
@@ -601,9 +588,7 @@ class RunManifest(StrictModel):
         if not isinstance(value, list):
             return value
         return [
-            get_application(
-                entry.get("application", "cece")
-            ).suite_model.model_validate(entry)
+            get_application(entry.get("application", "cece")).suite_model.model_validate(entry)
             if isinstance(entry, dict)
             else entry
             for entry in value

@@ -19,9 +19,7 @@ def output_store(args: argparse.Namespace) -> str | None:
     as an init kwarg (validated like the setting), else the setting. None
     with the error logged when the store is unreachable or invalid."""
     try:
-        settings = (
-            Settings() if args.store is None else Settings(output_store=args.store)
-        )
+        settings = Settings() if args.store is None else Settings(output_store=args.store)
     except ValueError as exc:
         logger.error("%s", exc)
         return None

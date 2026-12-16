@@ -95,13 +95,8 @@ def test_a_test_run_needs_the_graph_run_it_belongs_to(tmp_path: Path) -> None:
     stamped = config.model_copy(update={"run_id": "01XYZ"}).for_toolchain("oneapi")
     test_run = new_test_run(stamped, cece, "01T")
     assert test_run.graph_run_id == "01XYZ"
-    assert test_run.run_dir == stamped.layout.test_run_dir(
-        "oneapi", "cece", None, "01T"
-    )
-    assert (
-        new_test_run(stamped, cece).test_run_id
-        != new_test_run(stamped, cece).test_run_id
-    )
+    assert test_run.run_dir == stamped.layout.test_run_dir("oneapi", "cece", None, "01T")
+    assert new_test_run(stamped, cece).test_run_id != new_test_run(stamped, cece).test_run_id
     # Without a graph no lane names a test run.
     assert lane_test_node(None, "oneapi", "cece", None) is None
     assert lane_test_run_dir(tmp_path, None, "oneapi", "cece", None) is None
@@ -157,9 +152,7 @@ def test_two_runs_in_one_second_keep_their_own_directories(
     root = tmp_path / "root"
     assert _run(mocker, config, "--dry-run") == 0
     (first,) = _runs(root)
-    first_files = {
-        p.relative_to(first): p.read_bytes() for p in first.rglob("*") if p.is_file()
-    }
+    first_files = {p.relative_to(first): p.read_bytes() for p in first.rglob("*") if p.is_file()}
     assert _run(mocker, config, "--stage=build") == 0
     second = next(p for p in _runs(root) if p != first)
     # The first run's evidence is untouched by the second.
@@ -173,10 +166,7 @@ def test_two_runs_in_one_second_keep_their_own_directories(
         assert list(layout.scripts_dir.glob("*.sh"))
         assert read_graph(root) is not None
         assert layout.graph_copy.is_file()
-    assert (
-        "dry run: wrote"
-        in RunLayout(root_dir=root, run_id=first.name).transcript.read_text()
-    )
+    assert "dry run: wrote" in RunLayout(root_dir=root, run_id=first.name).transcript.read_text()
     # The pointer names the latest run, whose copy it equals.
     pointer = read_graph(root)
     assert pointer is not None
@@ -187,9 +177,7 @@ def test_two_runs_in_one_second_keep_their_own_directories(
     assert not (root / "scripts").exists()
 
 
-def test_the_effective_config_records_its_run(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_the_effective_config_records_its_run(tmp_path: Path, mocker: MockerFixture) -> None:
     assert _run(mocker, _daily(tmp_path), "--dry-run") == 0
     root = tmp_path / "root"
     (run_dir,) = _runs(root)
@@ -358,9 +346,7 @@ def test_a_root_record_that_cannot_be_published_leaves_no_scratch(
 
 
 @pytest.mark.parametrize("text", ["- a list\n", "root_id: [\n", "root_id: x\n"])
-def test_a_root_record_that_does_not_parse_is_an_error(
-    tmp_path: Path, text: str
-) -> None:
+def test_a_root_record_that_does_not_parse_is_an_error(tmp_path: Path, text: str) -> None:
     (tmp_path / "root.yaml").write_text(text)
     with pytest.raises(ValueError, match=r"root\.yaml: not a root record"):
         root_record(tmp_path, Platform.URSA)

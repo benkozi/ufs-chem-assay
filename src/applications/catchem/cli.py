@@ -175,18 +175,14 @@ class CatchemRunSection(CMakeRunSection):
                 "the login node (build_node: login), or turn MUSICA off for a "
                 "compute-node build"
             )
-        if (
-            self.tests.enabled
-            and self.cmake_value(CATCHEM_CLI_CONVENTIONS.build_type) != "Debug"
-        ):
+        if self.tests.enabled and self.cmake_value(CATCHEM_CLI_CONVENTIONS.build_type) != "Debug":
             problems.append(
                 f"tests.enabled requires {CATCHEM_CLI_CONVENTIONS.debug} in cmake_args (missing: {CATCHEM_CLI_CONVENTIONS.debug}): "
                 "CATChem's unit tests are built and run against a Debug build"
             )
         if self.tests.enabled and "all" not in self.targets:
             problems.append(
-                "tests.enabled requires `all` among targets: CATChem's test stack "
-                "is part of it"
+                "tests.enabled requires `all` among targets: CATChem's test stack is part of it"
             )
         return problems
 
@@ -213,14 +209,10 @@ def system_yaml_cpp_lines(log: Path, cache: Path) -> list[str]:
     ]
 
 
-def _build(
-    config: RunConfigView, checkout: Path, section: CatchemRunSection
-) -> list[str]:
+def _build(config: RunConfigView, checkout: Path, section: CatchemRunSection) -> list[str]:
     build = checkout / section.build_dirname
     log = build / "configure.log"
-    system_yaml_cpp = section.cmake_on(
-        CATCHEM_CLI_CONVENTIONS.system_yaml_cpp.removeprefix("-D")
-    )
+    system_yaml_cpp = section.cmake_on(CATCHEM_CLI_CONVENTIONS.system_yaml_cpp.removeprefix("-D"))
     if section.fetch_deps:
         # No argument names the sources. The configure is told whether its
         # node has a network: on a compute node a source the script did not
@@ -250,11 +242,7 @@ def _build(
             *gate_lines(log, kokkos_gates),
             # The run config's gates: what this module environment claims to supply.
             *gate_lines(log, section.configure_gates),
-            *(
-                system_yaml_cpp_lines(log, build / "CMakeCache.txt")
-                if system_yaml_cpp
-                else []
-            ),
+            *(system_yaml_cpp_lines(log, build / "CMakeCache.txt") if system_yaml_cpp else []),
         ],
         default_probe="which cmake ${CC:-} ${CXX:-} ${FC:-}",
         # Nothing is fetched once MUSICA is off, or once fetch_deps has put

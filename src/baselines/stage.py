@@ -74,7 +74,9 @@ class _Reachability:
             try:
                 check_reachable(self.store)
             except ConnectionError as exc:
-                self.error = f"{exc}; stage baselines from a node with network: ufs-chem-assay fetch"
+                self.error = (
+                    f"{exc}; stage baselines from a node with network: ufs-chem-assay fetch"
+                )
         return self.error
 
 
@@ -154,9 +156,7 @@ def _stage_one(
 ) -> tuple[BaselineState, str]:
     if ulid == BASELINE_CONVENTIONS.unpublished_ulid:
         # A suite shipped before its first publish: nothing to look for.
-        return "unpublished", (
-            "the entry pins the placeholder ULID; publish-baselines fills it in"
-        )
+        return "unpublished", ("the entry pins the placeholder ULID; publish-baselines fills it in")
     if path.is_dir():
         return "local", "present"
     if not root_set:

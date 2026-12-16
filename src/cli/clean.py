@@ -126,9 +126,7 @@ def selected_runs(
     chosen = []
     for index, run_id in enumerate(run_ids):
         by_count = keep is None or index >= keep
-        by_age = older_than is None or (
-            ULID.from_str(run_id).datetime < now - older_than
-        )
+        by_age = older_than is None or (ULID.from_str(run_id).datetime < now - older_than)
         if by_count and by_age:
             chosen.append(run_id)
     return chosen
@@ -246,9 +244,7 @@ def mirror_gap(
     return None
 
 
-def carried_over(
-    root: Path, staying: set[str], candidates: list[str]
-) -> dict[str, str]:
+def carried_over(root: Path, staying: set[str], candidates: list[str]) -> dict[str, str]:
     """The candidates the runs in `staying` carry over, each with the run
     that carries it, to a fixed point (a run carried over stays, and so do
     the runs it carries)."""

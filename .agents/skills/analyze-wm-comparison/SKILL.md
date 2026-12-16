@@ -66,11 +66,18 @@ A short script reads it; run it with `python3 -I` from a directory of your own, 
 
 ```python
 import csv, sys
+
 rows = [r for r in csv.DictReader(open(sys.argv[1])) if r["variable"]]
 for v in sorted({r["variable"] for r in rows if r["data_match"] == "False"}):
     rs = [r for r in rows if r["variable"] == v]
-    rel = max(float(r["max_abs_diff"] or 0) for r in rs) / max(float(r["baseline_abs_max"] or 0) for r in rs)
-    share = {r["member"]: float(r["n_mismatched"]) / float(r["n_evaluated"]) for r in rs if r["n_evaluated"]}
+    rel = max(float(r["max_abs_diff"] or 0) for r in rs) / max(
+        float(r["baseline_abs_max"] or 0) for r in rs
+    )
+    share = {
+        r["member"]: float(r["n_mismatched"]) / float(r["n_evaluated"])
+        for r in rs
+        if r["n_evaluated"]
+    }
     print(v, f"{rel:.2g}", {m: f"{s:.1%}" for m, s in share.items() if s})
 ```
 

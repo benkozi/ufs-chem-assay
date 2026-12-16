@@ -49,12 +49,8 @@ class WmTreeModel(StrEnum):
 
 
 class WmTreeRunSection(CMakeRunSection):
-    git_url: str = Field(
-        default="", description="Unused: the project ships with the harness"
-    )
-    ref: str = Field(
-        default="", description="Unused: the project ships with the harness"
-    )
+    git_url: str = Field(default="", description="Unused: the project ships with the harness")
+    ref: str = Field(default="", description="Unused: the project ships with the harness")
     modulepath: list[Path] = Field(
         default_factory=lambda: [Path("modulefiles")],
         description=(
@@ -148,8 +144,7 @@ def kokkos_agreement_lines(cece: Path, catchem: Path) -> list[str]:
         "tables into step"
     )
     fetched = (
-        "kokkos fetched: cece ${cece_kokkos:-not fetched}, "
-        "catchem ${catchem_kokkos:-not fetched}"
+        "kokkos fetched: cece ${cece_kokkos:-not fetched}, catchem ${catchem_kokkos:-not fetched}"
     )
     return [
         *lines,

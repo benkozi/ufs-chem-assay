@@ -26,8 +26,7 @@ class ReportConventions(StrictModel):
     result_precedence: dict[str, int] = Field(
         {"passed": 0, "skipped": 1, "failed": 2},
         description=(
-            "Which result wins when one test reports several: failed over skipped over"
-            " passed"
+            "Which result wins when one test reports several: failed over skipped over passed"
         ),
     )
     report_columns: list[str] = Field(
@@ -52,12 +51,8 @@ class TestReportRow(StrictModel):
     pytest_name: str = Field(
         description="Test name including the combo parameter id, e.g. test_driver_execution[MACCITY.map-consd]"
     )
-    application: str = Field(
-        description="Registry name of the application the session ran"
-    )
-    suite: str = Field(
-        description="Unique name of the suite the combination belongs to"
-    )
+    application: str = Field(description="Registry name of the application the session ran")
+    suite: str = Field(description="Unique name of the suite the combination belongs to")
     combo_id: str = Field(
         description="Runtime ULID of the combination (joins combos.csv and the combo directory within this run)"
     )
@@ -72,8 +67,7 @@ def worst_result(current: TestResult, new: TestResult) -> TestResult:
     passed (a setup skip or a teardown failure wins over a passing call)."""
     return (
         new
-        if REPORT_CONVENTIONS.result_precedence[new]
-        > REPORT_CONVENTIONS.result_precedence[current]
+        if REPORT_CONVENTIONS.result_precedence[new] > REPORT_CONVENTIONS.result_precedence[current]
         else current
     )
 

@@ -46,12 +46,8 @@ def _write(
         {name: (("time", "grid_yt", "grid_xt"), array) for name, array in data.items()}
     )
     for name in dataset.data_vars:
-        dataset[name].attrs.update(
-            {"units": "kg/kg", **(attrs or {}).get(str(name), {})}
-        )
-    dataset.attrs.update(
-        global_attrs if global_attrs is not None else {"source": "FV3GFS"}
-    )
+        dataset[name].attrs.update({"units": "kg/kg", **(attrs or {}).get(str(name), {})})
+    dataset.attrs.update(global_attrs if global_attrs is not None else {"source": "FV3GFS"})
     encoding = {str(name): {"_FillValue": None} for name in dataset.data_vars}
     dataset.to_netcdf(path, format=fmt, engine="netcdf4", encoding=encoding)
 
@@ -125,9 +121,7 @@ def test_rules_read_rt_shs_option_strings(
 
 
 def test_cmp_dataonly_drops_the_global_attributes() -> None:
-    rules = NccmpRules.from_rt_options(
-        cmp_dataonly=True, nccmp_exclude="", nccmp_exclude_attr=""
-    )
+    rules = NccmpRules.from_rt_options(cmp_dataonly=True, nccmp_exclude="", nccmp_exclude_attr="")
     assert not rules.compare_global_attributes
 
 
@@ -211,9 +205,9 @@ def test_a_units_change_over_identical_data_passes_and_is_reported(
     result = compare_directories(*dirs, ["atmf000.nc"], RULES)
     assert _one(result).passed
     changes = result.metadata_changes()
-    assert [
-        (c.member, c.variable, c.check, c.run_value, c.baseline_value) for c in changes
-    ] == [("atmf000.nc", "tracer", "attribute:units", "ug/kg", "kg/kg")]
+    assert [(c.member, c.variable, c.check, c.run_value, c.baseline_value) for c in changes] == [
+        ("atmf000.nc", "tracer", "attribute:units", "ug/kg", "kg/kg")
+    ]
 
 
 def test_a_checksum_is_reported_only_over_identical_data(
@@ -251,8 +245,7 @@ def test_global_attributes_decide_unless_cmp_dataonly(dirs: tuple[Path, Path]) -
     )
     assert _one(dataonly).passed
     assert [
-        (c.variable, c.check, c.run_value, c.baseline_value)
-        for c in dataonly.metadata_changes()
+        (c.variable, c.check, c.run_value, c.baseline_value) for c in dataonly.metadata_changes()
     ] == [("<global>", "attribute:x", "1", "<absent>")]
 
 
@@ -280,9 +273,7 @@ def test_format_dimensions_and_dtype_are_reported_not_judged(
     assert member.passed  # same values, as nccmp -d sees them
     assert member.file is not None
     assert not member.file.format_match
-    checks = {
-        c.check: (c.run_value, c.baseline_value) for c in result.metadata_changes()
-    }
+    checks = {c.check: (c.run_value, c.baseline_value) for c in result.metadata_changes()}
     assert checks == {
         "format": ("NETCDF4_CLASSIC", "NETCDF4"),
         "dtype": ("float64", "float32"),
@@ -329,9 +320,7 @@ def test_grib_and_coupler_res_are_byte_compared(dirs: tuple[Path, Path]) -> None
     (base / "RESTART").mkdir()
     (run / "RESTART/coupler.res").write_text("2026 12 11\n")
     (base / "RESTART/coupler.res").write_text("2026 12 12\n")
-    result = compare_directories(
-        run, base, ["GFSPRS.GrbF24", "RESTART/coupler.res"], RULES
-    )
+    result = compare_directories(run, base, ["GFSPRS.GrbF24", "RESTART/coupler.res"], RULES)
     assert [(m.kind, m.byte_identical, m.passed) for m in result.members] == [
         ("bytes", True, True),
         ("bytes", False, False),
@@ -361,9 +350,7 @@ def test_a_missing_baseline_directory_compares_nothing(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("member", ["/etc/passwd", "../outside.nc", ""])
-def test_a_member_outside_the_directories_is_an_error(
-    dirs: tuple[Path, Path], member: str
-) -> None:
+def test_a_member_outside_the_directories_is_an_error(dirs: tuple[Path, Path], member: str) -> None:
     result = compare_directories(*dirs, [member], RULES)
     assert _one(result).status == "error"
     assert "not a relative path inside" in (_one(result).detail or "")

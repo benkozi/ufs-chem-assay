@@ -13,9 +13,7 @@ from runner import build_command, docker_prefix, run_driver
 from settings import Settings
 
 _APP = get_application("cece")
-_CECE = CeceSettings(
-    root_dir=Path("/host/cece"), driver_path="./build/cece_standalone_driver"
-)
+_CECE = CeceSettings(root_dir=Path("/host/cece"), driver_path="./build/cece_standalone_driver")
 
 
 def _native(launcher: str = "") -> Settings:
@@ -50,14 +48,10 @@ def test_native_build_command_prefixes_launcher_and_ignores_mount() -> None:
     ]
 
 
-def test_native_run_driver_uses_checkout_as_cwd(
-    mocker: MockerFixture, tmp_path: Path
-) -> None:
+def test_native_run_driver_uses_checkout_as_cwd(mocker: MockerFixture, tmp_path: Path) -> None:
     check_output = mocker.patch("runner.subprocess.check_output", return_value=b"ok\n")
     out_path = tmp_path / "x.out"
-    run_driver(
-        _native(), _APP, _CECE, PurePosixPath("/host/out/x.yaml"), out_path, timeout_s=5
-    )
+    run_driver(_native(), _APP, _CECE, PurePosixPath("/host/out/x.yaml"), out_path, timeout_s=5)
     assert out_path.read_text().splitlines()[1] == "ok"  # between tic and toc
     assert check_output.call_args.kwargs["cwd"] == Path("/host/cece")
     assert check_output.call_args.kwargs["stderr"] == subprocess.STDOUT

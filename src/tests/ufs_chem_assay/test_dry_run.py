@@ -107,9 +107,7 @@ def test_dry_run_generates_everything_but_never_executes(tmp_path: Path) -> None
     assert len(combos) == 6 * 2
     assert set(combos["suite"]) == {"simple-maccity"}
     swept = combos[combos["swept"]]
-    assert set(zip(swept["target"], swept["field"], strict=False)) == {
-        ("MACCITY", "mapalgo")
-    }
+    assert set(zip(swept["target"], swept["field"], strict=False)) == {("MACCITY", "mapalgo")}
     for combo_id in combo_ids:
         assert len(combo_id) == 26  # runtime ULID directory names
         assert (root / combo_id / f"{combo_id}.yaml").is_file()
@@ -309,9 +307,7 @@ def test_slurm_dry_run_without_a_checkout_writes_no_job_scripts(tmp_path: Path) 
 
 
 @pytest.mark.parametrize("how", ["flag", "env"])
-def test_application_switch_selects_the_cece_default_suite(
-    tmp_path: Path, how: str
-) -> None:
+def test_application_switch_selects_the_cece_default_suite(tmp_path: Path, how: str) -> None:
     """--application=cece (or ASSAY_APPLICATION) runs the adapter's default
     suite when no --suite-config is given, and the run records it."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CECE_", "ASSAY_"))}
@@ -451,9 +447,7 @@ def _fabricated_checkout(tmp_path: Path) -> dict[str, str]:
     return env
 
 
-def _pytest(
-    tmp_path: Path, env: dict[str, str], *args: str
-) -> subprocess.CompletedProcess[str]:
+def _pytest(tmp_path: Path, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             sys.executable,
@@ -641,9 +635,7 @@ def test_shipped_templates_dry_run_graph_matches_rendered_scripts(
     graph = read_graph(root)
     assert graph is not None
     assert graph.dry_run is True
-    assert {p.stem for p in current_layout(root).scripts_dir.glob("*.sh")} == set(
-        graph.nodes
-    )
+    assert {p.stem for p in current_layout(root).scripts_dir.glob("*.sh")} == set(graph.nodes)
 
 
 def test_a_docker_output_root_outside_the_checkout_is_seen_at_combo_runs(

@@ -68,9 +68,7 @@ def test_build_command_adds_output_mount() -> None:
 
 
 def test_run_driver_success_writes_out(mocker: MockerFixture, tmp_path: Path) -> None:
-    check_output = mocker.patch(
-        "runner.subprocess.check_output", return_value=b"driver ok\n"
-    )
+    check_output = mocker.patch("runner.subprocess.check_output", return_value=b"driver ok\n")
     out_path = tmp_path / "x.out"
 
     execution = run_driver(
@@ -118,9 +116,7 @@ def test_run_driver_nonzero_exit_writes_out_and_reraises(
     assert lines[1:] == ["boom"]
 
 
-def test_run_driver_timeout_writes_out_and_reraises(
-    mocker: MockerFixture, tmp_path: Path
-) -> None:
+def test_run_driver_timeout_writes_out_and_reraises(mocker: MockerFixture, tmp_path: Path) -> None:
     error = subprocess.TimeoutExpired(cmd=["docker"], timeout=7, output=b"partial\n")
     mocker.patch("runner.subprocess.check_output", side_effect=error)
     out_path = tmp_path / "x.out"

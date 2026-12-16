@@ -66,14 +66,10 @@ class S3Destination(Destination):
         if key not in self._held:
             where = store.join(self._store, f"runs/{payload.run_id}")
             try:
-                zips = store.run_zips(
-                    self._store, profile=self._profile, run_id=payload.run_id
-                )
+                zips = store.run_zips(self._store, profile=self._profile, run_id=payload.run_id)
             except (OSError, subprocess.SubprocessError) as exc:
                 raise DeliveryError(f"cannot list {where}: {why(exc)}") from exc
-            self._held[key] = next(
-                (z.location for z in zips if z.digest == payload.digest), None
-            )
+            self._held[key] = next((z.location for z in zips if z.digest == payload.digest), None)
         return self._held[key]
 
     def _key(self, payload: Payload) -> str:
@@ -129,9 +125,7 @@ class S3Destination(Destination):
                     location = store.put(
                         self._store, self._key(payload), named, profile=self._profile
                     )
-            store.put_shared(
-                self._store, payload.root_id, payload.shared, profile=self._profile
-            )
+            store.put_shared(self._store, payload.root_id, payload.shared, profile=self._profile)
         except (OSError, subprocess.SubprocessError) as exc:
             raise DeliveryError(
                 f"cannot upload to {store.join(self._store, self._key(payload))}: {why(exc)}"

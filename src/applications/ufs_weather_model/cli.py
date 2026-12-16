@@ -281,9 +281,7 @@ class UfsWeatherModelRunSection(ApplicationRunSection):
     def _targets_valid_and_unique(cls, value: list[str]) -> list[str]:
         for target in value:
             if not re.fullmatch(WM_CLI_CONVENTIONS.target_name_pattern, target):
-                raise ValueError(
-                    f"targets: {target!r} is not a valid WM test target name"
-                )
+                raise ValueError(f"targets: {target!r} is not a valid WM test target name")
         if len(set(value)) != len(value):
             raise ValueError(f"targets: duplicate target names in {value}")
         return value
@@ -305,9 +303,7 @@ class UfsWeatherModelRunSection(ApplicationRunSection):
             if enabled
         ]
         if len(chosen) > 1:
-            raise ValueError(
-                f"{', '.join(chosen)} are mutually exclusive in tests/rt.sh"
-            )
+            raise ValueError(f"{', '.join(chosen)} are mutually exclusive in tests/rt.sh")
         return self
 
     def runtime_problems(self, runtime: Runtime) -> list[str]:
@@ -360,9 +356,7 @@ def stage_lines(
         ),
         f"git -C {q(checkout)} submodule status",
     ]
-    lines = source_lines(
-        checkout, wm, recurse_submodules=True, extra_checks=extra_checks
-    )
+    lines = source_lines(checkout, wm, recurse_submodules=True, extra_checks=extra_checks)
     if wm.fetch_deps:
         # The fetch scripts the harness knows, for the submodules required.
         scripts = {
@@ -428,9 +422,7 @@ def self_scheduled_test_lines(
     if wm.rundir_root is not None:
         export_lines.append(f"export RUNDIR_ROOT={q(wm.rundir_root / variant_tag)}")
 
-    wrapper_cleanup = (
-        f"rm -f {q(checkout / 'tests' / 'tests')}/__assay_{q(variant_tag)}_*"
-    )
+    wrapper_cleanup = f"rm -f {q(checkout / 'tests' / 'tests')}/__assay_{q(variant_tag)}_*"
     return [
         f"trap {q(wrapper_cleanup)} EXIT",
         *harness_command(f"prepare-wm-rt {selection} {test_run}"),
@@ -445,8 +437,7 @@ def self_scheduled_test_lines(
         f"readlink -f {q(checkout / 'tests' / 'run_dir')} > {rundir_record} 2>/dev/null || true",
         "eval_status=0",
         *harness_command(
-            f"evaluate-tests {selection} {test_run} "
-            '--exit-status "$status" || eval_status=$?'
+            f'evaluate-tests {selection} {test_run} --exit-status "$status" || eval_status=$?'
         ),
         'if [ "$status" -ne 0 ]; then exit "$status"; fi',
         'exit "$eval_status"',

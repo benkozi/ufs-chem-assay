@@ -75,8 +75,7 @@ class ProtosCliConventions(StrictModel):
     roots: tuple[str, ...] = Field(
         ("CECE_ROOT", "CATCHEM_ROOT"),
         description=(
-            "The superbuild's two roots: inside its own build directory, never "
-            "elsewhere."
+            "The superbuild's two roots: inside its own build directory, never elsewhere."
         ),
     )
     submodule_files: tuple[str, ...] = Field(
@@ -85,9 +84,7 @@ class ProtosCliConventions(StrictModel):
             "extern/CECE/extern/helm/libs",
             "extern/CATChem/CMakeLists.txt",
         ),
-        description=(
-            "What must exist once the submodules are initialized, nested ones included."
-        ),
+        description=("What must exist once the submodules are initialized, nested ones included."),
     )
     uv_on_path: str = Field(
         'export PATH="$HOME/.local/bin:$PATH"',
@@ -111,22 +108,18 @@ class ProtosCliConventions(StrictModel):
     pytest_fixture_dir: str = Field(
         "data/fixtures/C48",
         description=(
-            "Where the Python suite's one downloading fixture wants its files, "
-            "checkout-relative"
+            "Where the Python suite's one downloading fixture wants its files, checkout-relative"
         ),
     )
     pytest_fixture_files: tuple[str, ...] = Field(
         ("C48_mosaic.nc", "C48_grid.tile1.nc", "C48_grid_spec.tile1.nc"),
         description=(
-            "The three real files that fixture wants, by the names they have in the "
-            "C48 fix set"
+            "The three real files that fixture wants, by the names they have in the C48 fix set"
         ),
     )
     pytest_part: str = Field(
         "pytest",
-        description=(
-            "The Python suite's report, beside the CTest one (TestPlan.junit_parts)."
-        ),
+        description=("The Python suite's report, beside the CTest one (TestPlan.junit_parts)."),
     )
 
 
@@ -236,8 +229,7 @@ def _gates(build: Path, section: UfsChemCouplingProtosRunSection) -> list[str]:
     """What the three sub-configures must have said, checked after the build:
     they run inside it, so their logs do not exist before."""
     logs = {
-        name: build / "logs" / f"{name}-configure.log"
-        for name in PROTOS_CLI_CONVENTIONS.projects
+        name: build / "logs" / f"{name}-configure.log" for name in PROTOS_CLI_CONVENTIONS.projects
     }
     together = build / "configure-projects.log"
     lines = [
@@ -255,17 +247,14 @@ def _gates(build: Path, section: UfsChemCouplingProtosRunSection) -> list[str]:
             ],
         ),
         # CATChem took an installed yaml-cpp, as its recipe asks.
-        *system_yaml_cpp_lines(
-            logs["catchem"], build / "catchem" / "build" / "CMakeCache.txt"
-        ),
+        *system_yaml_cpp_lines(logs["catchem"], build / "catchem" / "build" / "CMakeCache.txt"),
     ]
     # The prototypes linked the two trees this build made, and no other.
     for name, _, project in PROTOS_CLI_CONVENTIONS.models:
         tree = f"{name} build tree: {build / project / 'build'} ("
         failed = f"the prototypes did not link {tree.removesuffix(' (')}"
         lines.append(
-            f"grep -F {q(tree)} {q(logs['protos'])} || "
-            f"{{ echo {q(failed)} >&2; exit 1; }}"
+            f"grep -F {q(tree)} {q(logs['protos'])} || {{ echo {q(failed)} >&2; exit 1; }}"
         )
     return lines
 

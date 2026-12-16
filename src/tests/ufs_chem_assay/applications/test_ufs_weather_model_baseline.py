@@ -55,9 +55,7 @@ nccmp_exclude_attr=""
 """
 
 
-def _checkout(
-    tmp_path: Path, test_file: str = TEST_FILE, defaults: str = DEFAULT_VARS
-) -> Path:
+def _checkout(tmp_path: Path, test_file: str = TEST_FILE, defaults: str = DEFAULT_VARS) -> Path:
     checkout = tmp_path / "ufs-weather-model"
     (checkout / "tests" / "tests").mkdir(parents=True)
     (checkout / "tests" / "tests" / "catchem_control").write_text(test_file)
@@ -114,9 +112,7 @@ def test_the_last_assignment_wins_and_test_vars_come_last(tmp_path: Path) -> Non
 def test_cmp_dataonly_is_anything_but_false_as_rt_sh_tests_it(tmp_path: Path) -> None:
     checkout = _checkout(tmp_path)
     for value, dataonly in (("false", False), ("true", True), ("yes", True)):
-        definition = read_test_definition(
-            checkout, "catchem_control", {"CMP_DATAONLY": value}
-        )
+        definition = read_test_definition(checkout, "catchem_control", {"CMP_DATAONLY": value})
         assert definition.cmp_dataonly is dataonly
 
 
@@ -193,9 +189,7 @@ def test_a_quoted_value_may_span_lines_without_backslashes(tmp_path: Path) -> No
         'LIST_FILES="sfcf000.tile1.nc\n            sfcf000.tile2.nc # not a comment\n"\n'
         "NPZ=127\n"
     )
-    definition = read_test_definition(
-        _checkout(tmp_path, test_file), "catchem_control", {}
-    )
+    definition = read_test_definition(_checkout(tmp_path, test_file), "catchem_control", {})
     assert definition.list_files == [
         "sfcf000.tile1.nc",
         "sfcf000.tile2.nc",
@@ -208,9 +202,7 @@ def test_a_quoted_value_may_span_lines_without_backslashes(tmp_path: Path) -> No
 
 def test_a_continuation_joins_with_nothing_as_bash_does(tmp_path: Path) -> None:
     test_file = 'CNTL_DIR=x\nLIST_FILES="atmf\\\n000.nc sfcf000.nc"\n'
-    definition = read_test_definition(
-        _checkout(tmp_path, test_file), "catchem_control", {}
-    )
+    definition = read_test_definition(_checkout(tmp_path, test_file), "catchem_control", {})
     assert definition.list_files == ["atmf000.nc", "sfcf000.nc"]
 
 
@@ -226,9 +218,7 @@ def test_a_continuation_joins_with_nothing_as_bash_does(tmp_path: Path) -> None:
         "function set_cntl {\n  CNTL_DIR=other\n}\n",
     ],
 )
-def test_a_watched_setting_inside_a_block_is_refused(
-    tmp_path: Path, block: str
-) -> None:
+def test_a_watched_setting_inside_a_block_is_refused(tmp_path: Path, block: str) -> None:
     checkout = _checkout(tmp_path, TEST_FILE + block)
     with pytest.raises(ValueError, match="inside a conditional, loop or function"):
         read_test_definition(checkout, "catchem_control", {})
@@ -434,9 +424,7 @@ def test_an_override_is_a_baseline_root_and_keeps_rt_shs_directory(
     assert baseline.rt_baseline_dir == Path(f"{STAGED}/catchem_control_oneapi")
     assert baseline.source == "override"
     # Without any log, the override still stands; rt.sh's directory is unknown.
-    (
-        checkout / "tests" / "logs" / "log_ursa" / "rt_catchem_control_oneapi.log"
-    ).unlink()
+    (checkout / "tests" / "logs" / "log_ursa" / "rt_catchem_control_oneapi.log").unlink()
     baseline = resolve_baseline(
         checkout=checkout,
         machine="ursa",
@@ -537,9 +525,7 @@ def test_the_comparison_section_defaults() -> None:
 
 
 def test_the_comparison_section_validates() -> None:
-    with pytest.raises(
-        ValidationError, match="baseline_dir and against_staged_when_creating"
-    ):
+    with pytest.raises(ValidationError, match="baseline_dir and against_staged_when_creating"):
         WmComparisonSection(baseline_dir=Path("/x"), against_staged_when_creating=True)
     for bad in (
         {"atol": -1.0},
@@ -549,9 +535,7 @@ def test_the_comparison_section_validates() -> None:
     ):
         with pytest.raises(ValidationError):
             WmComparisonSection.model_validate(bad)
-    assert (
-        WmComparisonSection(baseline_dir=Path("~/b")).baseline_dir == Path.home() / "b"
-    )
+    assert WmComparisonSection(baseline_dir=Path("~/b")).baseline_dir == Path.home() / "b"
     # Run configs load as YAML 1.2 (models/strict_yaml.py): an unquoted
     # `plot: off` is the string off, not a boolean.
     loaded = load_yaml("plot: off\n")

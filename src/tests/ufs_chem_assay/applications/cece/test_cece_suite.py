@@ -30,9 +30,7 @@ def test_load_suite_yields_the_cece_subclass(suite_path: Path) -> None:
     assert suite.sweep.cece_data is not None
 
 
-def test_invalid_sweep_value_fails_at_load(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_invalid_sweep_value_fails_at_load(tmp_path: Path, cece_config_path: Path) -> None:
     suite_file = tmp_path / "typo-suite.yaml"
     suite_file.write_text(
         f"name: inline-suite\nconfig_path: {cece_config_path}\ntimeout_s: 5\nsweep:\n  cece_data:\n    streams:\n      - name: MACCITY\n        mapalgo: [bilinnear]\n"
@@ -45,9 +43,7 @@ def test_sweep_optional_defaults_empty(tmp_path: Path, cece_config_path: Path) -
     # A suite without sweep: runs the base config as the single combination
     # (sweep-less suites).
     suite_file = tmp_path / "sweepless-suite.yaml"
-    suite_file.write_text(
-        f"name: sweepless\nconfig_path: {cece_config_path}\ntimeout_s: 5\n"
-    )
+    suite_file.write_text(f"name: sweepless\nconfig_path: {cece_config_path}\ntimeout_s: 5\n")
     suite = load_suite(suite_file)
     assert isinstance(suite, CeceSuiteConfig)
     assert suite.sweep.cece_data is None
@@ -66,9 +62,7 @@ def test_old_flat_sweep_format_rejected(tmp_path: Path, cece_config_path: Path) 
         load_suite(suite_file)
 
 
-def test_duplicate_sweep_values_rejected(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_duplicate_sweep_values_rejected(tmp_path: Path, cece_config_path: Path) -> None:
     suite_file = tmp_path / "dup-suite.yaml"
     suite_file.write_text(
         f"name: dup-suite\nconfig_path: {cece_config_path}\ntimeout_s: 5\n"
@@ -108,9 +102,7 @@ def test_output_fields_mixed_shorthand_and_map_entries(
     ]
 
 
-def test_unknown_nested_cece_config_key_rejected(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_unknown_nested_cece_config_key_rejected(tmp_path: Path, cece_config_path: Path) -> None:
     content = yaml.safe_load(cece_config_path.read_text())
     content["driver"]["bogus_knob"] = 1
     config_file = tmp_path / "bogus-config.yaml"
@@ -226,9 +218,7 @@ def _cece(tmp_path: Path, name: str, text: str) -> CeceSuiteConfig:
 def test_regex_sweep_value_expands_to_all_enum_values(
     tmp_path: Path, cece_config_path: Path
 ) -> None:
-    suite = _cece(
-        tmp_path, "regex-suite.yaml", _regex_suite_text(cece_config_path, ".*")
-    )
+    suite = _cece(tmp_path, "regex-suite.yaml", _regex_suite_text(cece_config_path, ".*"))
     assert suite.sweep.cece_data is not None
     assert suite.sweep.cece_data.streams[0].mapalgo == [
         Mapalgo.bilinear,
@@ -240,9 +230,7 @@ def test_regex_sweep_value_expands_to_all_enum_values(
     ]  # expanded to the full sorted value list at load
 
 
-def test_regex_sweep_value_expands_to_matches(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_regex_sweep_value_expands_to_matches(tmp_path: Path, cece_config_path: Path) -> None:
     suite = _cece(
         tmp_path,
         "partial-regex-suite.yaml",
@@ -252,9 +240,7 @@ def test_regex_sweep_value_expands_to_matches(
     assert suite.sweep.cece_data.streams[0].mapalgo == [Mapalgo.consd, Mapalgo.conss]
 
 
-def test_species_regex_sweep_value_expands(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_species_regex_sweep_value_expands(tmp_path: Path, cece_config_path: Path) -> None:
     suite = _cece(
         tmp_path,
         "species-regex-suite.yaml",
@@ -271,9 +257,7 @@ def test_species_regex_sweep_value_expands(
     ]
 
 
-def test_zero_match_sweep_regex_rejected(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_zero_match_sweep_regex_rejected(tmp_path: Path, cece_config_path: Path) -> None:
     suite_file = tmp_path / "zero-match-suite.yaml"
     suite_file.write_text(_regex_suite_text(cece_config_path, "z.*"))
     with pytest.raises(ValidationError, match="matches no"):
@@ -287,9 +271,7 @@ def test_invalid_sweep_regex_rejected(tmp_path: Path, cece_config_path: Path) ->
         load_suite(suite_file)
 
 
-def test_expanded_regex_recorded_in_run_manifest(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_expanded_regex_recorded_in_run_manifest(tmp_path: Path, cece_config_path: Path) -> None:
     # run.yaml records what actually ran: the expanded list, not the regex, so
     # an exhaustive run stays reproducible after the enum grows.
     suite = _cece(

@@ -22,9 +22,7 @@ def maccity_config(cece_config_path: Path) -> CeceConfig:
 
 def test_adapter_exposes_the_derivations(maccity_config: CeceConfig) -> None:
     app = get_application("cece")
-    assert app.expected_output_count(maccity_config) == expected_output_count(
-        maccity_config
-    )
+    assert app.expected_output_count(maccity_config) == expected_output_count(maccity_config)
     assert app.expected_output_filenames(maccity_config) == expected_output_filenames(
         maccity_config
     )
@@ -36,9 +34,7 @@ def test_adapter_exposes_the_derivations(maccity_config: CeceConfig) -> None:
     )
 
 
-def test_derived_count_for_maccity(
-    maccity_config: CeceConfig, maccity_n_timesteps: int
-) -> None:
+def test_derived_count_for_maccity(maccity_config: CeceConfig, maccity_n_timesteps: int) -> None:
     assert expected_output_count(maccity_config) == maccity_n_timesteps
 
 
@@ -125,13 +121,7 @@ def test_cece_config_fingerprint_ignores_only_the_run_paths(tmp_path: Path) -> N
     from applications.registry import get_application
 
     app = get_application("cece")
-    base = (
-        Path(__file__).resolve().parents[3]
-        / "config"
-        / "cece"
-        / "maccity"
-        / "maccity.yaml"
-    )
+    base = Path(__file__).resolve().parents[3] / "config" / "cece" / "maccity" / "maccity.yaml"
 
     def write(name: str, mapalgo: str, directory: str) -> Path:
         config = CeceConfig.from_yaml(base)

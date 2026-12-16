@@ -39,8 +39,7 @@ class GeneratedRtConf(StrictModel):
     wrapper_files: dict[str, str] = Field(
         default_factory=dict,
         description=(
-            "Temporary untracked files to create under <checkout>/tests/tests/, "
-            "keyed by filename"
+            "Temporary untracked files to create under <checkout>/tests/tests/, keyed by filename"
         ),
     )
 
@@ -72,21 +71,11 @@ class WmRunManifest(StrictModel):
         default_factory=dict,
         description="Environment variables exported before invoking rt.sh",
     )
-    skip_baseline: bool = Field(
-        default=False, description="Whether -w was passed to rt.sh"
-    )
-    keep_rundir: bool = Field(
-        default=True, description="Whether -k was passed to rt.sh"
-    )
-    create_baseline: bool = Field(
-        default=False, description="Whether -c was passed to rt.sh"
-    )
-    compare_new_baseline: bool = Field(
-        default=False, description="Whether -m was passed to rt.sh"
-    )
-    compile_only: bool = Field(
-        default=False, description="Whether -o was passed to rt.sh"
-    )
+    skip_baseline: bool = Field(default=False, description="Whether -w was passed to rt.sh")
+    keep_rundir: bool = Field(default=True, description="Whether -k was passed to rt.sh")
+    create_baseline: bool = Field(default=False, description="Whether -c was passed to rt.sh")
+    compare_new_baseline: bool = Field(default=False, description="Whether -m was passed to rt.sh")
+    compile_only: bool = Field(default=False, description="Whether -o was passed to rt.sh")
     rt_args: list[str] = Field(
         default_factory=list, description="Additional verbatim flags passed to rt.sh"
     )
@@ -194,9 +183,7 @@ def generate_rt_conf(
     missing = [target for target in targets if target not in found]
     if missing:
         listed = ", ".join(missing)
-        raise ValueError(
-            f"rt.conf: target(s) {listed} not found for compiler {compiler!r}"
-        )
+        raise ValueError(f"rt.conf: target(s) {listed} not found for compiler {compiler!r}")
 
     return GeneratedRtConf(
         rt_conf_text="\n".join(output_lines) + "\n",

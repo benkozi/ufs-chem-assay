@@ -135,12 +135,8 @@ class Grid(StrictModel):
     )
     lon_min: float = Field(description="Western boundary of the domain (degrees east)")
     lon_max: float = Field(description="Eastern boundary of the domain (degrees east)")
-    lat_min: float = Field(
-        description="Southern boundary of the domain (degrees north)"
-    )
-    lat_max: float = Field(
-        description="Northern boundary of the domain (degrees north)"
-    )
+    lat_min: float = Field(description="Southern boundary of the domain (degrees north)")
+    lat_max: float = Field(description="Northern boundary of the domain (degrees north)")
 
     @model_validator(mode="after")
     def _named_or_dimensioned(self) -> Grid:
@@ -189,8 +185,7 @@ class Driver(StrictModel):
         None,
         ge=1,
         description=(
-            "AMIO input staging buffers per stream read; None means the driver "
-            "default (8)"
+            "AMIO input staging buffers per stream read; None means the driver default (8)"
         ),
     )
     amio_staging_buffer_capacity_bytes: int | None = Field(
@@ -205,8 +200,7 @@ class Driver(StrictModel):
         None,
         ge=1,
         description=(
-            "AMIO read look-ahead depth (in-flight slabs); None means the driver "
-            "default (2)"
+            "AMIO read look-ahead depth (in-flight slabs); None means the driver default (2)"
         ),
     )
     grid: Grid = Field(description="Spatial grid definition")
@@ -289,9 +283,7 @@ class StreamVariable(StrictModel):
 
 class Stream(StrictModel):
     name: str = Field(description="Unique identifier for this data stream")
-    file: Path = Field(
-        description="Path to the source NetCDF file (glob patterns supported)"
-    )
+    file: Path = Field(description="Path to the source NetCDF file (glob patterns supported)")
     yearFirst: int = Field(description="First year of data available in the file")
     yearLast: int = Field(description="Last year of data available in the file")
     yearAlign: int = Field(
@@ -395,9 +387,7 @@ class Output(StrictModel):
     filename_pattern: str = Field(
         description="Filename template; supports {YYYY}, {MM}, {DD}, {HH}, {mm}, {ss} tokens"
     )
-    frequency_steps: int = Field(
-        description="Number of timesteps between output writes"
-    )
+    frequency_steps: int = Field(description="Number of timesteps between output writes")
     fields: list[str | OutputField] = Field(
         description="Fields to write; a plain string is shorthand for a field with no configured attributes"
     )
@@ -428,12 +418,8 @@ class CeceConfig(DriverConfig):
     physics_schemes: list[PhysicsScheme] | None = Field(
         None, description="Physics schemes executed each timestep, in order"
     )
-    cece_data: CeceData = Field(
-        description="External data streams ingested by the stacking engine"
-    )
-    diagnostics: Diagnostics | None = Field(
-        None, description="Diagnostic output configuration"
-    )
+    cece_data: CeceData = Field(description="External data streams ingested by the stacking engine")
+    diagnostics: Diagnostics | None = Field(None, description="Diagnostic output configuration")
     output: Output | None = Field(None, description="NetCDF output configuration")
 
     @classmethod

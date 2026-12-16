@@ -56,8 +56,7 @@ class CeceComboConventions(StrictModel):
             ("vdist_method", "vd"),
         ),
         description=(
-            "Fixed canonical field order within a species target: (config field, name "
-            "tag)"
+            "Fixed canonical field order within a species target: (config field, name tag)"
         ),
     )
     stream_fields: tuple[tuple[str, str], ...] = Field(
@@ -67,8 +66,7 @@ class CeceComboConventions(StrictModel):
             ("mapalgo", "map"),
         ),
         description=(
-            "Fixed canonical field order within a stream target: (config field, name "
-            "tag)"
+            "Fixed canonical field order within a stream target: (config field, name tag)"
         ),
     )
 
@@ -83,9 +81,7 @@ def _as_cece(config: object) -> CeceConfig:
     return config
 
 
-def _apply_stream_field(
-    stream_name: str, field: str
-) -> Callable[[object, StrEnum], None]:
+def _apply_stream_field(stream_name: str, field: str) -> Callable[[object, StrEnum], None]:
     def apply(config: object, value: StrEnum) -> None:
         for stream in _as_cece(config).cece_data.streams:
             if stream.name == stream_name:
@@ -96,18 +92,14 @@ def _apply_stream_field(
     return apply
 
 
-def _apply_species_field(
-    species: str, index: int, field: str
-) -> Callable[[object, StrEnum], None]:
+def _apply_species_field(species: str, index: int, field: str) -> Callable[[object, StrEnum], None]:
     def apply(config: object, value: StrEnum) -> None:
         entry = _as_cece(config).species[species][index]
         if field == "vdist_method":
             # The driver reads vdist as a nested block; the swept method gets
             # the companion fields it needs to take effect.
             assert isinstance(value, VdistMethod)
-            entry.vdist = Vdist(
-                method=value, **CECE_COMBO_CONVENTIONS.vdist_companions[value]
-            )
+            entry.vdist = Vdist(method=value, **CECE_COMBO_CONVENTIONS.vdist_companions[value])
         else:
             setattr(entry, field, value)
 
@@ -196,9 +188,7 @@ def dimensions(
     """The sweep's attached dimensions, validated against the base config
     (unknown selectors fail here, before any container runs). Canonical
     order: species targets first, then stream targets."""
-    return _species_dimensions(sweep, base_config) + _stream_dimensions(
-        sweep, base_config
-    )
+    return _species_dimensions(sweep, base_config) + _stream_dimensions(sweep, base_config)
 
 
 def build_config(combo: Combo, output_directory: str, config_path: Path) -> CeceConfig:
@@ -237,7 +227,5 @@ def effective_parameters(combo: Combo, config: CeceConfig) -> list[ParameterRow]
     for stream in sorted(config.cece_data.streams, key=lambda s: s.name):
         for field, _ in CECE_COMBO_CONVENTIONS.stream_fields:
             value: StrEnum = getattr(stream, field)
-            rows.append(
-                (stream.name, field, value.value, (stream.name, field) in swept)
-            )
+            rows.append((stream.name, field, value.value, (stream.name, field) in swept))
     return rows

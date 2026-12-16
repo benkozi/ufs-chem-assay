@@ -42,12 +42,8 @@ class StagingConventions(StrictModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     dst_line: re.Pattern[str] = Field(
-        re.compile(
-            r"^(?P<indent>[ \t]*)(?:-[ \t]+)?dst:[ \t]*(?P<dst>\S+)[ \t]*(?:#.*)?$"
-        ),
-        description=(
-            "An input's dst: line, in a list item or not: its indent and destination"
-        ),
+        re.compile(r"^(?P<indent>[ \t]*)(?:-[ \t]+)?dst:[ \t]*(?P<dst>\S+)[ \t]*(?:#.*)?$"),
+        description=("An input's dst: line, in a list item or not: its indent and destination"),
     )
     item_start: re.Pattern[str] = Field(
         re.compile(r"^[ \t]*-[ \t]+\w"),
@@ -122,9 +118,7 @@ def merge_inputs(suites: Sequence[SuiteConfig]) -> list[InputFile]:
 def missing_inputs(inputs: Sequence[InputFile], data_dir: Path) -> list[Path]:
     """The declared inputs with no file at their destination (existence only —
     the session's fail-fast guard; digests are staging's business)."""
-    return [
-        data_dir / entry.dst for entry in inputs if not (data_dir / entry.dst).is_file()
-    ]
+    return [data_dir / entry.dst for entry in inputs if not (data_dir / entry.dst).is_file()]
 
 
 def _digest(path: Path) -> str:
@@ -302,13 +296,9 @@ def _stage_source_less(
             target, search_path, dry_run=dry_run, declared=declared, platform=platform
         )
         if error is not None:
-            return StagedInput(
-                url=None, path=target, action="failed", detail=error, sha256=None
-            )
+            return StagedInput(url=None, path=target, action="failed", detail=error, sha256=None)
         if dry_run:
-            return StagedInput(
-                url=None, path=target, action="would-link", detail=note, sha256=None
-            )
+            return StagedInput(url=None, path=target, action="would-link", detail=note, sha256=None)
         note = f"{note}; "
     usable, detail, digest = _present(entry, target)
     if usable:
@@ -459,8 +449,7 @@ def _entry_sha_line(lines: list[str], dst: PurePosixPath) -> int:
         (
             i
             for i, line in enumerate(lines)
-            if (m := STAGING_CONVENTIONS.dst_line.match(line))
-            and m["dst"].strip("'\"") == str(dst)
+            if (m := STAGING_CONVENTIONS.dst_line.match(line)) and m["dst"].strip("'\"") == str(dst)
         ),
         None,
     )
@@ -506,9 +495,8 @@ def _rewrite_suite_digests(path: Path, updates: dict[PurePosixPath, str]) -> Non
         index = _entry_sha_line(lines, dst)
         match = STAGING_CONVENTIONS.sha_line.match(lines[index])
         assert match is not None  # _entry_sha_line found it by this pattern
-        lines[index] = (
-            f"{match['head']}{match['quote']}{digest}{match['quote']}{match['tail']}"
-            + ("\n" if lines[index].endswith("\n") else "")
+        lines[index] = f"{match['head']}{match['quote']}{digest}{match['quote']}{match['tail']}" + (
+            "\n" if lines[index].endswith("\n") else ""
         )
         for entry in expected["inputs"]:
             if PurePosixPath(entry["dst"]) == dst:
@@ -522,11 +510,7 @@ def _rewrite_suite_digests(path: Path, updates: dict[PurePosixPath, str]) -> Non
         yaml.YAMLError,
     ) as exc:  # ValidationError is a ValueError
         path.write_text(original)
-        raise ValueError(
-            f"{path}: reload after recording failed ({exc}); restored"
-        ) from exc
+        raise ValueError(f"{path}: reload after recording failed ({exc}); restored") from exc
     if after != expected:
         path.write_text(original)
-        raise ValueError(
-            f"{path}: reload differs beyond the recorded digests; restored"
-        )
+        raise ValueError(f"{path}: reload differs beyond the recorded digests; restored")

@@ -71,15 +71,12 @@ class PlotConventions(StrictModel):
     zero_color: str = Field(
         "#d9d9d9",
         description=(
-            "The color of masked zeros under a log scale: light grey, never viridis' "
-            "purple"
+            "The color of masked zeros under a log scale: light grey, never viridis' purple"
         ),
     )
     wm_time_dims: tuple[str, ...] = Field(
         ("time", "Time"),
-        description=(
-            "A weather-model file's time dimensions: a map shows the first time"
-        ),
+        description=("A weather-model file's time dimensions: a map shows the first time"),
     )
     wm_level_dims: tuple[str, ...] = Field(
         ("pfull", "zaxis_1", "zaxis_2", "zaxis_3"),
@@ -120,8 +117,7 @@ def _floor(
         if plotting.floor < vmax:
             return plotting.floor
         logger.warning(
-            "plotting.floor %g is not below the suite-wide maximum %g of %s; "
-            "using the decade rule",
+            "plotting.floor %g is not below the suite-wide maximum %g of %s; using the decade rule",
             plotting.floor,
             vmax,
             variable,
@@ -175,9 +171,7 @@ def derive_scales(
         if scale is ColorScale.linear and vmin == vmax:
             # degenerate (e.g. all-zero field): give matplotlib a valid range
             vmin, vmax = vmin - 0.5, vmax + 0.5
-        scales[name] = VariableScale(
-            variable=name, vmin=vmin, vmax=vmax, scale=scale, floor=floor
-        )
+        scales[name] = VariableScale(variable=name, vmin=vmin, vmax=vmax, scale=scale, floor=floor)
         if floor is None:
             logger.info("color scale for %s: linear [%.6g, %.6g]", name, vmin, vmax)
         else:
@@ -258,9 +252,7 @@ def warm_natural_earth() -> None:
         ("cultural", "admin_0_boundary_lines_land"),
     ):
         for resolution in ("110m", "50m"):
-            shapereader.natural_earth(
-                resolution=resolution, category=category, name=name
-            )
+            shapereader.natural_earth(resolution=resolution, category=category, name=name)
 
 
 def _add_boundaries(ax: GeoAxes) -> list[Artist]:
@@ -272,13 +264,9 @@ def _add_boundaries(ax: GeoAxes) -> list[Artist]:
     try:
         boundaries.append(ax.coastlines(linewidth=0.6))
     except Exception:
-        logger.warning(
-            "could not draw coastlines (Natural Earth download may have failed)"
-        )
+        logger.warning("could not draw coastlines (Natural Earth download may have failed)")
     try:
-        boundaries.append(
-            ax.add_feature(cfeature.BORDERS, linewidth=0.4, edgecolor="#555555")
-        )
+        boundaries.append(ax.add_feature(cfeature.BORDERS, linewidth=0.4, edgecolor="#555555"))
     except Exception:
         logger.warning("could not draw BORDERS feature (download may have failed)")
     return boundaries
@@ -303,9 +291,7 @@ def _save(fig: Figure, out_path: Path, boundaries: list[Artist]) -> None:
             fig.savefig(out_path, format="png", dpi=120)
 
 
-def render_spatial_plot(
-    nc_path: Path, variable: str, scale: VariableScale, out_path: Path
-) -> None:
+def render_spatial_plot(nc_path: Path, variable: str, scale: VariableScale, out_path: Path) -> None:
     """One PNG for one (file, variable): first timestep/level when present."""
     with xr.open_dataset(nc_path, engine="netcdf4") as ds:
         da = ds[variable]
@@ -350,9 +336,7 @@ def render_spatial_plot(
     ax.yaxis.set_major_formatter(LatitudeFormatter())
     ax.gridlines(draw_labels=False, linewidth=0.3, color="#aaaaaa", linestyle="--")
 
-    fig.colorbar(
-        mesh, ax=ax, label=f"{variable} {units}{zero_note}", fraction=0.03, pad=0.04
-    )
+    fig.colorbar(mesh, ax=ax, label=f"{variable} {units}{zero_note}", fraction=0.03, pad=0.04)
     ax.set_title(f"{variable}  {time_label}{_scale_marker(scale)}".rstrip())
     generated = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     fig.text(
@@ -374,9 +358,7 @@ def render_spatial_plot(
 def render_gif(png_paths: list[Path], out_path: Path) -> None:
     """Assemble PNGs (already in timestamp order) into an animated GIF."""
     frames = [
-        Image.open(path)
-        .convert("RGB")
-        .convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+        Image.open(path).convert("RGB").convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
         for path in png_paths
     ]
     frames[0].save(
@@ -426,14 +408,10 @@ def render_combo_plots(
             try:
                 render_gif(png_paths, plots_dir / f"{variable}.gif")
             except Exception:
-                logger.exception(
-                    "failed to render gif for %s in %s", variable, plots_dir
-                )
+                logger.exception("failed to render gif for %s in %s", variable, plots_dir)
 
 
-def render_all_plots(
-    output_root: Path, stats: pd.DataFrame, plotting: Plotting
-) -> None:
+def render_all_plots(output_root: Path, stats: pd.DataFrame, plotting: Plotting) -> None:
     """Session-end entry point: derive suite-wide scales from the stats (on
     the suite's plotting settings) and render plots for every combination
     the stats cover. Combo directories come from the frame's combo_id
@@ -574,15 +552,11 @@ def render_combo_bias_plots(
         for variable in variables:
             scale = scales.get(variable)
             if scale is None:
-                logger.warning(
-                    "no bias scale for variable %s in %s; skipping", variable, name
-                )
+                logger.warning("no bias scale for variable %s in %s; skipping", variable, name)
                 continue
             out_path = plots_dir / f"{variable}__{Path(name).stem}.png"
             try:
-                render_bias_plot(
-                    combo_dir / name, baseline_dir / name, variable, scale, out_path
-                )
+                render_bias_plot(combo_dir / name, baseline_dir / name, variable, scale, out_path)
             except Exception:
                 logger.exception("failed to render %s", out_path)
                 continue
@@ -592,9 +566,7 @@ def render_combo_bias_plots(
         try:
             render_gif(png_paths, plots_dir / f"{variable}.gif")
         except Exception:
-            logger.exception(
-                "failed to render bias gif for %s in %s", variable, plots_dir
-            )
+            logger.exception("failed to render bias gif for %s in %s", variable, plots_dir)
 
 
 def render_all_bias_plots(
@@ -625,12 +597,8 @@ class WmField(BaseModel):
     geographic: bool = Field(
         description="True on 2-D lon/lat (a write-component file); False on a restart tile's index axes"
     )
-    x: np.ndarray | None = Field(
-        description="Longitudes when geographic; None otherwise"
-    )
-    y: np.ndarray | None = Field(
-        description="Latitudes when geographic; None otherwise"
-    )
+    x: np.ndarray | None = Field(description="Longitudes when geographic; None otherwise")
+    y: np.ndarray | None = Field(description="Latitudes when geographic; None otherwise")
     dims: tuple[str, str] = Field(description="The slice's (y, x) dimension names")
     label: str = Field(description="The slice taken, e.g. `time 0, pfull -1`")
     units: str = Field(description="The variable's units, bracketed")
@@ -641,10 +609,7 @@ def wm_field(run: xr.Dataset, baseline: xr.Dataset, variable: str) -> WmField | 
     lowest level, as a 2-D difference on lon/lat (write-component files)
     or on a restart tile's index axes. A string says why there is none."""
     run_da, base_da = run[variable], baseline[variable]
-    if not (
-        np.issubdtype(run_da.dtype, np.number)
-        and np.issubdtype(base_da.dtype, np.number)
-    ):
+    if not (np.issubdtype(run_da.dtype, np.number) and np.issubdtype(base_da.dtype, np.number)):
         return "not numeric"
     picks: list[str] = []
     for dim in run_da.dims:
@@ -725,17 +690,13 @@ def render_wm_bias_plot(
                 **_mesh_kwargs(scale),
             )
             boundaries = _add_boundaries(ax)
-            ax.gridlines(
-                draw_labels=False, linewidth=0.3, color="#aaaaaa", linestyle="--"
-            )
+            ax.gridlines(draw_labels=False, linewidth=0.3, color="#aaaaaa", linestyle="--")
         else:
             ax = fig.add_subplot(1, 1, 1)
             mesh = ax.pcolormesh(field.diff, cmap="RdBu_r", **_mesh_kwargs(scale))
             ax.set_xlabel(field.dims[1])
             ax.set_ylabel(field.dims[0])
-        fig.colorbar(
-            mesh, ax=ax, label=f"{variable} bias {field.units}", fraction=0.03, pad=0.04
-        )
+        fig.colorbar(mesh, ax=ax, label=f"{variable} bias {field.units}", fraction=0.03, pad=0.04)
         ax.set_title(
             f"{variable} bias (run - baseline)  {field.label}{_scale_marker(scale)}".rstrip()
         )

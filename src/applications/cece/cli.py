@@ -41,8 +41,7 @@ class CeceCliConventions(StrictModel):
     build_type: str = Field(
         "CMAKE_BUILD_TYPE",
         description=(
-            "The CMake variable naming the build type CECE's unit tests are built and "
-            "run against"
+            "The CMake variable naming the build type CECE's unit tests are built and run against"
         ),
     )
     esmf: str = Field(
@@ -153,8 +152,7 @@ class CeceRunSection(CMakeRunSection):
             )
         if "all" not in self.targets:
             problems.append(
-                "tests.enabled requires `all` among targets: CECE's test stack is "
-                "part of it"
+                "tests.enabled requires `all` among targets: CECE's test stack is part of it"
             )
         return problems
 
@@ -172,9 +170,7 @@ def _gates(log: Path, section: CeceRunSection) -> list[str]:
         # With ESMF on, it must be the environment's, never a fetched one.
         *gate_lines(
             log,
-            [CECE_CLI_CONVENTIONS.esmf_gate]
-            if section.cmake_on(CECE_CLI_CONVENTIONS.esmf)
-            else [],
+            [CECE_CLI_CONVENTIONS.esmf_gate] if section.cmake_on(CECE_CLI_CONVENTIONS.esmf) else [],
         ),
         *gate_lines(
             log,
@@ -291,9 +287,7 @@ def stage_lines(
             ],
         )
         fetch = (
-            fetch_deps_lines(checkout, CECE_CLI_CONVENTIONS.fetch_script)
-            if cece.fetch_deps
-            else []
+            fetch_deps_lines(checkout, CECE_CLI_CONVENTIONS.fetch_script) if cece.fetch_deps else []
         )
         return [*lines, *fetch]
     if stage is Stage.BUILD:

@@ -33,9 +33,7 @@ class SettingsConventions(StrictModel):
 
     shell_name_pattern: re.Pattern[str] = Field(
         re.compile(r"[A-Za-z_][A-Za-z0-9_]*"),
-        description=(
-            "A shell variable name: what may follow `export ` in a generated script."
-        ),
+        description=("A shell variable name: what may follow `export ` in a generated script."),
     )
 
 
@@ -153,12 +151,8 @@ class Settings(BaseSettings):
             "FI_PROVIDER=tcp'); the login-node shell never needs them"
         ),
     )
-    run_timeout_s: int = Field(
-        300, gt=0, description="Caps every suite's timeout_s when smaller"
-    )
-    log_level: str = Field(
-        "INFO", description="Harness logger level (DEBUG, INFO, ...)"
-    )
+    run_timeout_s: int = Field(300, gt=0, description="Caps every suite's timeout_s when smaller")
+    log_level: str = Field("INFO", description="Harness logger level (DEBUG, INFO, ...)")
     baseline_root_dir: Path | None = Field(
         None,
         description="Directory holding baselines as <root>/<ulid>/; None means the current working directory",

@@ -78,17 +78,13 @@ def test_wm_rt_templates_load_and_pass_dry_run(
 
 
 @pytest.mark.parametrize("filename", ["ursa-wm-rt.yaml", "gaea-c7-wm-rt.yaml"])
-def test_every_commented_block_is_valid_once_uncommented(
-    tmp_path: Path, filename: str
-) -> None:
+def test_every_commented_block_is_valid_once_uncommented(tmp_path: Path, filename: str) -> None:
     # `# key:` lines followed by deeper `#   ...` lines are blocks meant to
     # be uncommented in place: doing so keeps the config valid.
     text = (TEMPLATES_DIR / filename).read_text()
     block = re.compile(r"^( *)# ((?:s3|builds):.*\n(?:\1#   .*\n)+)", re.MULTILINE)
     assert len(block.findall(text)) == 2
-    uncommented = block.sub(
-        lambda m: m[1] + re.sub(rf"(?m)^{m[1]}#   ", m[1] + "  ", m[2]), text
-    )
+    uncommented = block.sub(lambda m: m[1] + re.sub(rf"(?m)^{m[1]}#   ", m[1] + "  ", m[2]), text)
     path = tmp_path / filename
     path.write_text(uncommented)
     config = load_run_config(path)

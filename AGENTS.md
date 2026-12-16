@@ -52,7 +52,9 @@ class TransferStoreConventions(StrictModel):
     @property
     def run_zip(self) -> re.Pattern[str]:
         """A run zip's name: <name>.<digest>.zip (derived, so it follows digest_chars)."""
-        return re.compile(rf"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\.(?P<digest>[0-9a-f]{{{self.digest_chars}}})\.zip")
+        return re.compile(
+            rf"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\.(?P<digest>[0-9a-f]{{{self.digest_chars}}})\.zip"
+        )
 
 
 TRANSFER_STORE_CONVENTIONS = TransferStoreConventions()

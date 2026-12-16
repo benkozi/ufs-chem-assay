@@ -37,9 +37,7 @@ def _rewrite_suite_ulid(path: Path, old: str, new: str) -> None:
     if not matches:
         raise ValueError(f"{path}: no `ulid:` line pins {old}")
     if len(matches) > 1:
-        raise ValueError(
-            f"{path}: {len(matches)} `ulid:` lines pin {old}; repoint by hand"
-        )
+        raise ValueError(f"{path}: {len(matches)} `ulid:` lines pin {old}; repoint by hand")
     expected = load_suite(path).model_dump()
     entries = expected["baseline_comparisons"]
     (index,) = [i for i, entry in enumerate(entries) if entry["ulid"] == old]
@@ -62,9 +60,7 @@ def _rewrite_suite_ulid(path: Path, old: str, new: str) -> None:
         yaml.YAMLError,
     ) as exc:  # ValidationError is a ValueError
         path.write_text(original)
-        raise ValueError(
-            f"{path}: reload after the repoint failed ({exc}); restored"
-        ) from exc
+        raise ValueError(f"{path}: reload after the repoint failed ({exc}); restored") from exc
     if after != expected:
         path.write_text(original)
         raise ValueError(f"{path}: reload differs beyond the one ULID; restored")

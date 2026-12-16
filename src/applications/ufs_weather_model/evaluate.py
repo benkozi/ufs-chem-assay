@@ -115,9 +115,7 @@ class WmEvalConventions(StrictModel):
 
     metadata_examples: int = Field(
         3,
-        description=(
-            "How many metadata changes wm-summary.yaml names (all are in the CSV)."
-        ),
+        description=("How many metadata changes wm-summary.yaml names (all are in the CSV)."),
     )
 
 
@@ -140,9 +138,7 @@ class WmJobAccounting(StrictModel):
     elapsed_s: float | None = Field(
         default=None, description="Elapsed runtime in seconds from sacct"
     )
-    queue_s: float | None = Field(
-        default=None, description="Queue wait time in seconds from sacct"
-    )
+    queue_s: float | None = Field(default=None, description="Queue wait time in seconds from sacct")
     max_rss_kb: int | None = Field(
         default=None, description="Peak resident set size in KiB from sacct"
     )
@@ -156,9 +152,7 @@ class WmTargetVerdict(StrictModel):
         description="Whether this entry is a compile step or a test target"
     )
     passed: bool = Field(description="True when rt.sh logged PASS for this entry")
-    status: str = Field(
-        description="Raw status string from RegressionTests_<machine>.log"
-    )
+    status: str = Field(description="Raw status string from RegressionTests_<machine>.log")
     elapsed_s: float | None = Field(
         default=None, description="Parsed duration in seconds from rt.sh log"
     )
@@ -264,9 +258,7 @@ def _resolve_rundir(checkout: Path, run_dir: Path) -> Path | None:
     return None
 
 
-def _find_regression_log(
-    checkout: Path, machine: str, *, skip_baseline: bool
-) -> Path | None:
+def _find_regression_log(checkout: Path, machine: str, *, skip_baseline: bool) -> Path | None:
     logs_dir = checkout / "tests" / "logs"
     filename = (
         f"RegressionTests_weekly_{machine}.log"
@@ -277,15 +269,11 @@ def _find_regression_log(
     return exact if exact.is_file() else None
 
 
-def _tail_lines(
-    path: Path, limit: int = WM_EVAL_CONVENTIONS.failure_tail_lines
-) -> list[str]:
+def _tail_lines(path: Path, limit: int = WM_EVAL_CONVENTIONS.failure_tail_lines) -> list[str]:
     if not path.is_file():
         return []
     lines = [
-        line.rstrip()
-        for line in path.read_text(errors="replace").splitlines()
-        if line.strip()
+        line.rstrip() for line in path.read_text(errors="replace").splitlines() if line.strip()
     ]
     return lines[-limit:]
 
@@ -298,13 +286,9 @@ def _failure_tail(
         if rundir is not None:
             candidates.append(rundir / f"compile_{name}" / "err")
             candidates.append(rundir / f"compile_{name}" / "out")
-        candidates.append(
-            checkout / "tests" / "logs" / f"log_{machine}" / f"compile_{name}.log"
-        )
+        candidates.append(checkout / "tests" / "logs" / f"log_{machine}" / f"compile_{name}.log")
     else:
-        candidates.append(
-            checkout / "tests" / "logs" / f"log_{machine}" / f"rt_{name}.log"
-        )
+        candidates.append(checkout / "tests" / "logs" / f"log_{machine}" / f"rt_{name}.log")
         if rundir is not None:
             candidates.append(rundir / name / "err")
             candidates.append(rundir / name / "PET0.ESMF_LogFile")
@@ -320,9 +304,7 @@ def _failure_tail(
     return out[: WM_EVAL_CONVENTIONS.failure_tail_lines]
 
 
-def _diagnostic_lines(
-    checkout: Path, rundir: Path | None, machine: str, name: str
-) -> list[str]:
+def _diagnostic_lines(checkout: Path, rundir: Path | None, machine: str, name: str) -> list[str]:
     found: list[str] = []
     sources = [checkout / "tests" / "logs" / f"log_{machine}" / f"rt_{name}.log"]
     if rundir is not None:
@@ -356,9 +338,7 @@ def _collect_jobs(
 ) -> tuple[list[WmJobAccounting], SlurmAccounting | None]:
     out_path = run_dir / f"{CONVENTIONS.tests_stem}.out"
     out_text = out_path.read_text(errors="replace") if out_path.is_file() else ""
-    job_ids = list(
-        dict.fromkeys(re.findall(WM_EVAL_CONVENTIONS.job_id_pattern, out_text))
-    )
+    job_ids = list(dict.fromkeys(re.findall(WM_EVAL_CONVENTIONS.job_id_pattern, out_text)))
     if not job_ids:
         return [], None
 
@@ -376,9 +356,7 @@ def _collect_jobs(
         cluster = _cluster_for(platform, role)
         acct = accounting_fn(job_id, clusters=cluster)
         if acct is None and platform is Platform.GAEA_C7:
-            alt_role: Literal["compile", "test"] = (
-                "test" if role == "compile" else "compile"
-            )
+            alt_role: Literal["compile", "test"] = "test" if role == "compile" else "compile"
             alt_cluster = _cluster_for(platform, alt_role)
             alt_acct = accounting_fn(job_id, clusters=alt_cluster)
             if alt_acct is not None:
@@ -464,9 +442,7 @@ def _write_junit(
         if item.reported_mem_mb is not None:
             sys_out_lines.append(f"reported_mem_mb: {item.reported_mem_mb:.1f}")
         if item.role == "test":
-            sys_out_lines.extend(
-                _diagnostic_lines(checkout, rundir, machine, item.name)
-            )
+            sys_out_lines.extend(_diagnostic_lines(checkout, rundir, machine, item.name))
         sys_out = ET.SubElement(case, "system-out")
         sys_out.text = "\n".join(sys_out_lines)
 
@@ -559,8 +535,7 @@ def _within_tolerance(result: DirectoryComparison) -> bool | None:
     if result.atol == 0.0 and result.rtol == 0.0:
         return None
     return result.baseline_dir_exists and all(
-        bool(m.within_tolerance) if m.file is not None else m.passed
-        for m in result.members
+        bool(m.within_tolerance) if m.file is not None else m.passed for m in result.members
     )
 
 
@@ -582,12 +557,9 @@ def plot_candidates(
     return sorted(over, key=lambda v: -(v.max_abs_diff or 0.0))[:cap]
 
 
-def _with_rt_verdicts(
-    result: DirectoryComparison, verdicts: dict[str, str]
-) -> DirectoryComparison:
+def _with_rt_verdicts(result: DirectoryComparison, verdicts: dict[str, str]) -> DirectoryComparison:
     members: list[MemberComparison] = [
-        m.model_copy(update={"rt_verdict": verdicts.get(m.member)})
-        for m in result.members
+        m.model_copy(update={"rt_verdict": verdicts.get(m.member)}) for m in result.members
     ]
     return result.model_copy(update={"members": members})
 
@@ -612,23 +584,15 @@ class WmRunEvaluator:
         self._platform = platform
         self._section = section
         self._exit_status = exit_status
-        self._accounting_fn = (
-            slurm_accounting if accounting_fn is None else accounting_fn
-        )
-        self._machine = WM_EVAL_CONVENTIONS.platform_machine.get(
-            platform, platform.value
-        )
+        self._accounting_fn = slurm_accounting if accounting_fn is None else accounting_fn
+        self._machine = WM_EVAL_CONVENTIONS.platform_machine.get(platform, platform.value)
         self._manifest = _read_manifest(run_dir)
         self._rundir = _resolve_rundir(checkout, run_dir)
         self._skip_baseline = (
-            self._manifest.skip_baseline
-            if self._manifest is not None
-            else section.skip_baseline
+            self._manifest.skip_baseline if self._manifest is not None else section.skip_baseline
         )
         self._compile_only = (
-            self._manifest.compile_only
-            if self._manifest is not None
-            else section.compile_only
+            self._manifest.compile_only if self._manifest is not None else section.compile_only
         )
         self._reg_log = _find_regression_log(
             checkout, self._machine, skip_baseline=self._skip_baseline
@@ -643,8 +607,7 @@ class WmRunEvaluator:
         if self._manifest is not None:
             expected_compiles = list(self._manifest.compile_ids)
             expected_tests = [
-                f"{self._manifest.run_names.get(t, t)}_{compiler}"
-                for t in self._manifest.targets
+                f"{self._manifest.run_names.get(t, t)}_{compiler}" for t in self._manifest.targets
             ]
         else:
             expected_compiles = []
@@ -744,9 +707,7 @@ class WmRunEvaluator:
             compile_only=self._compile_only,
         )
         if rollup is None:
-            reported_mems = [
-                t.reported_mem_mb for t in tests if t.reported_mem_mb is not None
-            ]
+            reported_mems = [t.reported_mem_mb for t in tests if t.reported_mem_mb is not None]
             if reported_mems:
                 rollup = SlurmAccounting(
                     job_id="",
@@ -817,9 +778,7 @@ class WmRunEvaluator:
                 comparison=options,
             )
         except NoBaseline as exc:
-            return WmTestComparisonSummary(
-                test=test_id, status="skipped", reason=str(exc)
-            )
+            return WmTestComparisonSummary(test=test_id, status="skipped", reason=str(exc))
         result = compare_directories(
             run_dir,
             baseline.path,
@@ -852,21 +811,15 @@ class WmRunEvaluator:
         test_art.mkdir(parents=True, exist_ok=True)
         csv_path = test_art / "baseline-comparison.csv"
         metadata_path = test_art / "metadata-changes.csv"
-        write_directory_comparison_csv(
-            result, test_id, baseline.kind, csv_path, plotted
-        )
+        write_directory_comparison_csv(result, test_id, baseline.kind, csv_path, plotted)
         write_metadata_changes_csv(result, test_id, metadata_path)
-        staged.extend(
-            p.relative_to(art_root).as_posix() for p in (csv_path, metadata_path)
-        )
+        staged.extend(p.relative_to(art_root).as_posix() for p in (csv_path, metadata_path))
         nccmp_logs: list[str] = []
         for member in result.members:
             if member.kind != "netcdf" or not _is_inside(member.member):
                 continue
             name = f"{member.member}_nccmp.log"
-            _copy_if_file(
-                run_dir / name, test_art / "nccmp" / name, art_root, nccmp_logs
-            )
+            _copy_if_file(run_dir / name, test_art / "nccmp" / name, art_root, nccmp_logs)
         staged.extend(nccmp_logs)
 
         changes = result.metadata_changes()
@@ -883,9 +836,7 @@ class WmRunEvaluator:
             rtpwd_source=baseline.rtpwd_source,
             bl_date=baseline.bl_date,
             rt_baseline_dir=(
-                None
-                if baseline.rt_baseline_dir is None
-                else str(baseline.rt_baseline_dir)
+                None if baseline.rt_baseline_dir is None else str(baseline.rt_baseline_dir)
             ),
             passed=result.passed,
             within_tolerance=_within_tolerance(result),
@@ -937,9 +888,7 @@ class WmRunEvaluator:
                         self._run_dir / relative,
                     )
                 except Exception as exc:  # noqa: BLE001 - a plot never stops the evaluation
-                    logger.error(
-                        "cannot plot %s of %s: %s", variable.name, member.member, exc
-                    )
+                    logger.error("cannot plot %s of %s: %s", variable.name, member.member, exc)
                     continue
                 if made:
                     plotted.add((member.member, variable.name))
@@ -952,9 +901,7 @@ class WmRunEvaluator:
         """One entry per test: compared, skipped with the reason, or the
         error that stopped it (logged; never the run's verdict)."""
         # Plots are this evaluation's, or none: never an earlier one's.
-        shutil.rmtree(
-            self._run_dir / WM_SUMMARY_CONVENTIONS.plots_dirname, ignore_errors=True
-        )
+        shutil.rmtree(self._run_dir / WM_SUMMARY_CONVENTIONS.plots_dirname, ignore_errors=True)
         reason = self._skip_reason()
         manifest = self._manifest
         if reason is not None or manifest is None:
@@ -1016,9 +963,7 @@ class WmRunEvaluator:
             tests_comparison=comparisons,
         )
         summary_path = self._run_dir / WM_SUMMARY_CONVENTIONS.summary
-        summary_path.write_text(
-            yaml.safe_dump(summary.model_dump(mode="json"), sort_keys=False)
-        )
+        summary_path.write_text(yaml.safe_dump(summary.model_dump(mode="json"), sort_keys=False))
         return summary
 
     def evaluate(self) -> WmEvaluationResult:
@@ -1028,9 +973,7 @@ class WmRunEvaluator:
         compiles, tests = self._fill_missing_verdicts(
             compiles_by_name, tests_by_name, expected_compiles, expected_tests
         )
-        compile_ids = list(
-            dict.fromkeys([*expected_compiles, *(c.name for c in compiles)])
-        )
+        compile_ids = list(dict.fromkeys([*expected_compiles, *(c.name for c in compiles)]))
         test_run_ids = list(dict.fromkeys([*expected_tests, *(t.name for t in tests)]))
 
         jobs, rollup = self._resolve_accounting(compile_ids, tests)
@@ -1043,9 +986,7 @@ class WmRunEvaluator:
         evaluated_status = 0 if all_passed else (self._exit_status or 1)
 
         junit_path = self._run_dir / f"{CONVENTIONS.tests_stem}.xml"
-        _write_junit(
-            junit_path, compiles, tests, self._checkout, self._rundir, self._machine
-        )
+        _write_junit(junit_path, compiles, tests, self._checkout, self._rundir, self._machine)
         staged = _stage_artifacts(
             self._run_dir, self._rundir, self._reg_log, compile_ids, test_run_ids
         )
@@ -1065,9 +1006,7 @@ class WmRunEvaluator:
             evaluated_status,
             len(summary.staged_artifacts),
         )
-        return WmEvaluationResult(
-            summary=summary, accounting=rollup, exit_status=evaluated_status
-        )
+        return WmEvaluationResult(summary=summary, accounting=rollup, exit_status=evaluated_status)
 
 
 def evaluate_wm_run(

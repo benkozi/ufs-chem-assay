@@ -78,9 +78,7 @@ def test_compute_file_stats_matches_numpy(
 
     path, data = driver_like_nc
     run = RunContext(run_id=str(ULID()), application="cece", suite="simple-maccity")
-    (stats,) = compute_file_stats(
-        path, combo="MACCITY.map-consd", combo_id=_COMBO_ID, run=run
-    )
+    (stats,) = compute_file_stats(path, combo="MACCITY.map-consd", combo_id=_COMBO_ID, run=run)
 
     assert stats.run_id == run.run_id
     assert len(stats.run_id) == 26
@@ -138,9 +136,7 @@ def test_compute_file_stats_null_time_without_time_coordinate(tmp_path: Path) ->
     path = tmp_path / "timeless.nc"
     dataset.to_netcdf(path, engine="netcdf4")
 
-    (stats,) = compute_file_stats(
-        path, combo="MACCITY.map-consd", combo_id=_COMBO_ID, run=_RUN
-    )
+    (stats,) = compute_file_stats(path, combo="MACCITY.map-consd", combo_id=_COMBO_ID, run=_RUN)
 
     assert stats.time is None
     assert (stats.year, stats.month, stats.day) == (None, None, None)
@@ -170,13 +166,9 @@ def test_concatenate_stats_csvs(tmp_path: Path) -> None:
     path_a = tmp_path / "map-consd-stats.csv"
     path_b = tmp_path / "map-bilinear-stats.csv"
     write_combo_stats_csv([first], path_a)
-    write_combo_stats_csv(
-        [second.model_copy(update={"combo": "MACCITY.map-bilinear"})], path_b
-    )
+    write_combo_stats_csv([second.model_copy(update={"combo": "MACCITY.map-bilinear"})], path_b)
 
-    combined = concatenate_stats_csvs(
-        [path_b, path_a], tmp_path / "descriptive_stats.csv"
-    )
+    combined = concatenate_stats_csvs([path_b, path_a], tmp_path / "descriptive_stats.csv")
 
     assert (tmp_path / "descriptive_stats.csv").is_file()
     assert len(combined) == 2

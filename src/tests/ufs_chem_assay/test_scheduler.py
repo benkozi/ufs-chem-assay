@@ -298,9 +298,7 @@ class TestLocalWorkers:
         assert log_lines[0].startswith("# ufs-chem-assay ")
         assert "hello-from-RUN1" in log_lines
 
-    def test_a_local_test_node_gets_a_new_test_run_each_start(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_local_test_node_gets_a_new_test_run_each_start(self, tmp_path: Path) -> None:
         # A test run in place: the scheduler mints its id, records it on the
         # node and exports it, so begin-tests makes that run's directory.
         config = _make_config(tmp_path)
@@ -314,9 +312,7 @@ class TestLocalWorkers:
         ids: list[str] = []
         for _ in range(2):
             node.state = NodeState.PENDING
-            assert start_ready_nodes(tmp_path, config, graph, now=lambda: T0) == [
-                node.id
-            ]
+            assert start_ready_nodes(tmp_path, config, graph, now=lambda: T0) == [node.id]
             assert node.test_run_id is not None
             assert node.exit_file is not None
             _wait_for_exit_file(node.exit_file)
@@ -334,9 +330,7 @@ class TestLocalWorkers:
         assert other.exit_file is not None
         _wait_for_exit_file(other.exit_file)
 
-    def test_a_node_started_twice_in_one_second_keeps_both_logs(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_node_started_twice_in_one_second_keeps_both_logs(self, tmp_path: Path) -> None:
         config = _make_config(tmp_path)
         _write_exec_script(tmp_path, "01-source-cece.sh", "echo once")
         node = _node("01-source-cece")
@@ -344,9 +338,7 @@ class TestLocalWorkers:
         logs: list[Path] = []
         for _ in range(2):
             node.state = NodeState.PENDING
-            assert start_ready_nodes(tmp_path, config, graph, now=lambda: T0) == [
-                node.id
-            ]
+            assert start_ready_nodes(tmp_path, config, graph, now=lambda: T0) == [node.id]
             assert node.log is not None
             assert node.exit_file is not None
             _wait_for_exit_file(node.exit_file)
@@ -453,17 +445,13 @@ class TestLocalWorkers:
         assert reconcile_graph(tmp_path, config, graph, now=lambda: T0) is True
         assert node.state is NodeState.FAILED
         assert node.exit_status == 1
-        assert node.detail == (
-            f"local worker pid 888888 on {host} exited without recording status"
-        )
+        assert node.detail == (f"local worker pid 888888 on {host} exited without recording status")
         assert node.pid is None
         assert node.host is None
         assert node.exit_file is None
         assert node.finished_at == T0
 
-    def test_sigkilled_child_local_worker_reaped_and_marked_failed(
-        self, tmp_path: Path
-    ) -> None:
+    def test_sigkilled_child_local_worker_reaped_and_marked_failed(self, tmp_path: Path) -> None:
         """A child local worker killed by SIGKILL becomes a zombie until reaped;
         reconcile_graph must reap it and mark FAILED instead of hanging."""
         config = _make_config(tmp_path)
@@ -724,9 +712,7 @@ class TestSlurmPollingAndJudging:
             started_at=T0,
             job_id="100",
         )
-        monkeypatch.setattr(
-            "cli.scheduler.queue_states", lambda *_a, **_kw: {"100": "PENDING"}
-        )
+        monkeypatch.setattr("cli.scheduler.queue_states", lambda *_a, **_kw: {"100": "PENDING"})
         assert reconcile_graph(tmp_path, config, _graph([b0]), now=lambda: T0) is False
         assert cancelled == []
 
@@ -743,13 +729,9 @@ class TestSlurmPollingAndJudging:
             job_id="101",
             cluster="c6",
         )
-        monkeypatch.setattr(
-            "cli.scheduler.queue_states", lambda *_a, **_kw: {"101": "PENDING"}
-        )
+        monkeypatch.setattr("cli.scheduler.queue_states", lambda *_a, **_kw: {"101": "PENDING"})
         assert (
-            reconcile_graph(
-                tmp_path, config, _graph([b1]), now=lambda: T0 + timedelta(seconds=90)
-            )
+            reconcile_graph(tmp_path, config, _graph([b1]), now=lambda: T0 + timedelta(seconds=90))
             is False
         )
         assert cancelled == [(["101"], "c6")]
@@ -844,13 +826,9 @@ class TestSlurmPollingAndJudging:
             cluster="c6",
             test_run_id="TESTRUN1",
         )
-        monkeypatch.setattr(
-            "cli.scheduler.queue_states", lambda *_a, **_kw: {"201": "RUNNING"}
-        )
+        monkeypatch.setattr("cli.scheduler.queue_states", lambda *_a, **_kw: {"201": "RUNNING"})
         assert (
-            reconcile_graph(
-                tmp_path, config, _graph([t1]), now=lambda: T0 + timedelta(seconds=120)
-            )
+            reconcile_graph(tmp_path, config, _graph([t1]), now=lambda: T0 + timedelta(seconds=120))
             is False
         )
         assert cancelled == [(["201"], "c6")]
@@ -869,9 +847,7 @@ class TestSlurmPollingAndJudging:
         from applications.registry import get_application
 
         app = get_application("cece")
-        assert evaluated == [
-            (config.test_run_dir(app, "TESTRUN1"), config.tests_root(app))
-        ]
+        assert evaluated == [(config.test_run_dir(app, "TESTRUN1"), config.tests_root(app))]
         assert config.test_run_dir(app, "TESTRUN1") == (
             tmp_path / "runs" / "RUN1" / "tests" / "cece" / "TESTRUN1"
         )
@@ -910,9 +886,7 @@ class TestSlurmPollingAndJudging:
             test_run_id="TESTRUN3",
         )
 
-        def _bad_eval(
-            _run_dir: Path, _root: Path, *, left_queue: bool = False
-        ) -> TestLedger:
+        def _bad_eval(_run_dir: Path, _root: Path, *, left_queue: bool = False) -> TestLedger:
             del left_queue
             raise ValueError("corrupt test ledger")
 
@@ -949,9 +923,7 @@ class TestSlurmPollingAndJudging:
             pid=501,
             exit_file=ef_fail,
         )
-        assert (
-            reconcile_graph(tmp_path, config, _graph([h_fail]), now=lambda: T0) is True
-        )
+        assert reconcile_graph(tmp_path, config, _graph([h_fail]), now=lambda: T0) is True
         assert h_fail.state is NodeState.FAILED
         assert h_fail.exit_status == 2
 
@@ -972,9 +944,7 @@ class TestSlurmPollingAndJudging:
             pid=502,
             exit_file=ef_empty,
         )
-        assert (
-            reconcile_graph(tmp_path, config, _graph([h_empty]), now=lambda: T0) is True
-        )
+        assert reconcile_graph(tmp_path, config, _graph([h_empty]), now=lambda: T0) is True
         assert h_empty.state is NodeState.PASSED
         assert h_empty.exit_status == 0
 
@@ -1007,9 +977,7 @@ class TestSlurmPollingAndJudging:
             pid=503,
             exit_file=ef_ok,
         )
-        monkeypatch.setattr(
-            "cli.scheduler.queue_states", lambda *_a, **_kw: {"401": "PENDING"}
-        )
+        monkeypatch.setattr("cli.scheduler.queue_states", lambda *_a, **_kw: {"401": "PENDING"})
         assert reconcile_graph(tmp_path, config, _graph([h_ok]), now=lambda: T0) is True
         assert h_ok.state is NodeState.RUNNING
         assert h_ok.pid is None
@@ -1081,10 +1049,7 @@ class TestStartReadyNodesAndConcurrency:
 
         assert n2.exit_file is not None
         _wait_for_exit_file(n2.exit_file)
-        assert (
-            tick_graph(tmp_path, config, graph, target_ids={"n2", "n3"}, now=lambda: T0)
-            is True
-        )
+        assert tick_graph(tmp_path, config, graph, target_ids={"n2", "n3"}, now=lambda: T0) is True
         assert graph.nodes["n2"].state is NodeState.PASSED
         assert graph.nodes["n3"].state is NodeState.RUNNING
         assert n3.exit_file is not None
@@ -1127,9 +1092,7 @@ class TestStartReadyNodesAndConcurrency:
             return JobRef(job_id="515", cluster="c6")
 
         monkeypatch.setattr("cli.scheduler.submit_job", _fake_submit)
-        assert start_ready_nodes(tmp_path, config, graph, now=lambda: T0) == [
-            "02-build-cece"
-        ]
+        assert start_ready_nodes(tmp_path, config, graph, now=lambda: T0) == ["02-build-cece"]
         assert not marker.exists()
 
         # If job disappears before script runs and sacct returns None, build must FAIL.
@@ -1165,9 +1128,7 @@ class TestStartReadyNodesAndConcurrency:
             queue_wait_s=600,
         )
         child = _node("04-test-cece-gnu", needs=["02-build-cece-gnu"])
-        graph = _graph(
-            [b1, b2, child], concurrency=ConcurrencySection(qos={"debug": 1})
-        )
+        graph = _graph([b1, b2, child], concurrency=ConcurrencySection(qos={"debug": 1}))
 
         submitted: list[Path] = []
 
@@ -1181,19 +1142,14 @@ class TestStartReadyNodesAndConcurrency:
         assert b1.state is NodeState.RUNNING
         assert b1.job_id == "501"
         assert b1.cluster == "c6"
-        assert (
-            b1.log
-            == tmp_path / "runs" / "RUN1" / "logs" / "02-build-cece-oneapi-501.log"
-        )
+        assert b1.log == tmp_path / "runs" / "RUN1" / "logs" / "02-build-cece-oneapi-501.log"
         assert b2.state is NodeState.PENDING  # QOS debug capped at 1
 
         # Now b1 passes, b2 tries to submit and gets SlurmSubmissionError -> child BLOCKED
         b1.state = NodeState.PASSED
 
         def _fail_submit(script: Path) -> JobRef:
-            raise SlurmSubmissionError(
-                2, ["sbatch", str(script)], output="", stderr="QOS limit"
-            )
+            raise SlurmSubmissionError(2, ["sbatch", str(script)], output="", stderr="QOS limit")
 
         monkeypatch.setattr("cli.scheduler.submit_job", _fail_submit)
         started2 = start_ready_nodes(tmp_path, config, graph, now=lambda: T0)
@@ -1201,14 +1157,7 @@ class TestStartReadyNodesAndConcurrency:
         assert graph.nodes[b2.id].state is NodeState.FAILED
         assert b2.exit_status == 2
         assert b2.detail == "QOS limit"
-        assert (
-            b2.log
-            == tmp_path
-            / "runs"
-            / "RUN1"
-            / "logs"
-            / "02-build-cece-gnu-submit-error.log"
-        )
+        assert b2.log == tmp_path / "runs" / "RUN1" / "logs" / "02-build-cece-gnu-submit-error.log"
         assert b2.log.read_text().strip() == "QOS limit"
         assert child.state is NodeState.BLOCKED
         assert child.blocked_by == "02-build-cece-gnu"
@@ -1240,9 +1189,7 @@ class TestStartReadyNodesAndConcurrency:
             "submit",
             lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("must not submit")),
         )
-        assert (
-            start_ready_nodes(tmp_path, config, _graph([t1, c1]), now=lambda: T0) == []
-        )
+        assert start_ready_nodes(tmp_path, config, _graph([t1, c1]), now=lambda: T0) == []
         assert t1.state is NodeState.FAILED
         assert t1.exit_status == 1
         assert t1.detail == f"no tests built ({req_file} is missing)"
@@ -1262,9 +1209,7 @@ class TestStartReadyNodesAndConcurrency:
         )
         submitted: list[tuple[apptests.TestRun, Path | None]] = []
 
-        def _submit(
-            test_run: apptests.TestRun, _root: Path, **kw: object
-        ) -> TestLedger:
+        def _submit(test_run: apptests.TestRun, _root: Path, **kw: object) -> TestLedger:
             previous = kw["previous"]
             assert previous is None or isinstance(previous, Path)
             submitted.append((test_run, previous))
@@ -1285,9 +1230,7 @@ class TestStartReadyNodesAndConcurrency:
             start_ready_nodes(
                 tmp_path,
                 config,
-                _graph(
-                    [active_b, t2], concurrency=ConcurrencySection(qos={"debug": 1})
-                ),
+                _graph([active_b, t2], concurrency=ConcurrencySection(qos={"debug": 1})),
                 now=lambda: T0,
             )
             == []
@@ -1295,9 +1238,7 @@ class TestStartReadyNodesAndConcurrency:
         assert t2.state is NodeState.PENDING
         # Uncapped starts
         g_t2 = _graph([t2])
-        assert start_ready_nodes(tmp_path, config, g_t2, now=lambda: T0) == [
-            "04-test-cece"
-        ]
+        assert start_ready_nodes(tmp_path, config, g_t2, now=lambda: T0) == ["04-test-cece"]
         assert g_t2.nodes[t2.id].state is NodeState.RUNNING
         assert t2.job_id == "601"
         assert t2.cluster == "c7"
@@ -1329,9 +1270,7 @@ class TestStartReadyNodesAndConcurrency:
         monkeypatch.setattr(
             apptests,
             "submit",
-            lambda *_a, **_kw: (_ for _ in ()).throw(
-                apptests.TestsStillQueued("still queued")
-            ),
+            lambda *_a, **_kw: (_ for _ in ()).throw(apptests.TestsStillQueued("still queued")),
         )
         assert start_ready_nodes(tmp_path, config, _graph([t3]), now=lambda: T0) == []
         assert t3.state is NodeState.FAILED
@@ -1389,9 +1328,7 @@ class TestStartReadyNodesAndConcurrency:
         )
 
         # Cap batch=2 -> h2 cannot start because h1 has 2 queued jobs
-        g_capped = _graph(
-            [h1, h2], concurrency=ConcurrencySection(local=2, qos={"batch": 2})
-        )
+        g_capped = _graph([h1, h2], concurrency=ConcurrencySection(local=2, qos={"batch": 2}))
         assert start_ready_nodes(tmp_path, config, g_capped, now=lambda: T0) == []
         assert h2.state is NodeState.PENDING
 
@@ -1415,12 +1352,8 @@ class TestStartReadyNodesAndConcurrency:
         assert h2.state is NodeState.PENDING
 
         # Cap batch=3, local=2 -> h2 starts!
-        g_ok = _graph(
-            [h1, h2], concurrency=ConcurrencySection(local=2, qos={"batch": 3})
-        )
-        assert start_ready_nodes(tmp_path, config, g_ok, now=lambda: T0) == [
-            "05-harness-cece-s2"
-        ]
+        g_ok = _graph([h1, h2], concurrency=ConcurrencySection(local=2, qos={"batch": 3}))
+        assert start_ready_nodes(tmp_path, config, g_ok, now=lambda: T0) == ["05-harness-cece-s2"]
         assert g_ok.nodes[h2.id].state is NodeState.RUNNING
         assert h2.pid is not None
         assert h2.exit_file is not None
@@ -1513,9 +1446,7 @@ class TestLiveHelpersAndCancel:
             exit_file=tmp_path / "runs" / "RUN1" / "logs" / ".remote.exit",
         )
         n_child = _node("06-resume-cece", needs=["05-harness-cece"])
-        graph = _graph(
-            [n_build, n_harness, n_local_here, n_local_dead, n_local_remote, n_child]
-        )
+        graph = _graph([n_build, n_harness, n_local_here, n_local_dead, n_local_remote, n_child])
         write_graph(tmp_path, graph)
 
         monkeypatch.setattr(
@@ -1528,9 +1459,7 @@ class TestLiveHelpersAndCancel:
             lambda ids, clusters=None: scancel_calls.append((list(ids), clusters)),
         )
         killpg_calls: list[tuple[int, int]] = []
-        monkeypatch.setattr(
-            os, "killpg", lambda pid, sig: killpg_calls.append((pid, sig))
-        )
+        monkeypatch.setattr(os, "killpg", lambda pid, sig: killpg_calls.append((pid, sig)))
 
         def _fake_kill(pid: int, _sig: int) -> None:
             if pid == 55555:

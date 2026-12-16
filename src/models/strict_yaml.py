@@ -44,11 +44,7 @@ class StrictBoolLoader(yaml.SafeLoader):
 # A fresh copy of the parent's resolver map with the bool tag removed, then
 # the YAML-1.2-compatible resolver (true/false only) added back.
 StrictBoolLoader.yaml_implicit_resolvers = {
-    ch: [
-        (tag, regexp)
-        for tag, regexp in resolvers
-        if tag != STRICT_YAML_CONVENTIONS.bool_tag
-    ]
+    ch: [(tag, regexp) for tag, regexp in resolvers if tag != STRICT_YAML_CONVENTIONS.bool_tag]
     for ch, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
 }
 StrictBoolLoader.add_implicit_resolver(

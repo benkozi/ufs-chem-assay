@@ -79,9 +79,7 @@ def _completed(
 
 
 def test_ledger_round_trips_through_yaml_in_model_order(tmp_path: Path) -> None:
-    ledger = JobLedger(
-        run_id="01JRUN", application="cece", submitted_by="me@login1", jobs=[_job()]
-    )
+    ledger = JobLedger(run_id="01JRUN", application="cece", submitted_by="me@login1", jobs=[_job()])
     path = write_ledger(ledger, tmp_path)
     assert path == ledger_path(tmp_path) == tmp_path / CONVENTIONS.job_ledger
     assert CONVENTIONS.job_ledger == "jobs.yaml"
@@ -142,9 +140,7 @@ def test_submit_job_parses_the_parsable_id(mocker: MockerFixture) -> None:
 def test_submit_job_failure_carries_sbatch_output(mocker: MockerFixture) -> None:
     mocker.patch(
         "jobs.subprocess.run",
-        return_value=_completed(
-            "", returncode=1, stderr="sbatch: error: invalid account"
-        ),
+        return_value=_completed("", returncode=1, stderr="sbatch: error: invalid account"),
     )
     with pytest.raises(SlurmSubmissionError) as excinfo:
         submit_job(Path("/o/x.sbatch"))
@@ -162,9 +158,7 @@ def test_submit_job_failure_carries_sbatch_output(mocker: MockerFixture) -> None
 
 
 def test_queue_states_is_one_call_and_parses_states(mocker: MockerFixture) -> None:
-    run = mocker.patch(
-        "jobs.subprocess.run", return_value=_completed("123 PENDING\n456 RUNNING\n")
-    )
+    run = mocker.patch("jobs.subprocess.run", return_value=_completed("123 PENDING\n456 RUNNING\n"))
     assert queue_states(["123", "456", "789"]) == {"123": "PENDING", "456": "RUNNING"}
     assert run.call_count == 1
     assert run.call_args.args[0] == ["squeue", "-h", "-j", "123,456,789", "-o", "%i %T"]
@@ -179,9 +173,7 @@ def test_queue_states_empty_input_runs_nothing(mocker: MockerFixture) -> None:
 def test_queue_states_all_gone_is_not_an_error(mocker: MockerFixture) -> None:
     mocker.patch(
         "jobs.subprocess.run",
-        return_value=_completed(
-            "", returncode=1, stderr="slurm_load_jobs error: Invalid job id"
-        ),
+        return_value=_completed("", returncode=1, stderr="slurm_load_jobs error: Invalid job id"),
     )
     assert queue_states(["123"]) == {}
 
@@ -238,9 +230,7 @@ def test_wait_for_job_polls_until_the_job_leaves_the_queue(
     sacct = mocker.patch("jobs.slurm_accounting", return_value=accounting)
     sleeps: list[float] = []
     clock = iter([_T0, _T0 + timedelta(seconds=30)])
-    result = wait_for_job(
-        _job(), poll_s=30, now=lambda: next(clock), sleep=sleeps.append
-    )
+    result = wait_for_job(_job(), poll_s=30, now=lambda: next(clock), sleep=sleeps.append)
     assert result is accounting
     assert sleeps == [30, 30]
     assert states.call_count == 3
@@ -292,9 +282,7 @@ def test_cancel_jobs_cancels_only_the_queued_ones(mocker: MockerFixture) -> None
         submitted_by="me@h",
         jobs=[_job("1"), _job("2"), _job("3")],
     )
-    states = mocker.patch(
-        "jobs.queue_states", return_value={"1": "PENDING", "3": "RUNNING"}
-    )
+    states = mocker.patch("jobs.queue_states", return_value={"1": "PENDING", "3": "RUNNING"})
     run = mocker.patch("jobs.subprocess.run")
     assert cancel_jobs(ledger) == ["1", "3"]
     assert list(states.call_args.args[0]) == ["1", "2", "3"]
@@ -371,9 +359,7 @@ def test_both_job_models_share_the_slurm_fields() -> None:
     assert set(TestJob.model_fields) == shared
     assert all(field.description for field in SlurmJob.model_fields.values())
     job = _job()
-    assert job.deadline == job.submitted_at + timedelta(
-        seconds=job.timeout_s + job.queue_wait_s
-    )
+    assert job.deadline == job.submitted_at + timedelta(seconds=job.timeout_s + job.queue_wait_s)
 
 
 # ── a named cluster (multi-cluster Slurm: Gaea's c6, c7) ─────────────────────

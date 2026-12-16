@@ -55,18 +55,14 @@ def assert_nc_file_count(combo_dir: Path, expected: int) -> None:
     (non-recursive); 0 asserts that none were produced."""
     found = len(list(combo_dir.glob("*.nc")))
     logger.info("testing expected_nc_file_count=%s, found %s files", expected, found)
-    assert found == expected, (
-        f"expected {expected} NetCDF file(s) in {combo_dir}, found {found}"
-    )
+    assert found == expected, f"expected {expected} NetCDF file(s) in {combo_dir}, found {found}"
 
 
 def assert_nc_filenames(combo_dir: Path, expected: set[str]) -> None:
     """Assert the NetCDF filenames in the combo directory (non-recursive)
     exactly match the expected set."""
     found = {path.name for path in combo_dir.glob("*.nc")}
-    logger.info(
-        "testing expected filenames=%s, found %s", sorted(expected), sorted(found)
-    )
+    logger.info("testing expected filenames=%s, found %s", sorted(expected), sorted(found))
     missing = sorted(expected - found)
     unexpected = sorted(found - expected)
     assert found == expected, (
@@ -84,9 +80,7 @@ def assert_output_variable_dimensions(
     from CECE's AMIO with amio_worker_threads >= 2.)"""
     failures: list[str] = []
     for nc_path in sorted(combo_dir.glob("*.nc")):
-        with xr.open_dataset(
-            nc_path, engine="netcdf4", decode_cf=False, decode_coords=False
-        ) as ds:
+        with xr.open_dataset(nc_path, engine="netcdf4", decode_cf=False, decode_coords=False) as ds:
             for name in names:
                 if name not in ds.variables:
                     failures.append(f"{nc_path.name}: variable {name!r} not present")
@@ -101,12 +95,10 @@ def assert_output_variable_dimensions(
                 )
                 if dims != standard:
                     failures.append(
-                        f"{nc_path.name}: {name} has dimensions {dims}, "
-                        f"expected {standard}"
+                        f"{nc_path.name}: {name} has dimensions {dims}, expected {standard}"
                     )
-    assert not failures, (
-        f"non-standard output variable dimensions in {combo_dir}: "
-        + "; ".join(failures)
+    assert not failures, f"non-standard output variable dimensions in {combo_dir}: " + "; ".join(
+        failures
     )
 
 
@@ -144,9 +136,7 @@ def assert_species_attributes(
     """
     failures: list[str] = []
     for nc_path in sorted(combo_dir.glob("*.nc")):
-        with xr.open_dataset(
-            nc_path, engine="netcdf4", decode_cf=False, decode_coords=False
-        ) as ds:
+        with xr.open_dataset(nc_path, engine="netcdf4", decode_cf=False, decode_coords=False) as ds:
             if species not in ds.variables:
                 failures.append(f"{nc_path.name}: variable {species!r} not present")
                 continue
@@ -162,7 +152,6 @@ def assert_species_attributes(
         diffs = _attribute_diffs(found, expected, exact)
         if diffs:
             failures.append(f"{nc_path.name}: " + ", ".join(diffs))
-    assert not failures, (
-        f"attribute mismatch for species {species!r} in {combo_dir}: "
-        + "; ".join(failures)
+    assert not failures, f"attribute mismatch for species {species!r} in {combo_dir}: " + "; ".join(
+        failures
     )

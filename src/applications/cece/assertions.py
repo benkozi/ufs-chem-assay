@@ -74,9 +74,7 @@ def expected_output_filenames(config: CeceConfig) -> set[str]:
         return set()
     count = expected_output_count(config)
     start = datetime.fromisoformat(config.driver.start_time)
-    interval = timedelta(
-        seconds=config.output.frequency_steps * config.driver.timestep_seconds
-    )
+    interval = timedelta(seconds=config.output.frequency_steps * config.driver.timestep_seconds)
     return {
         render_filename_pattern(config.output.filename_pattern, start + k * interval)
         for k in range(1, count + 1)
@@ -88,7 +86,4 @@ def output_variable_names(config: CeceConfig) -> list[str]:
     an OutputField map); none when output is disabled or absent."""
     if config.output is None or not config.output.enabled:
         return []
-    return [
-        field if isinstance(field, str) else field.name
-        for field in config.output.fields
-    ]
+    return [field if isinstance(field, str) else field.name for field in config.output.fields]

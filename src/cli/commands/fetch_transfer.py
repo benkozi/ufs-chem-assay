@@ -107,23 +107,17 @@ def _location(args: argparse.Namespace) -> tuple[str, str | None] | None:
     """(store, profile), or None (logged)."""
     try:
         if args.config_file is not None:
-            config = RunConfig.from_yaml(
-                args.config_file, resolve_application=get_application
-            )
+            config = RunConfig.from_yaml(args.config_file, resolve_application=get_application)
             store = Settings(output_store=config.outputs.store).output_store
             return store, config.transfer.s3.profile
-        settings = (
-            Settings() if args.store is None else Settings(output_store=args.store)
-        )
+        settings = Settings() if args.store is None else Settings(output_store=args.store)
     except (ValueError, ValidationError) as exc:
         logger.error("fetch-transfer: %s", exc)
         return None
     return settings.output_store, None
 
 
-def _one(
-    args: argparse.Namespace, where: str, profile: str | None, stored: StoredZip
-) -> bool:
+def _one(args: argparse.Namespace, where: str, profile: str | None, stored: StoredZip) -> bool:
     """Fetch (and unzip) one run zip; False, logged, on failure."""
     dest = args.dest.resolve()
     try:
@@ -140,9 +134,7 @@ def _one(
             if args.unzip:
                 logger.info("dry run: would unzip it to %s", dest / stored.name.name)
             return True
-        logger.info(
-            "fetch-transfer: fetched %s (%s)", path, human_size(path.stat().st_size)
-        )
+        logger.info("fetch-transfer: fetched %s (%s)", path, human_size(path.stat().st_size))
         if args.unzip:
             target = fetch.unzip_payload(path, force=args.force)
             logger.info("fetch-transfer: unzipped %s", target)

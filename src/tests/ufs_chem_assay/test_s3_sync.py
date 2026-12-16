@@ -128,9 +128,7 @@ def test_delete_refused_on_a_bucket_root(local_dir: Path, root: str) -> None:
 
 
 def test_delete_allowed_under_a_prefix(local_dir: Path) -> None:
-    config = S3SyncConfig(
-        source=local_dir, destination="s3://ufs-chem/prefix", delete=True
-    )
+    config = S3SyncConfig(source=local_dir, destination="s3://ufs-chem/prefix", delete=True)
     assert "--delete" in config.argv
 
 
@@ -214,9 +212,7 @@ def test_argv_flags_and_filter_order(local_dir: Path) -> None:
 
 
 def test_argv_only_show_errors(local_dir: Path) -> None:
-    config = S3SyncConfig(
-        source=local_dir, destination="s3://ufs-chem/x", only_show_errors=True
-    )
+    config = S3SyncConfig(source=local_dir, destination="s3://ufs-chem/x", only_show_errors=True)
     assert config.argv[-1] == "--only-show-errors"
 
 
@@ -274,9 +270,7 @@ def test_sync_runs_exactly_once_with_resolved_executable(
     mocker: MockerFixture,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    config = S3SyncConfig(
-        source=local_dir, destination="s3://ufs-chem/prefix", timeout_s=30
-    )
+    config = S3SyncConfig(source=local_dir, destination="s3://ufs-chem/prefix", timeout_s=30)
     run = mocker.patch(
         "s3_sync.subprocess.run",
         side_effect=lambda argv, **kwargs: _completed(
@@ -321,9 +315,7 @@ def test_sync_dry_run_passes_the_flag_and_logs_the_plan_at_info(
         side_effect=lambda argv, **kwargs: _completed(argv, output=plan),
     )
     with caplog.at_level(logging.INFO, logger=s3_logger.name):
-        result = sync(
-            S3SyncConfig(source=local_dir, destination="s3://ufs-chem/x", dry_run=True)
-        )
+        result = sync(S3SyncConfig(source=local_dir, destination="s3://ufs-chem/x", dry_run=True))
     assert result.argv[-1] == "--dryrun"
     assert result.dry_run is True
     assert result.output == plan.decode()
@@ -342,9 +334,7 @@ def test_sync_failure_raises_with_output(
     message = b"fatal error: Unable to locate credentials\n"
     mocker.patch(
         "s3_sync.subprocess.run",
-        side_effect=lambda argv, **kwargs: _completed(
-            argv, returncode=1, output=message
-        ),
+        side_effect=lambda argv, **kwargs: _completed(argv, returncode=1, output=message),
     )
     config = S3SyncConfig(source=local_dir, destination="s3://ufs-chem/x")
     with (
@@ -360,9 +350,7 @@ def test_sync_failure_raises_with_output(
 
 @pytest.mark.usefixtures("aws_on_path")
 def test_sync_timeout_propagates(local_dir: Path, mocker: MockerFixture) -> None:
-    mocker.patch(
-        "s3_sync.subprocess.run", side_effect=subprocess.TimeoutExpired("aws", 5)
-    )
+    mocker.patch("s3_sync.subprocess.run", side_effect=subprocess.TimeoutExpired("aws", 5))
     with pytest.raises(subprocess.TimeoutExpired):
         sync(S3SyncConfig(source=local_dir, destination="s3://ufs-chem/x", timeout_s=5))
 
@@ -410,9 +398,7 @@ def _files(root: Path) -> dict[str, bytes]:
     if not root.exists():
         return {}
     return {
-        str(p.relative_to(root)): p.read_bytes()
-        for p in sorted(root.rglob("*"))
-        if p.is_file()
+        str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()
     }
 
 
@@ -420,9 +406,7 @@ def _files(root: Path) -> dict[str, bytes]:
 # source bucket); its digest matches the checked-in suites' sha256.
 PUBLIC_MACCITY_PREFIX = "s3://geos-chem/HEMCO/MACCITY/v2014-07/"
 PUBLIC_MACCITY_FILE = "MACCity_4x5.nc"
-PUBLIC_MACCITY_SHA256 = (
-    "ef70975af53499ab45f620a778043ff6fd29ec4e7e2777f3fd1f2db59a12aab9"
-)
+PUBLIC_MACCITY_SHA256 = "ef70975af53499ab45f620a778043ff6fd29ec4e7e2777f3fd1f2db59a12aab9"
 
 
 @pytest.mark.data_integration
@@ -478,11 +462,7 @@ def test_private_bucket_round_trip(tmp_path: Path) -> None:
         body_passed = True
     finally:
         try:
-            plan = sync(
-                S3SyncConfig(
-                    source=empty, destination=prefix, delete=True, dry_run=True
-                )
-            )
+            plan = sync(S3SyncConfig(source=empty, destination=prefix, delete=True, dry_run=True))
             if body_passed:
                 assert plan.output.count("(dryrun) delete:") == 2, plan.output
             sync(S3SyncConfig(source=empty, destination=prefix, delete=True))
@@ -493,9 +473,7 @@ def test_private_bucket_round_trip(tmp_path: Path) -> None:
             if body_passed:
                 raise
             # Best effort: the body's own failure is the one to report.
-            s3_logger.exception(
-                "cleanup of %s failed after the test body failed", prefix
-            )
+            s3_logger.exception("cleanup of %s failed after the test body failed", prefix)
 
 
 # ── check_reachable: fail fast without network ───────────────────────────────
@@ -528,9 +506,7 @@ def test_check_reachable_raises_a_clear_error_without_network(
         "s3_sync.socket.create_connection",
         side_effect=OSError("[Errno 8] nodename nor servname provided"),
     )
-    with pytest.raises(
-        ConnectionError, match=r"ufs-chem\.s3\.amazonaws\.com.*no network"
-    ):
+    with pytest.raises(ConnectionError, match=r"ufs-chem\.s3\.amazonaws\.com.*no network"):
         check_reachable("s3://ufs-chem/baselines")
 
 
@@ -560,9 +536,7 @@ def test_ls_argv_lists_the_prefix_recursively() -> None:
         S3ListConfig(uri="/a/directory")
 
 
-def test_ls_parses_each_object_in_local_time(
-    mocker: MockerFixture, aws_on_path: str
-) -> None:
+def test_ls_parses_each_object_in_local_time(mocker: MockerFixture, aws_on_path: str) -> None:
     listing = (
         b"2026-12-14 12:00:05      1234 runs/01M9/assay-x.0123456789ab.zip\n"
         b"                           PRE ignored/\n"
@@ -583,25 +557,17 @@ def test_ls_parses_each_object_in_local_time(
     assert call.args[0][0] == aws_on_path
 
 
-def test_ls_of_an_empty_prefix_is_empty(
-    mocker: MockerFixture, aws_on_path: str
-) -> None:
+def test_ls_of_an_empty_prefix_is_empty(mocker: MockerFixture, aws_on_path: str) -> None:
     _ = aws_on_path
-    mocker.patch(
-        "s3_sync.subprocess.run", side_effect=lambda argv, **_kw: _completed(argv, 1)
-    )
+    mocker.patch("s3_sync.subprocess.run", side_effect=lambda argv, **_kw: _completed(argv, 1))
     assert ls(S3ListConfig(uri="s3://ufs-chem/store")) == []
 
 
-def test_ls_failures_raise_with_the_output(
-    mocker: MockerFixture, aws_on_path: str
-) -> None:
+def test_ls_failures_raise_with_the_output(mocker: MockerFixture, aws_on_path: str) -> None:
     _ = aws_on_path
     mocker.patch(
         "s3_sync.subprocess.run",
-        side_effect=lambda argv, **_kw: _completed(
-            argv, 255, b"Unable to locate credentials\n"
-        ),
+        side_effect=lambda argv, **_kw: _completed(argv, 255, b"Unable to locate credentials\n"),
     )
     with pytest.raises(subprocess.CalledProcessError) as caught:
         ls(S3ListConfig(uri="s3://ufs-chem/store"))

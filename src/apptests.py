@@ -86,9 +86,7 @@ class AppTestsConventions(StrictModel):
     )
     graph_run_id_env: str = Field(
         CONVENTIONS.env_var("GRAPH_RUN_ID"),
-        description=(
-            "The environment variable a test job carries: which graph run started it"
-        ),
+        description=("The environment variable a test job carries: which graph run started it"),
     )
 
 
@@ -203,9 +201,7 @@ def parse_junit(path: Path) -> JunitReport:
             failed.append(
                 JunitFailure(
                     name=name,
-                    message=(
-                        "" if problem is None else problem.get("message", "").strip()
-                    ),
+                    message=("" if problem is None else problem.get("message", "").strip()),
                     output=[
                         *_lines(None if problem is None else problem.text),
                         *_lines(case.findtext("system-out")),
@@ -315,11 +311,7 @@ def captured_lines(ledger: TestLedger) -> list[CapturedLine]:
         for case in root.iter("testcase"):
             name = case.get("name", "(unnamed)")
             texts = [
-                *(
-                    element.text
-                    for element in case
-                    if element.tag in APPTESTS_CONVENTIONS.problems
-                ),
+                *(element.text for element in case if element.tag in APPTESTS_CONVENTIONS.problems),
                 case.findtext("system-out"),
                 case.findtext("system-err"),
             ]
@@ -348,9 +340,7 @@ def _counts(ledger: TestLedger, out_text: str) -> TestCounts | None:
     otherwise speak for a runner that never finished."""
     if ledger.passed_marker is not None:
         passed = int(ledger.passed_marker in out_text)
-        return TestCounts(
-            total=1, passed=passed, failed=1 - passed, skipped=0, ctest_s=None
-        )
+        return TestCounts(total=1, passed=passed, failed=1 - passed, skipped=0, ctest_s=None)
     if not ledger.junit_path.is_file():
         return None
     total = passed = failed = skipped = 0
@@ -373,17 +363,13 @@ def _counts(ledger: TestLedger, out_text: str) -> TestCounts | None:
         failed += counts.failed
         skipped += counts.skipped
         seconds += counts.ctest_s or 0.0
-    return TestCounts(
-        total=total, passed=passed, failed=failed, skipped=skipped, ctest_s=seconds
-    )
+    return TestCounts(total=total, passed=passed, failed=failed, skipped=skipped, ctest_s=seconds)
 
 
 # ── launching ────────────────────────────────────────────────────────────────
 
 
-def _settle_previous(
-    previous: Path | None, tests_root: Path, *, resubmit: bool
-) -> None:
+def _settle_previous(previous: Path | None, tests_root: Path, *, resubmit: bool) -> None:
     """Before a new submission, the lane's previous test run (its directory,
     None for none): a job still queued is refused (TestsStillQueued) or, with
     `resubmit`, cancelled; one that finished without being evaluated is
@@ -396,8 +382,7 @@ def _settle_previous(
     job_id, cluster = ledger.job.job_id, ledger.job.cluster
     if job_id not in queue_states([job_id], clusters=cluster):
         logger.info(
-            "test job %s finished without being evaluated; evaluating it before "
-            "the new submission",
+            "test job %s finished without being evaluated; evaluating it before the new submission",
             job_id,
         )
         evaluate(previous, tests_root)
@@ -419,9 +404,7 @@ class TestRun(StrictModel):
 
     test_run_id: str = Field(description="The test run's ULID (its directory's name)")
     graph_run_id: str = Field(description="The graph run it belongs to")
-    run_dir: Path = Field(
-        description="Its directory: runs/<graph run id>/tests/…/<test run id>/"
-    )
+    run_dir: Path = Field(description="Its directory: runs/<graph run id>/tests/…/<test run id>/")
 
 
 def submit(
@@ -573,17 +556,14 @@ def evaluate(
     ledger = read_test_ledger(run_dir)
     if ledger.evaluated_at is not None:
         return ledger
-    out_text = (
-        ledger.out_path.read_text(errors="replace") if ledger.out_path.is_file() else ""
-    )
+    out_text = ledger.out_path.read_text(errors="replace") if ledger.out_path.is_file() else ""
     counts = _counts(ledger, out_text)
     if ledger.job is not None:
         job_id = ledger.job.job_id
         cluster = ledger.job.cluster
         if not left_queue and job_id in queue_states([job_id], clusters=cluster):
             raise TestsStillQueued(
-                f"{run_dir}: test job {job_id} is still in the queue; nothing "
-                "to evaluate yet"
+                f"{run_dir}: test job {job_id} is still in the queue; nothing to evaluate yet"
             )
         accounting = slurm_accounting(job_id, clusters=cluster)
         if accounting is None:
@@ -594,8 +574,7 @@ def evaluate(
         status = _job_verdict(accounting, counts)
     elif exit_status is None:
         raise ValueError(
-            f"{run_dir}: a test run in place needs the test command's exit "
-            "status (--exit-status)"
+            f"{run_dir}: a test run in place needs the test command's exit status (--exit-status)"
         )
     else:
         status = exit_status or int(counts is not None and counts.failed > 0)

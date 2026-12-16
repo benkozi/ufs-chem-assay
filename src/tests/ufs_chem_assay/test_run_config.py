@@ -83,13 +83,9 @@ def test_templates_list_every_accepted_key() -> None:
         raw = yaml.safe_load(uncommented_sessions(TEMPLATES_DIR / name))
         assert set(raw["harness"]) == set(HarnessSection.model_fields), name
         assert set(raw["data"]) == set(DataSection.model_fields), name
-        assert set(raw["applications"]["cece"]) == set(CeceRunSection.model_fields), (
-            name
-        )
+        assert set(raw["applications"]["cece"]) == set(CeceRunSection.model_fields), name
         if name == "local.yaml":
-            assert set(raw["applications"]["monetio"]) == set(
-                MonetioRunSection.model_fields
-            )
+            assert set(raw["applications"]["monetio"]) == set(MonetioRunSection.model_fields)
         # Every overlay names only keys its section accepts (the commented
         # exhaustive-maccity example included: it must stay valid).
         for session, overlay in (raw.get("sessions") or {}).items():
@@ -143,12 +139,8 @@ def test_platform_override_beats_file() -> None:
     assert config.runtime is Runtime.DOCKER
 
 
-def test_platform_detected_when_absent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = run_config_file(
-        tmp_path, overrides={"platform": REMOVE, "harness.submit_only": False}
-    )
+def test_platform_detected_when_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = run_config_file(tmp_path, overrides={"platform": REMOVE, "harness.submit_only": False})
     monkeypatch.setattr("platforms.socket.gethostname", lambda: "ufe04")
     assert load_run_config(path).platform is Platform.URSA
     monkeypatch.setattr("platforms.socket.gethostname", lambda: "laptop")
@@ -223,9 +215,7 @@ def test_module_environment_keys_parse(tmp_path: Path) -> None:
 @pytest.mark.parametrize("name", ["not a name", "1st", "a-b", ""])
 def test_module_env_names_must_be_shell_identifiers(tmp_path: Path, name: str) -> None:
     # They are rendered as `export NAME=value` ahead of `module load`.
-    path = run_config_file(
-        tmp_path, overrides={"applications.cece.module_env": {name: "x"}}
-    )
+    path = run_config_file(tmp_path, overrides={"applications.cece.module_env": {name: "x"}})
     with pytest.raises(ValidationError, match="module_env"):
         load_run_config(path)
 
@@ -287,9 +277,7 @@ def test_compute_build_needs_the_slurm_runtime(tmp_path: Path) -> None:
     local = run_config_file(
         tmp_path, "local.yaml", overrides={"applications.cece.build_node": "compute"}
     )
-    with pytest.raises(
-        ValidationError, match=r"applications\.cece: build_node: compute"
-    ):
+    with pytest.raises(ValidationError, match=r"applications\.cece: build_node: compute"):
         load_run_config(local)
     native = run_config_file(
         tmp_path,
@@ -299,9 +287,7 @@ def test_compute_build_needs_the_slurm_runtime(tmp_path: Path) -> None:
             "harness.submit_only": False,
         },
     )
-    with pytest.raises(
-        ValidationError, match=r"needs the slurm runtime; ursa runs native"
-    ):
+    with pytest.raises(ValidationError, match=r"needs the slurm runtime; ursa runs native"):
         load_run_config(native)
 
 
@@ -348,9 +334,7 @@ def test_cece_tests_need_a_debug_build_with_esmf(tmp_path: Path) -> None:
             "-DCMAKE_BUILD_TYPE=Debug",
         ],
     }
-    cece = load_run_config(run_config_file(tmp_path, overrides=both)).applications[
-        "cece"
-    ]
+    cece = load_run_config(run_config_file(tmp_path, overrides=both)).applications["cece"]
     assert cece.tests.enabled is True
 
 
@@ -370,9 +354,7 @@ def test_cece_test_rules_follow_the_runtime_and_the_targets(tmp_path: Path) -> N
     driver_only = run_config_file(
         tmp_path, "local.yaml", overrides={"applications.cece.tests": {"enabled": True}}
     )
-    with pytest.raises(
-        ValidationError, match=r"applications\.cece: tests\.enabled requires `all`"
-    ):
+    with pytest.raises(ValidationError, match=r"applications\.cece: tests\.enabled requires `all`"):
         load_run_config(driver_only)
 
 
@@ -450,19 +432,13 @@ def test_monetio_builds_on_the_login_node_only(tmp_path: Path) -> None:
 
 
 def test_explicit_clone_dir_is_used(tmp_path: Path) -> None:
-    path = run_config_file(
-        tmp_path, overrides={"applications.cece.clone_dir": "/elsewhere/CECE"}
-    )
-    assert load_run_config(path).checkout_dir(get_application("cece")) == Path(
-        "/elsewhere/CECE"
-    )
+    path = run_config_file(tmp_path, overrides={"applications.cece.clone_dir": "/elsewhere/CECE"})
+    assert load_run_config(path).checkout_dir(get_application("cece")) == Path("/elsewhere/CECE")
 
 
 def test_run_tests_knob_is_gone_but_targets_stay(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="run_tests"):
-        load_run_config(
-            run_config_file(tmp_path, overrides={"applications.cece.run_tests": True})
-        )
+        load_run_config(run_config_file(tmp_path, overrides={"applications.cece.run_tests": True}))
     config = load_run_config(
         run_config_file(tmp_path, overrides={"applications.cece.targets": ["all"]})
     )
@@ -506,19 +482,14 @@ def test_ursa_template_gcafs_anthro_session_bakes_in_the_use_case() -> None:
     gcafs = sessions["gcafs-anthro"]
     assert gcafs.harness.suite_config == "gcafs-anthro-suite.yaml"
     assert gcafs.harness.run_timeout_s == 28800
-    assert (
-        gcafs.harness.env["I_MPI_FABRICS"] == "shm"
-    )  # restated: env is replaced whole
+    assert gcafs.harness.env["I_MPI_FABRICS"] == "shm"  # restated: env is replaced whole
     assert gcafs.harness.env["OMP_NUM_THREADS"] == "1"
     assert gcafs.harness.env["OPENBLAS_DEFAULT_NUM_THREADS"] == "1"
     assert gcafs.baselines.enabled is False
     assert gcafs.harness.record_benchmarks is True  # every run is kept
     assert gcafs.harness.submit_only is True
     assert gcafs.slurm is not None
-    assert (
-        gcafs.slurm.sbatch_args
-        == "-A epic -q debug -p u1-compute -N 1 -n 1 -c 1 --mem=0"
-    )
+    assert gcafs.slurm.sbatch_args == "-A epic -q debug -p u1-compute -N 1 -n 1 -c 1 --mem=0"
     assert gcafs.slurm.srun_args_value == "--ntasks=1 --cpu-bind=cores"
     assert gcafs.slurm.queue_wait_s == 3600
     assert config.data.input_search_path == []  # the suite's sources: cover Ursa
@@ -551,12 +522,8 @@ def test_record_benchmarks_defaults_false_and_is_set_per_template() -> None:
     from cli.run_config import HarnessSection
 
     assert HarnessSection().record_benchmarks is False
-    assert (
-        load_run_config(TEMPLATES_DIR / "ursa.yaml").harness.record_benchmarks is True
-    )
-    assert (
-        load_run_config(TEMPLATES_DIR / "local.yaml").harness.record_benchmarks is False
-    )
+    assert load_run_config(TEMPLATES_DIR / "ursa.yaml").harness.record_benchmarks is True
+    assert load_run_config(TEMPLATES_DIR / "local.yaml").harness.record_benchmarks is False
 
 
 def test_slurm_geometry_defaults_and_renders() -> None:
@@ -583,9 +550,7 @@ def test_slurm_geometry_defaults_and_renders() -> None:
         ],
     )
     assert config.slurm is not None
-    assert config.slurm.sbatch_args == (
-        "-A epic -q debug -p u1-compute -N 1 -n 4 -c 1 --mem=0"
-    )
+    assert config.slurm.sbatch_args == ("-A epic -q debug -p u1-compute -N 1 -n 4 -c 1 --mem=0")
     assert config.slurm.srun_args_value == "--ntasks=4 --cpu-bind=cores"
     with pytest.raises(ValidationError, match="ntasks"):
         load_run_config(TEMPLATES_DIR / "ursa.yaml", overrides=["slurm:ntasks=0"])
@@ -603,10 +568,9 @@ def test_templates_ship_without_a_root_and_derive_the_harness_parent() -> None:
     # harness checkout's parent is the root, and no YAML edit is needed.
     for name in ("ursa.yaml", "local.yaml"):
         # no top-level root_dir line (baselines.root_dir is a different key)
-        assert (
-            re.search(r"^root_dir:", (TEMPLATES_DIR / name).read_text(), re.MULTILINE)
-            is None
-        ), name
+        assert re.search(r"^root_dir:", (TEMPLATES_DIR / name).read_text(), re.MULTILINE) is None, (
+            name
+        )
         config = load_run_config(TEMPLATES_DIR / name)
         assert config.root_dir == IDENTITY_CONVENTIONS.harness_root.parent
         assert config.root_dir.is_absolute()
@@ -620,15 +584,10 @@ def test_templates_ship_without_a_root_and_derive_the_harness_parent() -> None:
 def test_root_dir_precedence_flag_file_derived(tmp_path: Path) -> None:
     in_file = run_config_file(tmp_path, overrides={"root_dir": "/from/file"})
     assert load_run_config(in_file).root_dir == Path("/from/file")
-    assert load_run_config(in_file, root_dir=Path("/from/flag")).root_dir == Path(
-        "/from/flag"
-    )
+    assert load_run_config(in_file, root_dir=Path("/from/flag")).root_dir == Path("/from/flag")
     absent = run_config_file(tmp_path)  # the template carries none
     assert load_run_config(absent).root_dir == IDENTITY_CONVENTIONS.harness_root.parent
-    assert (
-        load_run_config(absent, root_dir=Path("~/x")).root_dir
-        == Path("~/x").expanduser()
-    )
+    assert load_run_config(absent, root_dir=Path("~/x")).root_dir == Path("~/x").expanduser()
 
 
 def test_root_dir_is_required_on_direct_validation() -> None:
@@ -655,9 +614,7 @@ def test_harness_section_mirrors_every_setting() -> None:
     # Every Settings field is a harness: key except the ones that live
     # elsewhere by design (top level, baselines:, slurm:, harness.env).
     mirrored = set(settings_mirror_fields())
-    assert (
-        mirrored == set(Settings.model_fields) - STAGE_CONVENTIONS.settings_not_mirrored
-    )
+    assert mirrored == set(Settings.model_fields) - STAGE_CONVENTIONS.settings_not_mirrored
     assert mirrored <= set(HarnessSection.model_fields)
     assert {
         "application",
@@ -745,13 +702,9 @@ def test_override_precedence_beats_named_flag_beats_file_beats_detection(
     assert load_run_config(absent).platform is Platform.LOCAL  # detected
     in_file = run_config_file(tmp_path, overrides={"platform": "ursa", **local_ok})
     assert load_run_config(in_file).platform is Platform.URSA  # file
+    assert load_run_config(in_file, platform=Platform.LOCAL).platform is Platform.LOCAL  # flag
     assert (
-        load_run_config(in_file, platform=Platform.LOCAL).platform is Platform.LOCAL
-    )  # flag
-    assert (
-        load_run_config(
-            in_file, platform=Platform.LOCAL, overrides=["platform=ursa"]
-        ).platform
+        load_run_config(in_file, platform=Platform.LOCAL, overrides=["platform=ursa"]).platform
         is Platform.URSA
     )  # override
     assert load_run_config(
@@ -777,15 +730,11 @@ def test_override_can_add_an_application_section(
     assert config.checkout_dir(stub) == config.root_dir / "STUB"
     # A required field missing on the added section fails validation.
     with pytest.raises(ValidationError, match="ref"):
-        load_run_config(
-            run_config_file(tmp_path), overrides=["applications:stub:git_url=u"]
-        )
+        load_run_config(run_config_file(tmp_path), overrides=["applications:stub:git_url=u"])
 
 
 def test_effective_config_round_trips(tmp_path: Path) -> None:
-    config = load_run_config(
-        run_config_file(tmp_path), overrides=["applications:cece:ref=develop"]
-    )
+    config = load_run_config(run_config_file(tmp_path), overrides=["applications:cece:ref=develop"])
     out = tmp_path / "run-config.yaml"
     config.to_yaml(out)
     reloaded = load_run_config(out)
@@ -798,9 +747,7 @@ def test_effective_config_round_trips(tmp_path: Path) -> None:
 # ── The example keys are gone ─────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    "dotted", ["applications.cece.examples", "harness.run_examples"]
-)
+@pytest.mark.parametrize("dotted", ["applications.cece.examples", "harness.run_examples"])
 def test_example_keys_are_rejected(tmp_path: Path, dotted: str) -> None:
     # Retired with the example machinery: the selected suites say what to
     # fetch, and there is no --run-examples to pass. extra="forbid" catches a
@@ -932,9 +879,7 @@ def test_slurm_overlay_needs_a_slurm_section(tmp_path: Path) -> None:
 
 def test_submit_only_needs_the_slurm_runtime(tmp_path: Path) -> None:
     assert HarnessSection().submit_only is False
-    path = run_config_file(
-        tmp_path, "local.yaml", overrides={"harness.submit_only": True}
-    )
+    path = run_config_file(tmp_path, "local.yaml", overrides={"harness.submit_only": True})
     with pytest.raises(ValidationError, match="submit_only needs the slurm runtime"):
         load_run_config(path)
     # Per session too: the base may be off and one session on — under slurm.
@@ -994,9 +939,9 @@ def test_session_output_root_four_shapes(tmp_path: Path) -> None:
         )
         # Only a graph run has sessions: a config without a run id has none.
         with pytest.raises(ValueError, match="no run id"):
-            load_run_config(
-                TEMPLATES_DIR / "local.yaml", run_id=None
-            ).session_output_root(cece, nameless)
+            load_run_config(TEMPLATES_DIR / "local.yaml", run_id=None).session_output_root(
+                cece, nameless
+            )
     finally:
         del REGISTRY["stub"]
 
@@ -1054,9 +999,7 @@ def test_slurm_poll_s_defaults_and_is_a_setting() -> None:
 def test_the_slurm_runtime_needs_a_slurm_section(tmp_path: Path) -> None:
     # Rendering a job needs the section: said at load, not by an assert later.
     path = run_config_file(tmp_path, overrides={"slurm": REMOVE, "sessions": REMOVE})
-    with pytest.raises(
-        ValidationError, match=r"the slurm runtime needs a slurm: section"
-    ):
+    with pytest.raises(ValidationError, match=r"the slurm runtime needs a slurm: section"):
         load_run_config(path)
     # Every field has a default: an empty section is enough.
     path = run_config_file(tmp_path, overrides={"slurm": {}, "sessions": REMOVE})
@@ -1071,9 +1014,7 @@ def test_a_session_on_the_slurm_runtime_needs_a_slurm_section(tmp_path: Path) ->
         "local.yaml",
         overrides={"sessions": {"batch": {"harness": {"runtime": "slurm"}}}},
     )
-    with pytest.raises(
-        ValidationError, match=r"sessions\.batch: the slurm runtime needs"
-    ):
+    with pytest.raises(ValidationError, match=r"sessions\.batch: the slurm runtime needs"):
         load_run_config(path)
 
 
@@ -1236,9 +1177,7 @@ def test_transfer_git_max_mb_defaults_overrides_and_validates(tmp_path: Path) ->
     overridden = load_run_config(path, overrides=["transfer:git:max_mb=50"])
     assert overridden.transfer.git.max_mb == 50.0
 
-    unlimited = load_run_config(
-        run_config_file(tmp_path, overrides={"transfer.git.max_mb": None})
-    )
+    unlimited = load_run_config(run_config_file(tmp_path, overrides={"transfer.git.max_mb": None}))
     assert unlimited.transfer.git.max_mb is None
 
     for bad in (0, -5):
@@ -1248,9 +1187,7 @@ def test_transfer_git_max_mb_defaults_overrides_and_validates(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize("key", ["transfer_dir", "transfer_max_mb"])
-def test_the_former_top_level_transfer_keys_are_refused(
-    tmp_path: Path, key: str
-) -> None:
+def test_the_former_top_level_transfer_keys_are_refused(tmp_path: Path, key: str) -> None:
     # Moved under transfer: (transfer.git.dir, transfer.git.max_mb), with no
     # alias: a personal config still carrying the old key fails, naming it.
     path = run_config_file(tmp_path, overrides={key: 10})

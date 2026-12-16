@@ -28,12 +28,8 @@ def _write_nc(
     dataset = xr.Dataset({var: (("time", "lat", "lon"), values)})
     if extra_var:
         dataset["surprise"] = (("time", "lat", "lon"), values)
-    dataset[var].attrs.update(
-        var_attrs if var_attrs is not None else {"units": "kg m-2 s-1"}
-    )
-    dataset.attrs.update(
-        global_attrs if global_attrs is not None else {"title": "CECE test"}
-    )
+    dataset[var].attrs.update(var_attrs if var_attrs is not None else {"units": "kg m-2 s-1"})
+    dataset.attrs.update(global_attrs if global_attrs is not None else {"title": "CECE test"})
     encoding = {str(name): {"_FillValue": None} for name in dataset.data_vars}
     dataset.to_netcdf(path, format=fmt, engine="netcdf4", encoding=encoding)
 
@@ -209,9 +205,7 @@ def test_a_missing_volatile_attribute_still_fails(pair_dirs: tuple[Path, Path]) 
     realization, baseline = pair_dirs
     values = _values()
     _write_nc(realization / "cece_a.nc", values, global_attrs={"title": "t"})
-    _write_nc(
-        baseline / "cece_a.nc", values, global_attrs={"title": "t", "history": "h"}
-    )
+    _write_nc(baseline / "cece_a.nc", values, global_attrs={"title": "t", "history": "h"})
     result = compare_with_baseline(
         realization,
         baseline,
@@ -274,9 +268,7 @@ def test_volatile_global_attributes_are_ignored(pair_dirs: tuple[Path, Path]) ->
         values,
         global_attrs={"title": "changed", "history": "x"},
     )
-    _write_nc(
-        baseline / "cece_b.nc", values, global_attrs={"title": "t", "history": "y"}
-    )
+    _write_nc(baseline / "cece_b.nc", values, global_attrs={"title": "t", "history": "y"})
     (realization / "cece_a.nc").unlink()
     (baseline / "cece_a.nc").unlink()
     result = compare_with_baseline(
@@ -367,9 +359,7 @@ def test_identical_pair_has_zero_difference_statistics(
     _write_nc(realization / "cece_a.nc", values)
     _write_nc(baseline / "cece_a.nc", values)
 
-    (variable,) = [
-        v for f in _compare(realization, baseline).files for v in f.variables
-    ]
+    (variable,) = [v for f in _compare(realization, baseline).files for v in f.variables]
     assert variable.rmse == 0.0
     assert variable.diff_min == 0.0
     assert variable.diff_max == 0.0
@@ -407,9 +397,7 @@ def test_comparison_csv_one_row_per_file_variable(
     assert not row["passed"]
 
 
-def test_comparison_csvs_concatenate_to_root(
-    pair_dirs: tuple[Path, Path], tmp_path: Path
-) -> None:
+def test_comparison_csvs_concatenate_to_root(pair_dirs: tuple[Path, Path], tmp_path: Path) -> None:
     realization, baseline = pair_dirs
     values = _values()
     _write_nc(realization / "cece_a.nc", values)
@@ -421,9 +409,7 @@ def test_comparison_csvs_concatenate_to_root(
     write_comparison_csv(result, path_a)
     write_comparison_csv(result, path_b)
 
-    combined = concatenate_comparison_csvs(
-        [path_a, path_b], tmp_path / "stats-comparison.csv"
-    )
+    combined = concatenate_comparison_csvs([path_a, path_b], tmp_path / "stats-comparison.csv")
     assert (tmp_path / "stats-comparison.csv").is_file()
     assert len(combined) == 2
 
@@ -438,13 +424,7 @@ def _cece_config(path: Path, mapalgo: str, directory: str) -> None:
 
     from applications.cece.config import CeceConfig, Mapalgo
 
-    base = (
-        Path(__file__).resolve().parents[1]
-        / "config"
-        / "cece"
-        / "maccity"
-        / "maccity.yaml"
-    )
+    base = Path(__file__).resolve().parents[1] / "config" / "cece" / "maccity" / "maccity.yaml"
     config = CeceConfig.from_yaml(base)
     assert config.cece_data is not None
     assert config.output is not None
@@ -478,12 +458,8 @@ def test_identical_configuration_up_to_run_paths_passes(
     values = _values()
     _write_nc(realization / "cece_a.nc", values)
     _write_nc(baseline / "cece_a.nc", values)
-    _cece_config(
-        realization / "01JREALREALREALREALREALREA.yaml", "consd", "/combo_runs/01JREAL"
-    )
-    _cece_config(
-        baseline / "01JBASEBASEBASEBASEBASEBAS.yaml", "consd", "/work/out/01JBASE"
-    )
+    _cece_config(realization / "01JREALREALREALREALREALREA.yaml", "consd", "/combo_runs/01JREAL")
+    _cece_config(baseline / "01JBASEBASEBASEBASEBASEBAS.yaml", "consd", "/work/out/01JBASE")
     result = _compare_with_app(realization, baseline)
     assert result.passed
     assert result.config_match
@@ -523,17 +499,13 @@ def test_baseline_without_a_configuration_fails(pair_dirs: tuple[Path, Path]) ->
     assert "no configuration" in result.config_detail
 
 
-def test_comparison_csv_carries_config_match(
-    pair_dirs: tuple[Path, Path], tmp_path: Path
-) -> None:
+def test_comparison_csv_carries_config_match(pair_dirs: tuple[Path, Path], tmp_path: Path) -> None:
     realization, baseline = pair_dirs
     values = _values()
     _write_nc(realization / "cece_a.nc", values)
     _write_nc(baseline / "cece_a.nc", values)
     _cece_config(realization / "01JREALREALREALREALREALREA.yaml", "consd", "/x")
-    frame = write_comparison_csv(
-        _compare_with_app(realization, baseline), tmp_path / "c.csv"
-    )
+    frame = write_comparison_csv(_compare_with_app(realization, baseline), tmp_path / "c.csv")
     assert "config_match" in frame.columns
     assert not frame["config_match"].iloc[0]
     assert not frame["passed"].iloc[0]
@@ -604,9 +576,7 @@ def test_string_variables_compare_by_exact_equality(
     assert by_name["data_quality_level"].n_evaluated == 2
     assert by_name["data_quality_level"].n_mismatched == 0
 
-    _write_ugrid_nc(
-        realization / "aeronet_diff.nc", aod, siteid="OtherSite", quality="lev20"
-    )
+    _write_ugrid_nc(realization / "aeronet_diff.nc", aod, siteid="OtherSite", quality="lev20")
     _write_ugrid_nc(baseline / "aeronet_diff.nc", aod)
     (realization / "aeronet.nc").unlink()
     (baseline / "aeronet.nc").unlink()
@@ -633,9 +603,7 @@ def test_datetime_variables_treat_matching_nat_as_equal() -> None:
     assert matched.n_mismatched == 0
 
     da_diff = xr.DataArray(
-        np.array(
-            ["2020-01-01T00:00:00", "2020-01-02T00:00:00"], dtype="datetime64[ns]"
-        ),
+        np.array(["2020-01-01T00:00:00", "2020-01-02T00:00:00"], dtype="datetime64[ns]"),
         dims=["time"],
     )
     mismatched = _compare_variable("valid_time", da_diff, da, atol=0.0, rtol=0.0)
@@ -736,9 +704,7 @@ def test_chunking_does_not_change_the_statistics() -> None:
 
     values = np.arange(24.0).reshape(2, 3, 4)
     shift = values + np.linspace(0, 1, 24).reshape(2, 3, 4)
-    whole = _compare_variable(
-        "x", _da(shift), _da(values), atol=0.0, rtol=0.0, nan_equal=False
-    )
+    whole = _compare_variable("x", _da(shift), _da(values), atol=0.0, rtol=0.0, nan_equal=False)
     chunked = _compare_variable(
         "x",
         _da(shift, {"d0": 1, "d1": 1}),

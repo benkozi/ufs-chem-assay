@@ -45,9 +45,7 @@ _ARBORX = "AXIS: ArborX .* found via find_package"
 
 def _config(tmp_path: Path, **overrides: object) -> RunConfig:
     return load_run_config(
-        run_config_file(
-            tmp_path, overrides={**TOOLCHAIN_OVERRIDES, **overrides}, root_dir=_ROOT
-        )
+        run_config_file(tmp_path, overrides={**TOOLCHAIN_OVERRIDES, **overrides}, root_dir=_ROOT)
     )
 
 
@@ -82,9 +80,7 @@ def test_toolchain_section_defaults() -> None:
         ToolchainSection(modulefile="m", module_env={"not a name": "x"})
     with pytest.raises(ValidationError, match="tests_env"):
         ToolchainSection(modulefile="m", tests_env={"1st": "x"})
-    pinned = ToolchainSection.model_validate(
-        {"modulefile": "m", "module_env": {"kokkos_ver": 4.5}}
-    )
+    pinned = ToolchainSection.model_validate({"modulefile": "m", "module_env": {"kokkos_ver": 4.5}})
     assert pinned.module_env == {"kokkos_ver": "4.5"}  # numbers export as strings
 
 
@@ -166,9 +162,7 @@ def test_an_application_without_cmake_takes_the_module_environment_only(
         ("toolchain_tools", ["icx"]),
     ],
 )
-def test_module_keys_belong_to_the_toolchain(
-    tmp_path: Path, key: str, value: object
-) -> None:
+def test_module_keys_belong_to_the_toolchain(tmp_path: Path, key: str, value: object) -> None:
     # The point of a toolchain: these never drift per application.
     with pytest.raises(
         ValidationError,
@@ -244,9 +238,7 @@ def test_the_rules_of_a_section_are_checked_per_toolchain(tmp_path: Path) -> Non
     }
     with pytest.raises(ValidationError) as missing:
         _config(tmp_path, **tested)
-    assert "toolchains.oneapi: applications.cece: tests.enabled requires" in str(
-        missing.value
-    )
+    assert "toolchains.oneapi: applications.cece: tests.enabled requires" in str(missing.value)
     both = {
         name: {**spec, "cmake_args": ["-DCMAKE_BUILD_TYPE=Debug"]}
         for name, spec in TOOLCHAINS.items()
@@ -272,13 +264,9 @@ def test_selecting_toolchains(tmp_path: Path) -> None:
         "gnu",
     ]  # the file's order, as for applications
     assert [c.toolchain for c in toolchain_configs(config, ["gnu"])] == ["gnu"]
-    with pytest.raises(
-        ValueError, match=r"--toolchain is required.*oneapi, gnu.*'all'"
-    ):
+    with pytest.raises(ValueError, match=r"--toolchain is required.*oneapi, gnu.*'all'"):
         toolchain_configs(config, None)
-    with pytest.raises(
-        ValueError, match=r"--toolchain \['intel'\] not in the run config"
-    ):
+    with pytest.raises(ValueError, match=r"--toolchain \['intel'\] not in the run config"):
         toolchain_configs(config, ["intel"])
     with pytest.raises(ValueError, match="at least one toolchain name or 'all'"):
         toolchain_configs(config, [" "])
@@ -294,9 +282,7 @@ def test_selecting_toolchains(tmp_path: Path) -> None:
 
 
 def test_the_effective_config_round_trips_with_its_selection(tmp_path: Path) -> None:
-    config = _config(tmp_path).model_copy(
-        update={"selected_toolchains": ["oneapi", "gnu"]}
-    )
+    config = _config(tmp_path).model_copy(update={"selected_toolchains": ["oneapi", "gnu"]})
     path = tmp_path / "run-config.yaml"
     config.to_yaml(path)
     again = load_run_config(path)
@@ -331,9 +317,7 @@ def test_scripts_are_named_and_bannered_by_toolchain(tmp_path: Path) -> None:
     assert 'echo ">>> stage: build (cece, oneapi)"' in build.text.splitlines()
     harness = render_stage(Stage.HARNESS, oneapi, _CECE, session)
     assert harness.name == "harness-cece-oneapi-simple-maccity"
-    assert 'echo ">>> stage: harness (cece/simple-maccity, oneapi)"' in (
-        harness.text.splitlines()
-    )
+    assert 'echo ">>> stage: harness (cece/simple-maccity, oneapi)"' in (harness.text.splitlines())
     # The config as loaded renders nothing for itself under a toolchains map…
     assert render_stage(Stage.SOURCE, oneapi, _CECE).name == "source-cece-oneapi"
     # …and its own names are today's.
@@ -400,8 +384,7 @@ def test_the_test_job_is_the_toolchains_own(tmp_path: Path) -> None:
     assert "module load ufs_ursa.gnu" in job
     assert "export OMPI_MCA_plm=isolated" in job  # the toolchain's tests_env
     assert any(
-        f'{lane}/"${{ASSAY_TEST_RUN_ID:?set by submit-tests}}"/tests-"$SLURM_JOB_ID".xml'
-        in line
+        f'{lane}/"${{ASSAY_TEST_RUN_ID:?set by submit-tests}}"/tests-"$SLURM_JOB_ID".xml' in line
         for line in job
     )
 
@@ -409,9 +392,7 @@ def test_the_test_job_is_the_toolchains_own(tmp_path: Path) -> None:
 def test_the_driver_sessions_run_against_the_toolchains_build(tmp_path: Path) -> None:
     config = _config(tmp_path)
     session = next(s for s in config.resolved_sessions() if s.name == "simple-maccity")
-    text = render_stage(
-        Stage.HARNESS, config.for_toolchain("oneapi"), _CECE, session
-    ).text
+    text = render_stage(Stage.HARNESS, config.for_toolchain("oneapi"), _CECE, session).text
     for line in (
         f"export CECE_ROOT_DIR={_ROOT}/oneapi/CECE",
         "export CECE_MODULEFILE=ufs_ursa.oneapi",
@@ -432,17 +413,12 @@ def test_watch_and_report_locate_each_toolchains_roots(tmp_path: Path) -> None:
     assert watched.toolchain == "gnu"
     assert watched.label == "gnu/simple-maccity"
     assert watched.script == scripts / "06-resume-cece-gnu-simple-maccity.sh"
-    assert (
-        watched.root == _ROOT / "runs" / "RUN1" / "sessions" / "gnu" / "simple-maccity"
-    )
+    assert watched.root == _ROOT / "runs" / "RUN1" / "sessions" / "gnu" / "simple-maccity"
     (tests,) = configured_tests(gnu, [_CECE])
     assert tests.toolchain == "gnu"
     assert tests.label == "tests cece/gnu"
     assert tests.root == _ROOT / "gnu" / "tests" / "cece"
-    assert (
-        job_script_for_tests(scripts, _CECE, "gnu")
-        == scripts / "04-test-cece-gnu.sbatch"
-    )
+    assert job_script_for_tests(scripts, _CECE, "gnu") == scripts / "04-test-cece-gnu.sbatch"
     assert job_script_for_tests(scripts, _CECE, None) == scripts / "04-test-cece.sbatch"
     # Without toolchains: today's names.
     plain = load_run_config(run_config_file(tmp_path, root_dir=_ROOT))
@@ -471,9 +447,7 @@ def _cli(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 
 def _scripts(tmp_path: Path) -> list[str]:
-    return sorted(
-        p.name for p in current_layout(tmp_path / "root").scripts_dir.glob("*.sh")
-    )
+    return sorted(p.name for p in current_layout(tmp_path / "root").scripts_dir.glob("*.sh"))
 
 
 def test_run_needs_a_toolchain_when_the_config_names_several(
@@ -485,9 +459,7 @@ def test_run_needs_a_toolchain_when_the_config_names_several(
         assert _run(path, "--dry-run") == 1
         assert _run(path, "--toolchain", "intel", "--dry-run") == 1
     assert "--toolchain is required" in caplog.records[0].getMessage()
-    assert (
-        "--toolchain ['intel'] not in the run config" in caplog.records[1].getMessage()
-    )
+    assert "--toolchain ['intel'] not in the run config" in caplog.records[1].getMessage()
     plain = run_config_file(tmp_path, root_dir=tmp_path / "root")
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         assert _run(plain, "--toolchain", "gnu", "--dry-run") == 1
@@ -501,10 +473,7 @@ def test_run_renders_every_selected_toolchain_before_anything_executes(
 ) -> None:
     tick = mocker.patch("cli.commands.run.tick_graph")
     path = _config_file(tmp_path)
-    assert (
-        _run(path, "--toolchain", "all", "--stage=source", "--stage=build", "--dry-run")
-        == 0
-    )
+    assert _run(path, "--toolchain", "all", "--stage=source", "--stage=build", "--dry-run") == 0
     tick.assert_not_called()
     assert _scripts(tmp_path) == [
         "01-source-cece-gnu.sh",
@@ -514,10 +483,7 @@ def test_run_renders_every_selected_toolchain_before_anything_executes(
     ]
     scripts = current_layout(tmp_path / "root").scripts_dir
     assert "module load ufs_ursa.gnu" in (scripts / "02-build-cece-gnu.sh").read_text()
-    assert (
-        f"{tmp_path}/root/oneapi/CECE"
-        in (scripts / "01-source-cece-oneapi.sh").read_text()
-    )
+    assert f"{tmp_path}/root/oneapi/CECE" in (scripts / "01-source-cece-oneapi.sh").read_text()
     # One effective config: the file as loaded, plus what was selected.
     effective = yaml.safe_load((scripts / "run-config.yaml").read_text())
     assert effective["selected_toolchains"] == ["oneapi", "gnu"]
@@ -525,16 +491,12 @@ def test_run_renders_every_selected_toolchain_before_anything_executes(
     assert effective["applications"]["cece"]["modulefile"] is None  # not overlaid
 
 
-def test_run_is_toolchain_major_in_the_configs_order(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_run_is_toolchain_major_in_the_configs_order(tmp_path: Path, mocker: MockerFixture) -> None:
     from cli.graph import read_graph
 
     tick = mocker.patch("cli.commands.run.tick_graph")
     path = _config_file(tmp_path)
-    assert (
-        _run(path, "--toolchain", "gnu oneapi", "--stage=source", "--stage=build") == 0
-    )
+    assert _run(path, "--toolchain", "gnu oneapi", "--stage=source", "--stage=build") == 0
     tick.assert_called_once()
     graph = read_graph(tmp_path / "root")
     assert graph is not None
@@ -578,9 +540,7 @@ def test_a_failing_toolchain_does_not_stop_the_others(
     assert graph.nodes["03-data-cece-gnu"].state is NodeState.PENDING
 
 
-def test_a_single_toolchain_needs_no_flag(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_a_single_toolchain_needs_no_flag(tmp_path: Path, mocker: MockerFixture) -> None:
     from cli.graph import read_graph
 
     tick = mocker.patch("cli.commands.run.tick_graph")
@@ -603,13 +563,9 @@ def rendered(tmp_path: Path, mocker: MockerFixture) -> Path:
     return tmp_path / "root"
 
 
-def test_submit_tests_takes_the_toolchain(
-    rendered: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_submit_tests_takes_the_toolchain(rendered: Path, caplog: pytest.LogCaptureFixture) -> None:
     def submit(*extra: str) -> int:
-        return main(
-            ["submit-tests", f"--root-dir={rendered}", "--application=cece", *extra]
-        )
+        return main(["submit-tests", f"--root-dir={rendered}", "--application=cece", *extra])
 
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
         assert submit() == 1  # the run selected two: which one?
@@ -622,10 +578,7 @@ def test_submit_tests_takes_the_toolchain(
     ledger = read_test_ledger(run_dir)
     assert ledger.toolchain == "gnu"
     assert ledger.job is not None
-    assert (
-        ledger.job.script
-        == current_layout(rendered).scripts_dir / "04-test-cece-gnu.sbatch"
-    )
+    assert ledger.job.script == current_layout(rendered).scripts_dir / "04-test-cece-gnu.sbatch"
     assert ledger.provenance.modulefile == "ufs_ursa.gnu"
     assert not (current_layout(rendered).run_dir / "tests" / "oneapi").exists()
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
@@ -652,9 +605,7 @@ def test_evaluate_tests_takes_the_toolchain(
     (run_dir / "tests-4242.out").write_text(
         "tic: 2026-11-16T12:00:00Z\ntoc: 2026-11-16T12:00:30Z\n"
     )
-    (run_dir / "tests-4242.xml").write_text(
-        '<testsuite><testcase name="a"/></testsuite>'
-    )
+    (run_dir / "tests-4242.xml").write_text('<testsuite><testcase name="a"/></testsuite>')
     mocker.patch("apptests.slurm_accounting", return_value=None)
     with caplog.at_level(logging.INFO, logger=_CLI_LOGGER):
         assert (
@@ -668,10 +619,7 @@ def test_evaluate_tests_takes_the_toolchain(
             )
             == 0
         )
-    assert (
-        "tests cece/oneapi: evaluated (exit 0), 1 passed / 0 failed / 0 skipped"
-        in _cli(caplog)
-    )
+    assert "tests cece/oneapi: evaluated (exit 0), 1 passed / 0 failed / 0 skipped" in _cli(caplog)
     (row,) = read_test_benchmarks_csv(root / "benchmarks.csv")
     assert (row.toolchain, row.modulefile) == ("oneapi", "ufs_ursa.oneapi")
 
@@ -732,10 +680,7 @@ def test_watch_and_report_cover_the_runs_toolchains(
         )
     assert _cli(caplog)[0].startswith("report: 0 session(s), 1 test run(s)")
     with caplog.at_level(logging.ERROR, logger=_CLI_LOGGER):
-        assert (
-            main(["watch", f"--root-dir={rendered}", "--toolchain=intel", "--once"])
-            == 1
-        )
+        assert main(["watch", f"--root-dir={rendered}", "--toolchain=intel", "--once"]) == 1
 
 
 def test_the_report_labels_a_toolchains_session(tmp_path: Path) -> None:
@@ -783,9 +728,7 @@ def test_the_kokkos_template_loads_as_shipped() -> None:
             assert harness_files == Path("modulefiles")
             assert environment.is_absolute()
             assert environment.parts[-2:] == ("modules", "Core")
-            expected = (
-                BuildNode.LOGIN if section.build_name == "musica" else BuildNode.COMPUTE
-            )
+            expected = BuildNode.LOGIN if section.build_name == "musica" else BuildNode.COMPUTE
             assert section.build_node is expected, (name, section.build_name)
             assert section.tests.enabled is True, name
             # Only CECE's configure prints the ArborX line (HELM's AXIS);
@@ -794,9 +737,7 @@ def test_the_kokkos_template_loads_as_shipped() -> None:
         assert "-DCATCHEM_BUILD_MUSICA=OFF" in built[1][1].build_flags()
         assert "-DCATCHEM_BUILD_MUSICA=ON" in built[2][1].build_flags()
         cece = build.applications["cece"]
-        assert {"-DCMAKE_BUILD_TYPE=Debug", "-DENABLE_ESMF=ON"} <= set(
-            cece.build_flags()
-        )
+        assert {"-DCMAKE_BUILD_TYPE=Debug", "-DENABLE_ESMF=ON"} <= set(cece.build_flags())
         assert "CECE dependency Kokkos: system" in cece.configure_gates
         assert cece.tests.ntasks == 4
         assert build.applications["catchem"].tests.ntasks == 1
@@ -815,9 +756,7 @@ def test_the_kokkos_template_loads_as_shipped() -> None:
                 assert section.tests.env["OMP_PROC_BIND"] == "false"
         # Ursa's modulefiles load no yaml-cpp: CATChem keeps its vendored copy.
         assert not any(
-            "CATCHEM_USE_SYSTEM_YAML_CPP" in flag
-            for _, s in built
-            for flag in s.build_flags()
+            "CATCHEM_USE_SYSTEM_YAML_CPP" in flag for _, s in built for flag in s.build_flags()
         )
     # The driver sessions are there to be asked for, not run by default
     # against a Debug build; nothing is recorded into the committed files.
@@ -837,16 +776,11 @@ def test_the_kokkos_template_loads_as_shipped() -> None:
         assert command in text, command
 
 
-def test_the_kokkos_template_renders_every_toolchain(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_the_kokkos_template_renders_every_toolchain(tmp_path: Path, mocker: MockerFixture) -> None:
     tick = mocker.patch("cli.commands.run.tick_graph")
     command = ["run", f"--config-file={_KOKKOS}", f"--root-dir={tmp_path / 'root'}"]
     stages = ["--stage=source", "--stage=build", "--stage=test"]
-    assert (
-        main([*command, "--application=all", "--toolchain=all", *stages, "--dry-run"])
-        == 0
-    )
+    assert main([*command, "--application=all", "--toolchain=all", *stages, "--dry-run"]) == 0
     tick.assert_not_called()
     scripts = current_layout(tmp_path / "root").scripts_dir
     expected = []
@@ -906,9 +840,7 @@ def test_the_kokkos_template_renders_every_toolchain(
 # ── config/gaea-c7.yaml, as shipped ──────────────────────────────────────────
 
 _GAEA_C7 = TEMPLATES_DIR / "gaea-c7.yaml"
-_C7_ENVIRONMENT = Path(
-    "/ncrc/proj/epic/spack-stack/c7/spack-stack-2.2.0/envs/ue-oneapi-2025.3.1"
-)
+_C7_ENVIRONMENT = Path("/ncrc/proj/epic/spack-stack/c7/spack-stack-2.2.0/envs/ue-oneapi-2025.3.1")
 
 
 def test_the_gaea_c7_template_loads_as_shipped() -> None:
@@ -929,9 +861,7 @@ def test_the_gaea_c7_template_loads_as_shipped() -> None:
     # The environment builds its UFS stack against one ESMF; its default
     # esmf module is a later beta, which the mapl module does not match.
     assert set(toolchain.module_env) == {"esmf_ver", "mapl_ver"}
-    assert toolchain.module_env["mapl_ver"].endswith(
-        f"-esmf-{toolchain.module_env['esmf_ver']}"
-    )
+    assert toolchain.module_env["mapl_ver"].endswith(f"-esmf-{toolchain.module_env['esmf_ver']}")
     (build,) = toolchain_configs(config, ["all"])
     cece = build.applications["cece"]
     assert cece.modulefile == "ufs_gaeac7.oneapi"
@@ -1008,9 +938,7 @@ def test_the_gaea_c7_template_renders_the_build_and_test_stages(
     build = (scripts / "02-build-cece-oneapi.sbatch").read_text().splitlines()
     pins = load_run_config(_GAEA_C7).toolchains["oneapi"].module_env
     assert pins
-    module_lines = [
-        line for line in build if line.startswith(("module ", "export ", "which "))
-    ]
+    module_lines = [line for line in build if line.startswith(("module ", "export ", "which "))]
     assert module_lines == [
         "module reset",  # never purge on Gaea
         # The toolchain's pins, whatever they currently are, before the load.
@@ -1035,9 +963,7 @@ def test_the_gaea_c7_template_renders_the_build_and_test_stages(
         "#SBATCH --time=10",
     ):
         assert directive in build, directive
-    (probe_configure, probe_compile) = [
-        line for line in build if line.startswith("cmake ")
-    ]
+    (probe_configure, probe_compile) = [line for line in build if line.startswith("cmake ")]
     assert probe_configure.startswith("cmake -S ")
     assert probe_compile.startswith("cmake --build ")
     assert "-DCECE_BUILD_TESTING=OFF" in probe_configure
@@ -1075,9 +1001,7 @@ def test_the_gaea_c7_template_renders_the_build_and_test_stages(
     assert "export PIP_NO_INDEX=1" in job
 
 
-@pytest.mark.parametrize(
-    "template", sorted(p.name for p in TEMPLATES_DIR.glob("*.yaml"))
-)
+@pytest.mark.parametrize("template", sorted(p.name for p in TEMPLATES_DIR.glob("*.yaml")))
 def test_shipped_templates_put_no_gate_on_a_toolchain(template: str) -> None:
     # A toolchain's configure_gates are added to every application of the
     # file, so each must be a line every application's configure prints.
@@ -1090,9 +1014,7 @@ def test_shipped_templates_put_no_gate_on_a_toolchain(template: str) -> None:
         assert not toolchain.get("configure_gates"), f"{template}: toolchains.{name}"
 
 
-def test_the_gaea_c7_template_builds_catchem_twice(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_the_gaea_c7_template_builds_catchem_twice(tmp_path: Path, mocker: MockerFixture) -> None:
     # CATChem on C7: one checkout of the coupling branch, a compute-node
     # build with MUSICA off and a login-node build with it on, each taking
     # the environment's yaml-cpp (the C7 modulefile loads it) and checking it.
@@ -1108,9 +1030,7 @@ def test_the_gaea_c7_template_builds_catchem_twice(
         assert f"-DCATCHEM_BUILD_MUSICA={musica_flag}" in flags
         assert "-DCATCHEM_ENABLE_KOKKOS=ON" in flags
         assert "-DCATCHEM_USE_SYSTEM_YAML_CPP=ON" in flags
-        assert (
-            flags[-1] == "-DCMAKE_CXX_FLAGS=-fp-model=precise"
-        )  # the toolchain's, last
+        assert flags[-1] == "-DCMAKE_CXX_FLAGS=-fp-model=precise"  # the toolchain's, last
         assert variant.configure_gates == []  # ArborX is CECE's gate
         assert (variant.tests.enabled, variant.tests.ntasks, variant.tests.cpus) == (
             True,

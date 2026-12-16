@@ -89,9 +89,7 @@ def _uv_dirs(env: dict[str, str]) -> list[str]:
 
 
 def _scoped(harness: Path) -> str:
-    return (
-        f"UV_CACHE_DIR={harness}/.uv/cache UV_PYTHON_INSTALL_DIR={harness}/.uv/python"
-    )
+    return f"UV_CACHE_DIR={harness}/.uv/cache UV_PYTHON_INSTALL_DIR={harness}/.uv/python"
 
 
 def _config(tmp_path: Path) -> Path:
@@ -118,18 +116,14 @@ def test_it_resets_modules_pulls_then_runs_and_watches_the_one_config(
     assert _uv_dirs(env) == [_scoped(harness)]
 
 
-def test_a_relative_path_is_the_callers(
-    tmp_path: Path, harness: Path, env: dict[str, str]
-) -> None:
+def test_a_relative_path_is_the_callers(tmp_path: Path, harness: Path, env: dict[str, str]) -> None:
     config = _config(tmp_path)
     done = _bash(harness, env, "c7.local.yaml", cwd=config.parent)
     assert done.returncode == 0, done.stderr
     assert f"--config-file {config} (in {harness})" in _calls(env)[-1]
 
 
-def test_runs_status_is_the_bootstraps(
-    tmp_path: Path, harness: Path, env: dict[str, str]
-) -> None:
+def test_runs_status_is_the_bootstraps(tmp_path: Path, harness: Path, env: dict[str, str]) -> None:
     done = _bash(harness, env, str(_config(tmp_path)), STUB_UV_EXIT="3")
     assert done.returncode == 3
 
@@ -224,9 +218,7 @@ def test_assay_returns_uvs_status(harness: Path, env: dict[str, str]) -> None:
     assert done.returncode == 1
 
 
-def test_assay_finds_uv_in_the_users_local_bin(
-    harness: Path, env: dict[str, str]
-) -> None:
+def test_assay_finds_uv_in_the_users_local_bin(harness: Path, env: dict[str, str]) -> None:
     # uv's installer puts it in ~/.local/bin, which a batch shell may lack.
     local_bin = Path(env["HOME"]) / ".local" / "bin"
     local_bin.mkdir(parents=True)
@@ -234,9 +226,7 @@ def test_assay_finds_uv_in_the_users_local_bin(
     shutil.move(stubs / "uv", local_bin / "uv")
     done = _bash(harness, env, "report", script="assay")
     assert done.returncode == 0, done.stderr
-    assert _calls(env)[0].startswith(
-        f"uv run --project {harness} ufs-chem-assay report"
-    )
+    assert _calls(env)[0].startswith(f"uv run --project {harness} ufs-chem-assay report")
 
 
 # ── ops/assay-transfer.sh ───────────────────────────────────────────────────
@@ -248,9 +238,7 @@ def test_transfer_runs_the_harness_transfer_on_the_one_config(
     # The daily loop's second step, read like the first: no module reset
     # and no git pull of the harness, only the transfer through ops/assay.
     config = _config(tmp_path)
-    done = _bash(
-        harness, env, "c7.local.yaml", cwd=config.parent, script="assay-transfer.sh"
-    )
+    done = _bash(harness, env, "c7.local.yaml", cwd=config.parent, script="assay-transfer.sh")
     assert done.returncode == 0, done.stderr
     assert _calls(env) == [
         (

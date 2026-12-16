@@ -58,9 +58,7 @@ class Dimension(StrictModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    target: str = Field(
-        description='The attachment target label, e.g. "MACCITY", "co", "co-1"'
-    )
+    target: str = Field(description='The attachment target label, e.g. "MACCITY", "co", "co-1"')
     field: str = Field(description='The config field it sets, e.g. "mapalgo"')
     tag: str = Field(description='The short tag in combination names, e.g. "map"')
     apply: Callable[[DriverConfig, StrEnum], None] = Field(
@@ -68,9 +66,7 @@ class Dimension(StrictModel):
     )
     group: str = Field(description='The attachment group, e.g. "stream" or "species"')
     key: str = Field(description="The attachment key, e.g. a stream or species name")
-    index: int = Field(
-        description="The attachment index within the key (0 when not positional)"
-    )
+    index: int = Field(description="The attachment index within the key (0 when not positional)")
 
 
 class Combo(StrictModel):

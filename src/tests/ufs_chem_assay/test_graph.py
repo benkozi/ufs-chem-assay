@@ -247,9 +247,7 @@ class TestUrsaWmDag:
 
 class TestUrsaKokkosAndSessions:
     def test_cece_full_pipeline_with_session_and_resume(self, tmp_path: Path) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["cece"])
         builds = toolchain_configs(config, ["oneapi"])
@@ -281,13 +279,9 @@ class TestUrsaKokkosAndSessions:
 
         assert graph.nodes["01-source-cece-oneapi"].needs == []
         assert graph.nodes["02-build-cece-oneapi"].needs == ["01-source-cece-oneapi"]
-        assert graph.nodes["02-build-finish-cece-oneapi"].needs == [
-            "02-build-cece-oneapi"
-        ]
+        assert graph.nodes["02-build-finish-cece-oneapi"].needs == ["02-build-cece-oneapi"]
         assert graph.nodes["03-data-cece-oneapi"].needs == ["01-source-cece-oneapi"]
-        assert graph.nodes["04-test-cece-oneapi"].needs == [
-            "02-build-finish-cece-oneapi"
-        ]
+        assert graph.nodes["04-test-cece-oneapi"].needs == ["02-build-finish-cece-oneapi"]
 
         harness = graph.nodes["05-harness-cece-oneapi-simple-maccity"]
         assert harness.role is NodeRole.HARNESS
@@ -313,9 +307,7 @@ class TestUrsaKokkosAndSessions:
         assert (scripts_dir / f"{resume.id}.sh").is_file()
 
     def test_explicit_data_and_harness_includes_resume(self, tmp_path: Path) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["cece"])
         builds = toolchain_configs(config, ["oneapi"])
@@ -339,17 +331,13 @@ class TestUrsaKokkosAndSessions:
             "06-resume-cece-oneapi-simple-maccity",
         ]
         assert graph.nodes["03-data-cece-oneapi"].needs == []
-        assert graph.nodes["05-harness-cece-oneapi-simple-maccity"].needs == [
-            "03-data-cece-oneapi"
-        ]
+        assert graph.nodes["05-harness-cece-oneapi-simple-maccity"].needs == ["03-data-cece-oneapi"]
         assert graph.nodes["06-resume-cece-oneapi-simple-maccity"].needs == [
             "05-harness-cece-oneapi-simple-maccity"
         ]
 
     def test_explicit_resume_only(self, tmp_path: Path) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["cece"])
         builds = toolchain_configs(config, ["oneapi"])
@@ -365,9 +353,7 @@ class TestUrsaKokkosAndSessions:
                     stage=Stage.HARNESS,
                     state=NodeState.PASSED,
                     run_id="RUN-H",
-                ).model_copy(
-                    update={"toolchain": "oneapi", "session": "simple-maccity"}
-                )
+                ).model_copy(update={"toolchain": "oneapi", "session": "simple-maccity"})
             },
         )
         graph = build_task_graph(
@@ -388,15 +374,7 @@ class TestUrsaKokkosAndSessions:
         assert resume.needs == []
         # The session it resumes is the carried harness node's, under that
         # node's graph run: the resume line and the node both name it.
-        earlier = (
-            tmp_path
-            / "runs"
-            / "RUN-H"
-            / "sessions"
-            / "oneapi"
-            / "cece"
-            / "simple-maccity"
-        )
+        earlier = tmp_path / "runs" / "RUN-H" / "sessions" / "oneapi" / "cece" / "simple-maccity"
         assert resume.session_root == earlier
         assert resume.run_id == "RUN-R"
         script = (tmp_path / "scripts" / resume.script).read_text()
@@ -404,9 +382,7 @@ class TestUrsaKokkosAndSessions:
         assert "RUN-R" not in script
 
     def test_resume_only_needs_an_earlier_harness_node(self, tmp_path: Path) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         with pytest.raises(ValueError, match=r"05-harness-cece-oneapi-simple-maccity"):
             build_task_graph(
@@ -421,12 +397,8 @@ class TestUrsaKokkosAndSessions:
                 dry_run=False,
             )
 
-    def test_harness_and_resume_nodes_record_the_session_root(
-        self, tmp_path: Path
-    ) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+    def test_harness_and_resume_nodes_record_the_session_root(self, tmp_path: Path) -> None:
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         graph = build_task_graph(
             config,
@@ -439,15 +411,7 @@ class TestUrsaKokkosAndSessions:
             run_id="RUN-H",
             dry_run=False,
         )
-        root = (
-            tmp_path
-            / "runs"
-            / "RUN-H"
-            / "sessions"
-            / "oneapi"
-            / "cece"
-            / "simple-maccity"
-        )
+        root = tmp_path / "runs" / "RUN-H" / "sessions" / "oneapi" / "cece" / "simple-maccity"
         for node in graph.nodes.values():
             assert node.session_root == root
             text = (tmp_path / "scripts" / node.script).read_text()
@@ -455,9 +419,7 @@ class TestUrsaKokkosAndSessions:
             assert "--combo-clean-root" not in text
 
     def test_build_variants_compute_and_login(self, tmp_path: Path) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["catchem"])
         builds = toolchain_configs(config, ["oneapi"])
@@ -496,9 +458,7 @@ class TestUrsaKokkosAndSessions:
 
 
 class TestPartialStageContractionAndLocalRuntime:
-    def test_source_and_test_contracts_omitted_build_and_finish(
-        self, tmp_path: Path
-    ) -> None:
+    def test_source_and_test_contracts_omitted_build_and_finish(self, tmp_path: Path) -> None:
         cfg_file = run_config_file(tmp_path, template="ursa-wm.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["cece"])
@@ -527,12 +487,8 @@ class TestPartialStageContractionAndLocalRuntime:
             "01-source-cece-oneapi",
         ]
 
-    def test_source_and_harness_deduplicates_contracted_ancestors(
-        self, tmp_path: Path
-    ) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+    def test_source_and_harness_deduplicates_contracted_ancestors(self, tmp_path: Path) -> None:
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["cece"])
         builds = toolchain_configs(config, ["oneapi"])
@@ -625,12 +581,8 @@ class TestPartialStageContractionAndLocalRuntime:
         )
         assert graph_no_tests.nodes == {}
 
-    def test_single_warm_cartopy_across_multi_toolchain_data(
-        self, tmp_path: Path
-    ) -> None:
-        cfg_file = run_config_file(
-            tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path
-        )
+    def test_single_warm_cartopy_across_multi_toolchain_data(self, tmp_path: Path) -> None:
+        cfg_file = run_config_file(tmp_path, template="ursa-kokkos.yaml", root_dir=tmp_path)
         config = load_run_config(cfg_file)
         apps = selected_applications(config, ["cece"])
         builds = toolchain_configs(config, ["all"])
@@ -664,9 +616,7 @@ class TestPreviousNodesAndTargetClosure:
         builds = toolchain_configs(config, None)
         sessions = selected_sessions(config, None)
 
-        old_passed = _sample_node(
-            "01-source-cece", state=NodeState.PASSED, run_id="OLD"
-        )
+        old_passed = _sample_node("01-source-cece", state=NodeState.PASSED, run_id="OLD")
         old_failed = _sample_node(
             "02-build-cece",
             role=NodeRole.BUILD,

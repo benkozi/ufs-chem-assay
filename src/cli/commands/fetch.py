@@ -64,11 +64,7 @@ def handler(args: argparse.Namespace) -> int:
     if args.record_digests and args.dry_run:
         logger.error("--record-digests writes the suite files; drop --dry-run")
         return 1
-    settings = (
-        Settings()
-        if args.application is None
-        else Settings(application=args.application)
-    )
+    settings = Settings() if args.application is None else Settings(application=args.application)
     try:
         resolved = resolve_suites(settings, args.suite_config)
         inputs = merge_inputs([suite for _, suite in resolved.suites])

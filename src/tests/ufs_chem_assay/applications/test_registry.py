@@ -91,9 +91,7 @@ def test_load_suite_defaults_to_cece(suite_path: Path) -> None:
     assert peek_application(suite_path) == "cece"
 
 
-def test_load_suite_explicit_application(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_load_suite_explicit_application(tmp_path: Path, cece_config_path: Path) -> None:
     suite_file = tmp_path / "explicit-suite.yaml"
     suite_file.write_text(
         f"name: explicit\napplication: cece\nconfig_path: {cece_config_path}\ntimeout_s: 5\n"
@@ -101,9 +99,7 @@ def test_load_suite_explicit_application(
     assert isinstance(load_suite(suite_file), CeceSuiteConfig)
 
 
-def test_load_suite_unknown_application_fails(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_load_suite_unknown_application_fails(tmp_path: Path, cece_config_path: Path) -> None:
     suite_file = tmp_path / "other-suite.yaml"
     suite_file.write_text(
         f"name: other\napplication: geoschem\nconfig_path: {cece_config_path}\ntimeout_s: 5\n"
@@ -161,13 +157,9 @@ def test_cece_stage_lines_refuse_the_shared_stages() -> None:
     from cli.run_config import RunConfig
     from tests.ufs_chem_assay.run_configs import TEMPLATES_DIR
 
-    config = RunConfig.from_yaml(
-        TEMPLATES_DIR / "local.yaml", resolve_application=get_application
-    )
+    config = RunConfig.from_yaml(TEMPLATES_DIR / "local.yaml", resolve_application=get_application)
     with pytest.raises(ValueError, match="shared, not the adapter's"):
-        get_application("cece").stage_lines(
-            Stage.HARNESS, config, config.applications["cece"]
-        )
+        get_application("cece").stage_lines(Stage.HARNESS, config, config.applications["cece"])
 
 
 def test_stages_say_what_each_application_takes_part_in() -> None:
@@ -194,9 +186,7 @@ def test_a_suite_naming_an_application_without_a_driver_is_refused(
     tmp_path: Path, name: str
 ) -> None:
     path = tmp_path / "x-suite.yaml"
-    path.write_text(
-        f"name: x\napplication: {name}\nconfig_path: x.yaml\ntimeout_s: 5\n"
-    )
+    path.write_text(f"name: x\napplication: {name}\nconfig_path: x.yaml\ntimeout_s: 5\n")
     with pytest.raises(NoDriverSuite, match=f"{name} has no driver suite"):
         peek_application(path)
     with pytest.raises(NoDriverSuite, match=f"{name} has no driver suite"):

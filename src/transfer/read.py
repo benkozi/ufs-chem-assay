@@ -60,9 +60,7 @@ class TransferReadConventions(StrictModel):
     )
     source_keys: tuple[str, ...] = Field(
         ("git_url", "ref"),
-        description=(
-            "The run-config keys compared per application: where its source came from"
-        ),
+        description=("The run-config keys compared per application: where its source came from"),
     )
     job_keys: tuple[str, ...] = Field(
         ("ntasks", "cpus", "minutes"),
@@ -142,9 +140,7 @@ def _checked(transfer: Path, label: str) -> tuple[Path, str]:
 def _graph(transfer: Path) -> TaskGraph | None:
     """The task graph of the one graph run the payload holds: the one copy
     of a run's graph under runs/; None without exactly one readable copy."""
-    copies = sorted(
-        transfer.glob(f"{CONVENTIONS.runs_dirname}/*/{CONVENTIONS.task_graph}")
-    )
+    copies = sorted(transfer.glob(f"{CONVENTIONS.runs_dirname}/*/{CONVENTIONS.task_graph}"))
     if len(copies) != 1:
         return None
     try:
@@ -170,8 +166,7 @@ def test_runs(transfer: Path) -> list[Path]:
     return sorted(
         ledger.parent
         for ledger in transfer.glob(
-            f"{CONVENTIONS.runs_dirname}/*/{CONVENTIONS.tests_dirname}/**/"
-            f"{CONVENTIONS.test_ledger}"
+            f"{CONVENTIONS.runs_dirname}/*/{CONVENTIONS.tests_dirname}/**/{CONVENTIONS.test_ledger}"
         )
     )
 
@@ -202,9 +197,7 @@ def tested_lanes(transfer: Path, graph: TaskGraph) -> list[LaneTests]:
         for part in (toolchain, CONVENTIONS.tests_dirname, application, build):
             if part is not None:
                 root = root / part
-        found.append(
-            LaneTests(node=node, root=root, run_dir=test_run_dir(transfer, node))
-        )
+        found.append(LaneTests(node=node, root=root, run_dir=test_run_dir(transfer, node)))
     return found
 
 
@@ -330,12 +323,8 @@ def report(
         generated_at=datetime.now(UTC),
         sessions=[],
         tests=[
-            summary.model_copy(
-                update={"issues": _named(summary.issues, transfer, label)}
-            )
-            for summary in summaries_of_tests(
-                transfer, graph, tail=tail, capture=capture
-            )
+            summary.model_copy(update={"issues": _named(summary.issues, transfer, label)})
+            for summary in summaries_of_tests(transfer, graph, tail=tail, capture=capture)
         ],
         stages=[
             stage.model_copy(update={"issues": _named(stage.issues, transfer, label)})
@@ -375,9 +364,7 @@ def runs(transfer: Path) -> dict[str, TransferRun]:
             continue
         try:
             ledger = read_test_ledger(tests.run_dir)
-            rows = read_test_benchmarks_csv(
-                tests.run_dir / CONVENTIONS.test_run_benchmark
-            )
+            rows = read_test_benchmarks_csv(tests.run_dir / CONVENTIONS.test_run_benchmark)
         except ValueError:
             continue
         ledger = ledger.model_copy(
@@ -408,10 +395,7 @@ def _config_changes(new: dict[str, object], old: dict[str, object]) -> list[str]
     lines: list[str] = []
     for name in dict.fromkeys([*new_apps, *old_apps]):
         now, was = _mapping(new_apps.get(name)), _mapping(old_apps.get(name))
-        pairs = [
-            (key, was.get(key), now.get(key))
-            for key in TRANSFER_READ_CONVENTIONS.source_keys
-        ]
+        pairs = [(key, was.get(key), now.get(key)) for key in TRANSFER_READ_CONVENTIONS.source_keys]
         now_tests, was_tests = _mapping(now.get("tests")), _mapping(was.get("tests"))
         pairs += [
             (f"tests.{key}", was_tests.get(key), now_tests.get(key))
@@ -438,9 +422,7 @@ def _names(names: list[str], tail: int) -> str:
     return ", ".join([*shown, *([f"and {more} more"] if more else [])])
 
 
-def _moved(
-    what: str, unit: str, before: float | None, after: float | None
-) -> list[str]:
+def _moved(what: str, unit: str, before: float | None, after: float | None) -> list[str]:
     if (
         not before
         or not after
@@ -448,10 +430,7 @@ def _moved(
     ):
         return []
     return [
-        (
-            f"{what}: {before:.0f} {unit} -> {after:.0f} {unit} "
-            f"({(after - before) / before:+.0%})"
-        )
+        (f"{what}: {before:.0f} {unit} -> {after:.0f} {unit} ({(after - before) / before:+.0%})")
     ]
 
 
@@ -496,9 +475,7 @@ def _run_changes(
             found.append(f"{what}: {was} -> {now}")
     if run.row is not None and before.row is not None:
         found += _moved("wall time", "s", before.row.wall_s, run.row.wall_s)
-        found += _moved(
-            "job peak memory", "KB", before.row.max_rss_kb, run.row.max_rss_kb
-        )
+        found += _moved("job peak memory", "KB", before.row.max_rss_kb, run.row.max_rss_kb)
     now_cases = {case.key: case for case in run.cases}
     was_cases = {case.key: case for case in before.cases}
     added = [key for key in now_cases if key not in was_cases]
@@ -530,9 +507,7 @@ def _run_changes(
         seen[captured.test] = index + 1
         earlier = kept.get(captured.test, [])
         if index < len(earlier) and earlier[index] != captured.line:
-            found.append(
-                f"captured {captured.test}: {earlier[index]} -> {captured.line}"
-            )
+            found.append(f"captured {captured.test}: {earlier[index]} -> {captured.line}")
     return found or ["no change in commits, arguments, results or durations"]
 
 
@@ -556,7 +531,5 @@ def changes(
             continue
         lines.append(f"  {label}: {_counts(before)} -> {_counts(run)}")
         lines += [f"    {note}" for note in _run_changes(run, before, tail, capture)]
-    lines += [
-        f"  {label}: only in the earlier transfer" for label in was if label not in now
-    ]
+    lines += [f"  {label}: only in the earlier transfer" for label in was if label not in now]
     return lines

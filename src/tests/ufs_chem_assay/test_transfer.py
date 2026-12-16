@@ -128,8 +128,7 @@ def test_the_evidence_is_copied_with_the_report(
     assert any(re.fullmatch(rf"{run}/scripts/run-config\.yaml", f) for f in files)
     assert any(re.fullmatch(rf"{run}/graph\.json", f) for f in files)
     assert any(
-        re.fullmatch(rf"{run}/scripts/\d\d-build-catchem-oneapi-compute\.sh", f)
-        for f in files
+        re.fullmatch(rf"{run}/scripts/\d\d-build-catchem-oneapi-compute\.sh", f) for f in files
     )
     assert any(re.fullmatch(rf"{run}/logs/assay-run\.log", f) for f in files)
     assert "oneapi/tests/catchem/compute/benchmarks.csv" in files
@@ -198,9 +197,7 @@ def test_an_existing_name_is_refused(
     assert code == 1
     # Checked after the pull, which may be what brought the name in.
     assert [c.args[0][1] for c in git.call_args_list] == ["pull"]
-    assert messages[-1] == (
-        f"transfer: git: {existing} already exists: pass another --name"
-    )
+    assert messages[-1] == (f"transfer: git: {existing} already exists: pass another --name")
     assert sorted(p.name for p in (tmp_path / "transfer").iterdir()) == [taken]
 
 
@@ -293,9 +290,7 @@ def test_a_dry_run_archives_and_pushes_nothing(
         and m.endswith("as assay-x/cmake/oneapi/CATChem/build-compute/CMakeCache.txt")
         for m in messages
     )
-    assert (
-        f"dry run: git: would write {tmp_path / 'transfer' / 'assay-x.zip'}" in messages
-    )
+    assert f"dry run: git: would write {tmp_path / 'transfer' / 'assay-x.zip'}" in messages
     assert "dry run: git: would run `git pull --ff-only`" in messages
     assert "dry run: git: would run `git add -f -- assay-x.zip`" in messages
     assert messages[-1] == "transfer: dry run; nothing delivered"
@@ -428,9 +423,7 @@ def test_a_null_git_limit_disables_the_size_guard(
 
 
 @pytest.mark.usefixtures("root")
-def test_transfer_dry_run_logs_size_limit(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_transfer_dry_run_logs_size_limit(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     code, messages = _transfer(tmp_path, caplog, "--name=assay-dry", "--dry-run")
     assert code == 0
     assert "dry run: git: transfer.git.max_mb limit: 25.0 MiB" in messages
@@ -645,9 +638,7 @@ def test_git_gets_the_slim_zip_and_the_store_the_one_with_plots(
 ) -> None:
     git, bucket = _git(mocker), _Bucket(mocker)
     _plots(tmp_path / "root")
-    code, messages = _transfer(
-        tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={})
-    )
+    code, messages = _transfer(tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={}))
     assert code == 0
     assert [c.args[0][1] for c in git.call_args_list] == [
         "pull",
@@ -672,9 +663,7 @@ def test_git_gets_the_slim_zip_and_the_store_the_one_with_plots(
     log = next(n for n in infos if n.endswith(".log"))
     assert infos[png] == zipfile.ZIP_STORED
     assert infos[log] == zipfile.ZIP_DEFLATED
-    assert any(
-        m.startswith(f"transfer: s3: delivered {_URI}/{key} (") for m in messages
-    )
+    assert any(m.startswith(f"transfer: s3: delivered {_URI}/{key} (") for m in messages)
     bucket.reach.assert_called_with(_URI)
 
 
@@ -688,13 +677,8 @@ def test_the_root_record_and_histories_go_to_roots_raw(
     assert code == 0
     record = yaml.safe_load((tmp_path / "root" / "root.yaml").read_text())
     shared = f"roots/{record['root_id']}"
-    assert (
-        bucket.objects[f"{shared}/root.yaml"]
-        == (tmp_path / "root" / "root.yaml").read_bytes()
-    )
-    assert bucket.objects[f"{shared}/oneapi/tests/catchem/compute/benchmarks.csv"] == (
-        b"history\n"
-    )
+    assert bucket.objects[f"{shared}/root.yaml"] == (tmp_path / "root" / "root.yaml").read_bytes()
+    assert bucket.objects[f"{shared}/oneapi/tests/catchem/compute/benchmarks.csv"] == (b"history\n")
     assert "roots/elsewhere/keep.csv" in bucket.objects  # never deleted
     graph = yaml.safe_load((tmp_path / "root" / "graph.json").read_text())
     assert graph["root_id"] == record["root_id"]
@@ -799,9 +783,7 @@ def test_an_unreachable_bucket_still_lets_git_deliver(
         "transfer.store.check_reachable",
         side_effect=ConnectionError("cannot reach ufs-chem.s3.amazonaws.com:443"),
     )
-    code, messages = _transfer(
-        tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={})
-    )
+    code, messages = _transfer(tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={}))
     assert code == 1
     assert (tmp_path / "transfer" / "assay-x.zip").is_file()
     assert "transfer: s3: cannot reach ufs-chem.s3.amazonaws.com:443" in messages
@@ -819,9 +801,7 @@ def test_a_failed_upload_exits_nonzero_after_git_delivered(
             1, ["aws"], output="upload failed: AccessDenied\n"
         ),
     )
-    code, messages = _transfer(
-        tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={})
-    )
+    code, messages = _transfer(tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={}))
     assert code == 1
     assert [c.args[0][1] for c in git.call_args_list] == [
         "pull",
@@ -850,9 +830,7 @@ def test_a_listing_that_fails_skips_s3_only(
             255, ["aws", "s3", "ls"], output="Unable to locate credentials\n"
         ),
     )
-    code, messages = _transfer(
-        tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={})
-    )
+    code, messages = _transfer(tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={}))
     assert code == 1
     assert (tmp_path / "transfer" / "assay-x.zip").is_file()
     assert any(
@@ -887,14 +865,11 @@ def test_a_dry_run_plans_both_destinations(
         plan,
     )
     assert any(
-        m.startswith("dry run: would archive")
-        and m.endswith("bias.png (output store only)")
+        m.startswith("dry run: would archive") and m.endswith("bias.png (output store only)")
         for m in messages
     )
     assert any(
-        m.startswith(
-            f"dry run: s3: would copy 2 shared file(s) of the root to {_URI}/roots/"
-        )
+        m.startswith(f"dry run: s3: would copy 2 shared file(s) of the root to {_URI}/roots/")
         for m in messages
     )
     assert "dry run: s3: transfer.s3.max_mb limit: 1024.0 MiB" in messages
@@ -919,10 +894,7 @@ def test_a_dry_run_plans_both_destinations(
         config=_config(tmp_path, s3={}),
     )
     assert code == 0
-    assert any(
-        "already held as" in m and m.endswith("nothing would be uploaded")
-        for m in messages
-    )
+    assert any("already held as" in m and m.endswith("nothing would be uploaded") for m in messages)
 
 
 @pytest.mark.usefixtures("root")
@@ -931,9 +903,7 @@ def test_a_dry_run_reports_a_check_that_failed(
 ) -> None:
     git = _git(mocker)
     reach = mocker.patch("transfer.store.check_reachable")
-    mocker.patch(
-        "transfer.store.ls", side_effect=FileNotFoundError("'aws' not found on PATH")
-    )
+    mocker.patch("transfer.store.ls", side_effect=FileNotFoundError("'aws' not found on PATH"))
     code, messages = _transfer(
         tmp_path, caplog, "--name=assay-x", "--dry-run", config=_config(tmp_path, s3={})
     )
@@ -943,9 +913,7 @@ def test_a_dry_run_reports_a_check_that_failed(
     reach.assert_called_once_with(_URI)
     assert "dry run: git: would run `git push`" in messages
     assert not any(m.startswith("dry run: s3:") for m in messages)
-    assert any(
-        m.startswith(f"transfer: s3: cannot list {_URI}/runs/") for m in messages
-    )
+    assert any(m.startswith(f"transfer: s3: cannot list {_URI}/runs/") for m in messages)
     assert messages[-1] == "transfer: not delivered to: s3"
 
 
@@ -996,9 +964,7 @@ def test_a_git_directory_that_is_not_there_leaves_the_store_its_delivery(
 ) -> None:
     bucket = _Bucket(mocker)
     (tmp_path / "transfer").rmdir()
-    code, messages = _transfer(
-        tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={})
-    )
+    code, messages = _transfer(tmp_path, caplog, "--name=assay-x", config=_config(tmp_path, s3={}))
     assert code == 1
     assert any(
         m.startswith("transfer: git: `git pull --ff-only` failed (")

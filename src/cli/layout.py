@@ -29,9 +29,7 @@ class LayoutConventions(StrictModel):
 
     run_id_pattern: re.Pattern[str] = Field(
         re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*"),
-        description=(
-            "A run id names a directory: a plain name, never a path or a dotfile."
-        ),
+        description=("A run id names a directory: a plain name, never a path or a dotfile."),
     )
     graph_run_id_env: str = Field(
         CONVENTIONS.env_var("GRAPH_RUN_ID"),
@@ -111,9 +109,7 @@ class RunLayout(StrictModel):
                 path = path / part
         return path
 
-    def tests_lane_dir(
-        self, toolchain: str | None, application: str, build: str | None
-    ) -> Path:
+    def tests_lane_dir(self, toolchain: str | None, application: str, build: str | None) -> Path:
         """Where the run's test runs of one lane go:
         <run dir>/tests/[<toolchain>/]<application>[/<build>]/."""
         lane = self.run_dir / CONVENTIONS.tests_dirname
@@ -132,9 +128,7 @@ class RunLayout(StrictModel):
         """One test run's directory: its ledger, output, junit reports and
         benchmark row, under the lane's directory by its own id."""
         if not LAYOUT_CONVENTIONS.run_id_pattern.fullmatch(test_run_id):
-            raise ValueError(
-                f"test run id {test_run_id!r} is not a plain directory name"
-            )
+            raise ValueError(f"test run id {test_run_id!r} is not a plain directory name")
         return self.tests_lane_dir(toolchain, application, build) / test_run_id
 
 
@@ -144,9 +138,7 @@ class RootRecord(StrictModel):
     share on it (the tests roots' histories) in the output store, under
     roots/<root id>/; each graph names its root by it."""
 
-    root_id: str = Field(
-        description="The root's ULID, minted when the file was written"
-    )
+    root_id: str = Field(description="The root's ULID, minted when the file was written")
     platform: Platform = Field(description="The machine the root is on")
     root_dir: Path = Field(description="The root's path on that machine")
     created_at: datetime = Field(description="When the file was written (UTC, aware)")

@@ -61,9 +61,7 @@ def _fake_sync(
         if write and not config.dry_run:
             config.destination.mkdir(parents=True, exist_ok=True)
             (config.destination / config.include[0]).write_bytes(payload)
-        return S3SyncResult(
-            argv=config.argv, returncode=0, output="", dry_run=config.dry_run
-        )
+        return S3SyncResult(argv=config.argv, returncode=0, output="", dry_run=config.dry_run)
 
     return fake
 
@@ -162,9 +160,7 @@ def test_source_less_input_absent_fails_naming_the_destination(
     # A dry run cannot plan a fetch for it either: the outcome is the same.
     sync = mocker.patch("staging.sync")
     probe = mocker.patch("staging.check_reachable")
-    (result,) = stage_inputs(
-        [_input(url=None, dst="sub/placed.nc")], tmp_path, dry_run=dry_run
-    )
+    (result,) = stage_inputs([_input(url=None, dst="sub/placed.nc")], tmp_path, dry_run=dry_run)
     assert result.action == "failed"
     assert "no input search path" in result.detail  # nothing to link from either
     assert "place or link the file at" in result.detail
@@ -217,9 +213,7 @@ def test_linked_file_with_a_wrong_digest_keeps_the_link_and_fails(
 ) -> None:
     originals = _originals(tmp_path, "placed.nc", payload=b"other bytes")
     data_dir = tmp_path / "data"
-    (result,) = stage_inputs(
-        [_input(url=None, dst="placed.nc")], data_dir, search_path=[originals]
-    )
+    (result,) = stage_inputs([_input(url=None, dst="placed.nc")], data_dir, search_path=[originals])
     assert result.action == "failed"
     assert "linked" in result.detail
     assert _DIGEST in result.detail
@@ -230,9 +224,7 @@ def test_link_target_not_found_names_the_search_path(tmp_path: Path) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()
     data_dir = tmp_path / "data"
-    (result,) = stage_inputs(
-        [_input(url=None, dst="placed.nc")], data_dir, search_path=[empty]
-    )
+    (result,) = stage_inputs([_input(url=None, dst="placed.nc")], data_dir, search_path=[empty])
     assert result.action == "failed"
     assert "not found under the input search path" in result.detail
     assert str(empty) in result.detail
@@ -247,9 +239,7 @@ def test_link_target_not_found_names_the_search_path(tmp_path: Path) -> None:
 def test_ambiguous_link_target_is_refused(tmp_path: Path) -> None:
     originals = _originals(tmp_path, "placed.nc", "placed.nc")
     data_dir = tmp_path / "data"
-    (result,) = stage_inputs(
-        [_input(url=None, dst="placed.nc")], data_dir, search_path=[originals]
-    )
+    (result,) = stage_inputs([_input(url=None, dst="placed.nc")], data_dir, search_path=[originals])
     assert result.action == "failed"
     assert "ambiguous" in result.detail
     assert "tree0" in result.detail
@@ -280,9 +270,7 @@ def test_dangling_link_counts_as_absent_and_is_replaced(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     (data_dir / "placed.nc").symlink_to(tmp_path / "gone.nc")
-    (result,) = stage_inputs(
-        [_input(url=None, dst="placed.nc")], data_dir, search_path=[originals]
-    )
+    (result,) = stage_inputs([_input(url=None, dst="placed.nc")], data_dir, search_path=[originals])
     assert result.action == "linked"
     assert (data_dir / "placed.nc").read_bytes() == _PAYLOAD
 
@@ -292,9 +280,7 @@ def test_present_file_is_never_relinked(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     (data_dir / "placed.nc").write_bytes(_PAYLOAD)
-    (result,) = stage_inputs(
-        [_input(url=None, dst="placed.nc")], data_dir, search_path=[originals]
-    )
+    (result,) = stage_inputs([_input(url=None, dst="placed.nc")], data_dir, search_path=[originals])
     assert result.action == "skipped"
     assert not (data_dir / "placed.nc").is_symlink()
 
@@ -331,9 +317,7 @@ def test_declared_source_for_the_platform_is_linked_without_a_search(
     original = tmp_path / "known" / "placed.nc"
     original.parent.mkdir()
     original.write_bytes(_PAYLOAD)
-    decoy = _originals(
-        tmp_path, "placed.nc", payload=b"decoy"
-    )  # would be ambiguous otherwise
+    decoy = _originals(tmp_path, "placed.nc", payload=b"decoy")  # would be ambiguous otherwise
     data_dir = tmp_path / "data"
     (result,) = stage_inputs(
         [_input(url=None, dst="placed.nc", sources={"ursa": str(original)})],
@@ -394,9 +378,7 @@ def test_declared_source_dry_run_plans_the_link(tmp_path: Path) -> None:
 def test_record_digests_records_a_differing_source_less_file(tmp_path: Path) -> None:
     (tmp_path / "placed.nc").write_bytes(b"new bytes")
     new_digest = hashlib.sha256(b"new bytes").hexdigest()
-    (result,) = stage_inputs(
-        [_input(url=None, dst="placed.nc")], tmp_path, record_digests=True
-    )
+    (result,) = stage_inputs([_input(url=None, dst="placed.nc")], tmp_path, record_digests=True)
     assert result.action == "recorded"
     assert result.sha256 == new_digest
     assert new_digest in result.detail
@@ -513,16 +495,12 @@ def test_rewrite_suite_digests_restores_the_file_when_the_reload_changes_more(
     suite_path = tmp_path / "placed-suite.yaml"
     original = _suite_text(cece_config_path, {"a/x.nc": _PLACEHOLDER})
     suite_path.write_text(original)
-    reloads = iter(
-        [{"inputs": [{"dst": "a/x.nc", "sha256": _PLACEHOLDER}]}, {"other": 1}]
-    )
+    reloads = iter([{"inputs": [{"dst": "a/x.nc", "sha256": _PLACEHOLDER}]}, {"other": 1}])
     mocker.patch(
         "applications.registry.load_suite",
         return_value=mocker.Mock(model_dump=lambda: next(reloads)),
     )
-    with pytest.raises(
-        ValueError, match="differs beyond the recorded digests; restored"
-    ):
+    with pytest.raises(ValueError, match="differs beyond the recorded digests; restored"):
         rewrite_suite_digests(suite_path, {PurePosixPath("a/x.nc"): _DIGEST})
     assert suite_path.read_text() == original
 
@@ -558,9 +536,7 @@ def test_fetch_is_one_filtered_sync_of_the_parent_prefix(
     assert result.action == "downloaded"
     assert result.sha256 == _DIGEST
     assert (tmp_path / "sub" / "MACCity_4x5.nc").read_bytes() == _PAYLOAD
-    assert not (
-        tmp_path / CONVENTIONS.staging_dirname
-    ).exists()  # staging gone afterwards
+    assert not (tmp_path / CONVENTIONS.staging_dirname).exists()  # staging gone afterwards
 
 
 def test_private_input_signs_requests(tmp_path: Path, mocker: MockerFixture) -> None:
@@ -609,9 +585,7 @@ def test_wrapper_errors_become_failed_results_and_the_rest_proceed(
 ) -> None:
     calls: Iterator[Exception | Callable[[S3SyncConfig], S3SyncResult]] = iter(
         [
-            subprocess.CalledProcessError(
-                255, ["aws"], output="Unable to locate credentials"
-            ),
+            subprocess.CalledProcessError(255, ["aws"], output="Unable to locate credentials"),
             FileNotFoundError("'aws' not found on PATH: install AWS CLI v2"),
             _fake_sync(),
         ]
@@ -638,9 +612,7 @@ def test_wrapper_errors_become_failed_results_and_the_rest_proceed(
     assert (tmp_path / "three.nc").is_file()
 
 
-def test_dry_run_classifies_and_writes_nothing(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_dry_run_classifies_and_writes_nothing(tmp_path: Path, mocker: MockerFixture) -> None:
     (tmp_path / "present.nc").write_bytes(_PAYLOAD)
     sync = mocker.patch("staging.sync", side_effect=_fake_sync())
     results = stage_inputs(
@@ -661,9 +633,7 @@ def test_dry_run_classifies_and_writes_nothing(
     assert not (tmp_path / CONVENTIONS.staging_dirname).exists()
 
 
-def test_stale_staging_directory_is_removed_first(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_stale_staging_directory_is_removed_first(tmp_path: Path, mocker: MockerFixture) -> None:
     leftover = tmp_path / CONVENTIONS.staging_dirname / "01OLD"
     leftover.mkdir(parents=True)
     (leftover / "half.nc").write_bytes(b"partial")
@@ -674,9 +644,7 @@ def test_stale_staging_directory_is_removed_first(
 
 
 def test_results_are_frozen_models() -> None:
-    result = StagedInput(
-        url=_URL, path=Path("/x"), action="skipped", detail="", sha256=None
-    )
+    result = StagedInput(url=_URL, path=Path("/x"), action="skipped", detail="", sha256=None)
     with pytest.raises(ValidationError, match="frozen"):
         result.action = "failed"  # type: ignore[misc]
 
@@ -699,9 +667,7 @@ def test_missing_inputs_checks_existence_only(tmp_path: Path) -> None:
 def test_unreachable_bucket_fails_every_fetch_without_a_sync(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    probe = mocker.patch(
-        "staging.check_reachable", side_effect=ConnectionError("no network to x")
-    )
+    probe = mocker.patch("staging.check_reachable", side_effect=ConnectionError("no network to x"))
     sync = mocker.patch("staging.sync")
     results = stage_inputs(
         [_input(), _input(url="s3://geos-chem/other/b.nc", dst="b.nc", sha256=None)],
@@ -713,9 +679,7 @@ def test_unreachable_bucket_fails_every_fetch_without_a_sync(
     sync.assert_not_called()
 
 
-def test_present_inputs_never_probe_the_network(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_present_inputs_never_probe_the_network(tmp_path: Path, mocker: MockerFixture) -> None:
     (tmp_path / "MACCity_4x5.nc").write_bytes(_PAYLOAD)
     probe = mocker.patch("staging.check_reachable")
     (result,) = stage_inputs([_input()], tmp_path)
@@ -739,15 +703,11 @@ def test_reachable_bucket_is_probed_once_then_fetched(
     probe.assert_called_once_with(_URL)
 
 
-def test_dry_run_sync_failure_is_recorded(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_dry_run_sync_failure_is_recorded(tmp_path: Path, mocker: MockerFixture) -> None:
     mocker.patch("staging.check_reachable")
     mocker.patch(
         "staging.sync",
-        side_effect=subprocess.CalledProcessError(
-            1, ["aws"], output="x\nAccessDenied\n"
-        ),
+        side_effect=subprocess.CalledProcessError(1, ["aws"], output="x\nAccessDenied\n"),
     )
     (result,) = stage_inputs([_input()], tmp_path, dry_run=True)
     assert result.action == "failed"

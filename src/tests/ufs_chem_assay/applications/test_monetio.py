@@ -45,9 +45,7 @@ from selection import SELECTION_CONVENTIONS
 
 
 @pytest.fixture
-def clean_monetio_env(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> pytest.MonkeyPatch:
+def clean_monetio_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> pytest.MonkeyPatch:
     for key in (
         "MONETIO_ROOT_DIR",
         "MONETIO_DOCKER_IMAGE",
@@ -82,9 +80,7 @@ def aeronet_base_yaml(tmp_path: Path) -> Path:
                         "kwargs": {"product": "AOD15", "freq": "1D", "expand2d": True},
                     },
                     "alm15-siz": {
-                        "files": [
-                            "data/aeronet/aeronet-alm15-siz-cart-site-200206-200305.txt"
-                        ],
+                        "files": ["data/aeronet/aeronet-alm15-siz-cart-site-200206-200305.txt"],
                         "variables": ["bin_0_050000", "latitude", "longitude"],
                         "kwargs": {
                             "product": "ALM15",
@@ -123,9 +119,7 @@ def test_monetio_settings_defaults_and_env(
 # ── MonetioConfig & assertions ───────────────────────────────────────────────
 
 
-def test_monetio_config_round_trip_and_strictness(
-    tmp_path: Path, aeronet_base_yaml: Path
-) -> None:
+def test_monetio_config_round_trip_and_strictness(tmp_path: Path, aeronet_base_yaml: Path) -> None:
     config = MonetioConfig.from_yaml(aeronet_base_yaml)
     assert config.source == "aeronet"
     assert config.files == ["data/aeronet/aeronet-aod15-cart-site-200006.txt"]
@@ -150,24 +144,16 @@ def test_monetio_config_round_trip_and_strictness(
         )
 
 
-def test_monetio_assertions_and_fingerprint(
-    tmp_path: Path, aeronet_base_yaml: Path
-) -> None:
+def test_monetio_assertions_and_fingerprint(tmp_path: Path, aeronet_base_yaml: Path) -> None:
     app = get_application("monetio")
     config = MonetioConfig.from_yaml(aeronet_base_yaml)
 
     spec = MonetioAssertionSpec()
     assert app.standard_dimensions == spec.standard_dimensions == ("time", "node")
-    assert (
-        app.volatile_global_attributes
-        == spec.volatile_global_attributes
-        == ("history",)
-    )
+    assert app.volatile_global_attributes == spec.volatile_global_attributes == ("history",)
     assert app.expected_output_count(config) == expected_output_count(config) == 1
     assert (
-        app.expected_output_filenames(config)
-        == expected_output_filenames(config)
-        == {"aeronet.nc"}
+        app.expected_output_filenames(config) == expected_output_filenames(config) == {"aeronet.nc"}
     )
     assert (
         app.output_variable_names(config)
@@ -214,9 +200,7 @@ def test_monetio_sweep_enumeration_and_build_config(
         combos[0], output_directory="/combo_runs/01JA", config_path=aeronet_base_yaml
     )
     assert isinstance(alm_1d, MonetioConfig)
-    assert alm_1d.files == [
-        "data/aeronet/aeronet-alm15-siz-cart-site-200206-200305.txt"
-    ]
+    assert alm_1d.files == ["data/aeronet/aeronet-alm15-siz-cart-site-200206-200305.txt"]
     assert alm_1d.variables == ["bin_0_050000", "latitude", "longitude"]
     assert alm_1d.kwargs == {
         "product": "ALM15",
@@ -262,9 +246,7 @@ def test_monetio_sweep_validation_and_empty_sweep(aeronet_base_yaml: Path) -> No
     # Empty sweep -> single "base" combo
     (identity,) = enumerate_combos(dimensions(MonetioSweep(), base))
     assert identity.name == "base"
-    built = build_config(
-        identity, output_directory="/out", config_path=aeronet_base_yaml
-    )
+    built = build_config(identity, output_directory="/out", config_path=aeronet_base_yaml)
     assert built.output == "/out/aeronet.nc"
     rows = effective_parameters(identity, built, target="monetio")
     assert ("monetio", "case", "", False) in rows
@@ -286,21 +268,15 @@ def test_monetio_sweep_validation_and_empty_sweep(aeronet_base_yaml: Path) -> No
 
     # Case with partial fields (no files/variables/kwargs) leaves base values untouched
     base_partial = base.model_copy(update={"cases": {"minimal": MonetioCaseConfig()}})
-    (minimal_combo,) = enumerate_combos(
-        dimensions(MonetioSweep(case=["minimal"]), base_partial)
-    )
+    (minimal_combo,) = enumerate_combos(dimensions(MonetioSweep(case=["minimal"]), base_partial))
     partial_path = aeronet_base_yaml.parent / "partial.yaml"
     base_partial.to_yaml(partial_path)
-    built_partial = build_config(
-        minimal_combo, output_directory="/out", config_path=partial_path
-    )
+    built_partial = build_config(minimal_combo, output_directory="/out", config_path=partial_path)
     assert built_partial.files == base.files
     assert built_partial.variables == base.variables
 
 
-def test_monetio_suite_and_selector_matching(
-    tmp_path: Path, aeronet_base_yaml: Path
-) -> None:
+def test_monetio_suite_and_selector_matching(tmp_path: Path, aeronet_base_yaml: Path) -> None:
     app = get_application("monetio")
     suite_path = tmp_path / "aeronet-suite.yaml"
     suite_path.write_text(
@@ -329,9 +305,7 @@ def test_monetio_suite_and_selector_matching(
     assert resolved["monetio.case-alm15-siz"].ulid == "01JBBBBBBBBBBBBBBBBBBBBBBB"
 
     # Selector with freq constraint when freq is not swept does not match
-    assert not selector_matches(
-        MonetioSweepSelector(case="aod15", freq="1D"), combos[0]
-    )
+    assert not selector_matches(MonetioSweepSelector(case="aod15", freq="1D"), combos[0])
     # Empty selector matches any combo
     assert selector_matches(MonetioSweepSelector(), combos[0])
 
@@ -388,9 +362,7 @@ def test_monetio_driver_arguments(tmp_path: Path, aeronet_base_yaml: Path) -> No
     rel_dir.mkdir(parents=True)
     rel_yaml = rel_dir / "01JB.yaml"
     config.to_yaml(rel_yaml)
-    rel_args = app.driver_arguments(
-        PurePosixPath("artifacts/01JB/01JB.yaml"), host_yaml=rel_yaml
-    )
+    rel_args = app.driver_arguments(PurePosixPath("artifacts/01JB/01JB.yaml"), host_yaml=rel_yaml)
     assert rel_args[:2] == ["load", "aeronet"]
 
 
@@ -499,9 +471,7 @@ def test_monetio_stage_lines_source_build_and_data(
     assert build_docker == ["docker image inspect monetio/monetio-dev >/dev/null"]
     monkeypatch.setenv("MONETIO_DOCKER_IMAGE", "ghcr.io/noaa/monetio:custom")
     build_docker_env = stage_lines(Stage.BUILD, docker_view, section, checkout)
-    assert build_docker_env == [
-        "docker image inspect ghcr.io/noaa/monetio:custom >/dev/null"
-    ]
+    assert build_docker_env == ["docker image inspect ghcr.io/noaa/monetio:custom >/dev/null"]
 
     # Data stage returns empty list (shared fetch handles inputs)
     assert stage_lines(Stage.DATA, view, section, checkout) == []
@@ -516,9 +486,7 @@ def test_monetio_stage_lines_source_build_and_data(
 
 def test_builtin_aeronet_suite_loads_and_enumerates() -> None:
     app = get_application("monetio")
-    (suite_path,) = select_suites(
-        "aeronet-suite.yaml", [SELECTION_CONVENTIONS.builtin_config_dir]
-    )
+    (suite_path,) = select_suites("aeronet-suite.yaml", [SELECTION_CONVENTIONS.builtin_config_dir])
     suite = load_suite(suite_path, config_search_path=None, root_dir=None)
     assert isinstance(suite, MonetioSuiteConfig)
     assert suite.name == "aeronet"
@@ -534,11 +502,7 @@ def test_builtin_aeronet_suite_loads_and_enumerates() -> None:
 
 def test_aeronet_suite_dry_run_subprocess(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[4]
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if not k.startswith(("CECE_", "MONETIO_", "ASSAY_"))
-    }
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CECE_", "MONETIO_", "ASSAY_"))}
     env["MONETIO_ROOT_DIR"] = str(tmp_path)
     env["ASSAY_PLATFORM"] = "local"
     env["ASSAY_RUNTIME"] = "native"

@@ -88,9 +88,7 @@ class NodeRole(StrEnum):
 class GraphNode(StrictModel):
     """One node in a persisted DAG task graph."""
 
-    id: str = Field(
-        description="Unique node identifier (script stem, e.g. 02-build-cece-oneapi)"
-    )
+    id: str = Field(description="Unique node identifier (script stem, e.g. 02-build-cece-oneapi)")
     script: str = Field(description="Rendered shell script filename (<id>.sh)")
     sbatch_script: str | None = Field(
         default=None,
@@ -155,29 +153,22 @@ class GraphNode(StrictModel):
     log: Path | None = Field(
         default=None,
         description=(
-            "Path to the node's log file under its graph run's "
-            "<root_dir>/runs/<run id>/logs"
+            "Path to the node's log file under its graph run's <root_dir>/runs/<run id>/logs"
         ),
     )
     host: str | None = Field(
         default=None, description="Hostname where a local node process was launched"
     )
-    pid: int | None = Field(
-        default=None, description="Process ID of a launched local node"
-    )
+    pid: int | None = Field(default=None, description="Process ID of a launched local node")
     exit_file: Path | None = Field(
         default=None,
         description="Path to the sidecar file recording a local node's exit code",
     )
-    job_id: str | None = Field(
-        default=None, description="Slurm job ID for a single-job Slurm node"
-    )
+    job_id: str | None = Field(default=None, description="Slurm job ID for a single-job Slurm node")
     cluster: str | None = Field(
         default=None, description="Slurm cluster name for a single-job Slurm node"
     )
-    run_id: str = Field(
-        description="ULID of the `run` invocation that created this node"
-    )
+    run_id: str = Field(description="ULID of the `run` invocation that created this node")
     test_run_id: str | None = Field(
         default=None,
         description=(
@@ -199,12 +190,8 @@ class TaskGraph(StrictModel):
     """Persisted DAG task graph written to `<root_dir>/graph.json`."""
 
     schema_version: int = Field(default=1, description="Task-graph JSON schema version")
-    run_id: str = Field(
-        description="ULID of the `run` invocation that wrote this graph"
-    )
-    created_at: datetime = Field(
-        description="UTC timestamp when this graph was created"
-    )
+    run_id: str = Field(description="ULID of the `run` invocation that wrote this graph")
+    created_at: datetime = Field(description="UTC timestamp when this graph was created")
     root_id: str | None = Field(
         default=None,
         description="The id of the root it ran on (<root_dir>/root.yaml); None in a graph written before roots had one",
@@ -255,9 +242,7 @@ def _read_graph_file(path: Path) -> TaskGraph | None:
     try:
         data = json.loads(path.read_text())
         return TaskGraph.model_validate(data)
-    except (
-        ValueError
-    ) as exc:  # json.JSONDecodeError and ValidationError are ValueErrors
+    except ValueError as exc:  # json.JSONDecodeError and ValidationError are ValueErrors
         raise ValueError(f"{path}: not a task graph ({exc})") from exc
 
 
@@ -267,9 +252,7 @@ def write_graph(root_dir: Path, graph: TaskGraph) -> Path:
     `<root_dir>/graph.json`; returns the pointer. The copy is always the
     run's latest state, so it holds the graph as the run ended."""
     text = json.dumps(graph.model_dump(mode="json"), indent=2) + "\n"
-    _write_atomically(
-        RunLayout(root_dir=root_dir, run_id=graph.run_id).graph_copy, text
-    )
+    _write_atomically(RunLayout(root_dir=root_dir, run_id=graph.run_id).graph_copy, text)
     path = graph_path(root_dir)
     _write_atomically(path, text)
     return path
@@ -340,9 +323,7 @@ def _canonical_parents_for_toolchain(
 
     for app in applications:
         source_id = (
-            _stage_node_id(Stage.SOURCE, app.name, tc)
-            if Stage.SOURCE in app.stages
-            else None
+            _stage_node_id(Stage.SOURCE, app.name, tc) if Stage.SOURCE in app.stages else None
         )
         if source_id is not None:
             canonical[source_id] = []
@@ -394,9 +375,7 @@ def _canonical_parents_for_toolchain(
             harness_parents.append(data_id)
 
         for session in sessions:
-            harness_id = _stage_node_id(
-                Stage.HARNESS, app.name, tc, session=session.name
-            )
+            harness_id = _stage_node_id(Stage.HARNESS, app.name, tc, session=session.name)
             canonical[harness_id] = list(harness_parents)
             resume_id = _stage_node_id(Stage.RESUME, app.name, tc, session=session.name)
             canonical[resume_id] = [harness_id]
@@ -494,9 +473,7 @@ class _TaskGraphBuilder:
             node.needs = _contract_needs(node_id, canonical, rendered_ids)
         return tc_nodes
 
-    def _add_modulefiles(
-        self, tc_config: RunConfig, tc_nodes: dict[str, GraphNode]
-    ) -> None:
+    def _add_modulefiles(self, tc_config: RunConfig, tc_nodes: dict[str, GraphNode]) -> None:
         if tc_config.modulefiles_repo is None:
             return
         mod_script = render_modulefiles(tc_config)
@@ -546,8 +523,7 @@ class _TaskGraphBuilder:
                 logger.info("wrote %s", path)
                 node_id = path.stem
                 is_slurm = (
-                    tc_config.runtime is Runtime.SLURM
-                    and section.build_node is BuildNode.COMPUTE
+                    tc_config.runtime is Runtime.SLURM and section.build_node is BuildNode.COMPUTE
                 )
                 if is_slurm:
                     assert tc_config.slurm is not None
@@ -564,9 +540,7 @@ class _TaskGraphBuilder:
                     qos=tc_config.slurm.qos if is_slurm and tc_config.slurm else None,
                     timeout_s=section.build_minutes * 60 if is_slurm else None,
                     queue_wait_s=(
-                        tc_config.slurm.queue_wait_s
-                        if is_slurm and tc_config.slurm
-                        else None
+                        tc_config.slurm.queue_wait_s if is_slurm and tc_config.slurm else None
                     ),
                     run_id=self._run_id,
                 )
@@ -649,9 +623,7 @@ class _TaskGraphBuilder:
                     qos=tc_config.slurm.qos if is_slurm and tc_config.slurm else None,
                     timeout_s=section.tests.minutes * 60 if is_slurm else None,
                     queue_wait_s=(
-                        tc_config.slurm.queue_wait_s
-                        if is_slurm and tc_config.slurm
-                        else None
+                        tc_config.slurm.queue_wait_s if is_slurm and tc_config.slurm else None
                     ),
                     run_id=self._run_id,
                 )
@@ -682,9 +654,7 @@ class _TaskGraphBuilder:
             )
         return earlier[harness_id].run_id
 
-    def _add_harness(
-        self, tc_config: RunConfig, tc_nodes: dict[str, GraphNode]
-    ) -> None:
+    def _add_harness(self, tc_config: RunConfig, tc_nodes: dict[str, GraphNode]) -> None:
         for app in _apps_for(self._applications, Stage.HARNESS):
             for session in self._sessions:
                 path = write_script(

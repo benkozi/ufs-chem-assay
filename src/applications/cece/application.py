@@ -37,9 +37,7 @@ class CeceApplication(Application):
     checkout_dirname = "CECE"
     data_dirname = "data"
     standard_dimensions = assertions.CECE_ASSERTION_CONVENTIONS.standard_dimensions
-    volatile_global_attributes = (
-        assertions.CECE_ASSERTION_CONVENTIONS.volatile_global_attributes
-    )
+    volatile_global_attributes = assertions.CECE_ASSERTION_CONVENTIONS.volatile_global_attributes
     settings_model = CeceSettings
     config_model = CeceConfig
     suite_model = suite.CeceSuiteConfig
@@ -51,14 +49,10 @@ class CeceApplication(Application):
         assert isinstance(sweep, suite.CeceSweep), type(sweep)
         return combos.dimensions(sweep, _config(base_config))
 
-    def build_config(
-        self, combo: Combo, output_directory: str, config_path: Path
-    ) -> CeceConfig:
+    def build_config(self, combo: Combo, output_directory: str, config_path: Path) -> CeceConfig:
         return combos.build_config(combo, output_directory, config_path)
 
-    def effective_parameters(
-        self, combo: Combo, config: DriverConfig
-    ) -> list[ParameterRow]:
+    def effective_parameters(self, combo: Combo, config: DriverConfig) -> list[ParameterRow]:
         return combos.effective_parameters(combo, _config(config))
 
     def expected_output_count(self, config: DriverConfig) -> int:

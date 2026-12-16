@@ -24,9 +24,7 @@ class GitTransferConventions(StrictModel):
 
     pull: list[str] = Field(
         ["pull", "--ff-only"],
-        description=(
-            "The git arguments that bring the clone up to date: fast-forward only"
-        ),
+        description=("The git arguments that bring the clone up to date: fast-forward only"),
     )
 
 
@@ -100,9 +98,7 @@ class GitDestination(Destination):
         try:
             atomic_copy(payload.archive, target)
         except OSError as exc:
-            raise DeliveryError(
-                f"cannot write {target}: {exc.strerror or exc}"
-            ) from exc
+            raise DeliveryError(f"cannot write {target}: {exc.strerror or exc}") from exc
         for command in self._commands(payload.name):
             self._git(command, after=f"; the payload stays in {target}")
         return Delivered(location=str(target))

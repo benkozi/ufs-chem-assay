@@ -111,8 +111,7 @@ def test_a_driver_sweep_is_refused(app: Application) -> None:
     with pytest.raises(NoDriverSuite) as refused:
         app.dimensions(None, None)  # type: ignore[arg-type]
     assert str(refused.value) == (
-        f"{_NAME} has no driver suite: it takes part in the source, build and "
-        "test stages only"
+        f"{_NAME} has no driver suite: it takes part in the source, build and test stages only"
     )
     assert app.default_suite == ""
 
@@ -159,29 +158,24 @@ def test_source_stage_fetches_what_the_tests_would_download(
     # own arguments, and the Python suite's three fixture files are copied.
     lines = _lines(_config(tmp_path), Stage.SOURCE, app)
     start = lines.index(f"git -C {_CLONE} submodule status --recursive") + 1
-    assert (
-        lines[start:]
-        == [
-            *STAGE_CONVENTIONS.harness_venv_off,  # uv must not see the harness's venv as active
-            _UV_ON_PATH,
-            f"cd {_CLONE}",
-            "uv sync --frozen",
-            *(
-                f"uv run --no-sync python -m tools.make_mock_data {arguments} --fetch-only"
-                for arguments in _FETCHES
-            ),
-            "mkdir -p data/fixtures/C48",
-            (
-                "cp -p data/C48/fix/C48_mosaic.nc data/C48/fix/C48_grid.tile1.nc "
-                "data/C48/fix/C48_grid_spec.tile1.nc data/fixtures/C48/"
-            ),
-        ]
-    )
+    assert lines[start:] == [
+        *STAGE_CONVENTIONS.harness_venv_off,  # uv must not see the harness's venv as active
+        _UV_ON_PATH,
+        f"cd {_CLONE}",
+        "uv sync --frozen",
+        *(
+            f"uv run --no-sync python -m tools.make_mock_data {arguments} --fetch-only"
+            for arguments in _FETCHES
+        ),
+        "mkdir -p data/fixtures/C48",
+        (
+            "cp -p data/C48/fix/C48_mosaic.nc data/C48/fix/C48_grid.tile1.nc "
+            "data/C48/fix/C48_grid_spec.tile1.nc data/fixtures/C48/"
+        ),
+    ]
 
 
-def test_source_stage_quotes_a_checkout_path_whole(
-    app: Application, tmp_path: Path
-) -> None:
+def test_source_stage_quotes_a_checkout_path_whole(app: Application, tmp_path: Path) -> None:
     spaced = Path("/scratch/my run") / _NAME
     lines = _lines(_config(tmp_path, clone_dir=str(spaced)), Stage.SOURCE, app)
     assert f"cd {shlex.quote(str(spaced))}" in lines
@@ -191,9 +185,7 @@ def test_source_stage_quotes_a_checkout_path_whole(
 # ── build ────────────────────────────────────────────────────────────────────
 
 
-def test_login_build_is_the_superbuild_as_one_cmake_build(
-    app: Application, tmp_path: Path
-) -> None:
+def test_login_build_is_the_superbuild_as_one_cmake_build(app: Application, tmp_path: Path) -> None:
     lines = _lines(_config(tmp_path), Stage.BUILD, app)
     node = lines.index("echo 'build node: login'")
     load = lines.index("module load ufs_ursa.oneapi")
@@ -236,9 +228,7 @@ def _protos_with_two_submodules(root: Path) -> Path:
     model = root / "model"
     model.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=model, check=True)
-    subprocess.run(
-        [*git, "commit", "-q", "--allow-empty", "-m", "one"], cwd=model, check=True
-    )
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], cwd=model, check=True)
     protos = root / "protos"
     protos.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=protos, check=True)
@@ -287,9 +277,7 @@ def test_the_gates_follow_the_build_over_the_three_configure_logs(
     config = _config(tmp_path, configure_gates=["CECE dependency Kokkos: system"])
     lines = _lines(config, Stage.BUILD, app)
     after = lines[lines.index(_COMPILE) + 1 :]
-    logs = [
-        f"{_BUILD}/logs/{name}-configure.log" for name in ("cece", "catchem", "protos")
-    ]
+    logs = [f"{_BUILD}/logs/{name}-configure.log" for name in ("cece", "catchem", "protos")]
     together = f"{_BUILD}/configure-projects.log"
     # The sub-configures happen inside the build: the gates can only follow it.
     # Their output goes to the stage log as well, which is what a transfer
@@ -306,19 +294,14 @@ def test_the_gates_follow_the_build_over_the_three_configure_logs(
         ) in after
     # CATChem took an installed yaml-cpp: its fallback line absent, the cache
     # naming the install (the catchem adapter's check, on this tree).
-    assert any(
-        "yaml-cpp not found on system" in line and logs[1] in line for line in after
-    )
+    assert any("yaml-cpp not found on system" in line and logs[1] in line for line in after)
     assert f"grep -E '^yaml-cpp_DIR:' {_BUILD}/catchem/build/CMakeCache.txt" in after
     # The prototypes linked the two trees this build made, and no other.
     for tree in (
         f"CECE build tree: {_BUILD}/cece/build (",
         f"CATChem build tree: {_BUILD}/catchem/build (",
     ):
-        assert any(
-            line.startswith(f"grep -F {shlex.quote(tree)} {logs[2]} || ")
-            for line in after
-        )
+        assert any(line.startswith(f"grep -F {shlex.quote(tree)} {logs[2]} || ") for line in after)
 
 
 _GOOD_LOGS = {
@@ -384,9 +367,7 @@ def test_the_gates_run_in_bash(
         assert message in done.stderr
 
 
-def test_a_compute_build_is_sbatch_job_then_the_gates(
-    app: Application, tmp_path: Path
-) -> None:
+def test_a_compute_build_is_sbatch_job_then_the_gates(app: Application, tmp_path: Path) -> None:
     # Nothing is fetched (the models' test stacks and MUSICA are off in the
     # superbuild's recipe): the compute-node build is the whole build.
     config = _config(tmp_path, build_node="compute", tests={"enabled": True})
@@ -417,9 +398,7 @@ def _test_command(config: RunConfig, app: Application) -> str:
     return command.removesuffix(" || status=$?")
 
 
-def test_test_stage_is_one_job_for_both_runners(
-    app: Application, tmp_path: Path
-) -> None:
+def test_test_stage_is_one_job_for_both_runners(app: Application, tmp_path: Path) -> None:
     tests = {"enabled": True, "labels": "^(ci|c96)$", "ntasks": 24, "cpus": 1}
     config = _config(tmp_path, tests=tests)
     script = render_stage(Stage.TEST, config, app)
@@ -440,9 +419,7 @@ def test_test_stage_is_one_job_for_both_runners(
     # One simple command (it works behind a launcher too): the script, then
     # the junit report the stage asks for as its argument.
     command = _test_command(config, app)
-    words = shlex.split(
-        command.replace('"$SLURM_JOB_ID"', "JOB").replace(_TEST_RUN, "TESTRUN")
-    )
+    words = shlex.split(command.replace('"$SLURM_JOB_ID"', "JOB").replace(_TEST_RUN, "TESTRUN"))
     assert words[:2] == ["bash", "-c"]
     # The report in the test run's directory, under the graph run.
     assert words[3:] == [
@@ -495,9 +472,7 @@ def test_the_test_command_runs_both_runners_whatever_the_first_says(
         f'#!/bin/bash\necho "uv $*" >> {calls}\n'
         f'echo "PYTHONPATH=${{PYTHONPATH-unset}}" >> {calls}\nexit {pytest_status}\n'
     )
-    (tools / "ctest").write_text(
-        f'#!/bin/bash\necho "ctest $*" >> {calls}\nexit {ctest_status}\n'
-    )
+    (tools / "ctest").write_text(f'#!/bin/bash\necho "ctest $*" >> {calls}\nexit {ctest_status}\n')
     for tool in tools.iterdir():
         tool.chmod(0o755)
     junit = tmp_path / "tests-77.xml"
@@ -525,9 +500,7 @@ def test_the_test_command_runs_both_runners_whatever_the_first_says(
 # ── rules ────────────────────────────────────────────────────────────────────
 
 
-def test_it_takes_no_part_in_the_driver_stages(
-    app: Application, tmp_path: Path
-) -> None:
+def test_it_takes_no_part_in_the_driver_stages(app: Application, tmp_path: Path) -> None:
     config = _config(tmp_path)
     for stage in (Stage.DATA, Stage.HARNESS, Stage.RESUME):
         with pytest.raises(ValueError, match=f"{_NAME} takes no part in the {stage}"):
@@ -542,14 +515,10 @@ def test_validation_rules(tmp_path: Path) -> None:
     # The two model roots are the superbuild's own, inside its build
     # directory: no other CECE or CATChem build can be named.
     for root in ("CECE_ROOT", "CATCHEM_ROOT"):
-        with pytest.raises(
-            ValidationError, match=f"-D{root} is not this section's to set"
-        ):
+        with pytest.raises(ValidationError, match=f"-D{root} is not this section's to set"):
             _config(tmp_path, cmake_args=[f"-D{root}=/elsewhere"])
     # The tests are the prototypes': their target must be built.
-    with pytest.raises(
-        ValidationError, match="requires `all` or `protos` among targets"
-    ):
+    with pytest.raises(ValidationError, match="requires `all` or `protos` among targets"):
         _config(tmp_path, tests={"enabled": True}, targets=["cece"])
     _config(tmp_path, tests={"enabled": True}, targets=["protos"])
     _config(tmp_path, targets=["cece"])  # fine, tests off

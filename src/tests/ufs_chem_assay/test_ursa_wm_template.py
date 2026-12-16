@@ -137,16 +137,11 @@ def test_the_wm_template_loads_as_shipped() -> None:
         assert needle in text, needle
 
 
-def test_the_wm_template_renders_the_standard_run(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_the_wm_template_renders_the_standard_run(tmp_path: Path, mocker: MockerFixture) -> None:
     tick = mocker.patch("cli.commands.run.tick_graph")
     root = tmp_path / "root"
     command = ["run", f"--config-file={_WM}", f"--root-dir={root}", "--dry-run"]
-    assert (
-        main([*command, "--application", "cece catchem", "--toolchain=all", *_STANDARD])
-        == 0
-    )
+    assert main([*command, "--application", "cece catchem", "--toolchain=all", *_STANDARD]) == 0
     tick.assert_not_called()
     scripts = current_layout(root).scripts_dir
     assert sorted(p.name for p in scripts.glob("*.sh")) == sorted(
@@ -185,9 +180,7 @@ def test_the_wm_template_renders_the_standard_run(
             assert section.ref in source
             assert f"{checkout}/{script}" in source
             build = (scripts / f"02-build-{name}-{toolchain}.sbatch").read_text()
-            module_lines = [
-                line for line in build.splitlines() if line.startswith("module ")
-            ]
+            module_lines = [line for line in build.splitlines() if line.startswith("module ")]
             # Only the fetched directory: the harness's own modulefiles/ has
             # files of the same names for another environment.
             assert module_lines == ["module purge", use, load, "module list"]
@@ -231,9 +224,7 @@ def test_the_wm_template_renders_the_standard_run(
         for lines in (cece, finish_lines):
             gates = [line for line in lines if line.startswith("grep -Eq ")]
             assert [gate.split("'")[1] for gate in gates] == expected_cece_gates
-        catchem = (
-            (scripts / f"02-build-catchem-{toolchain}.sbatch").read_text().splitlines()
-        )
+        catchem = (scripts / f"02-build-catchem-{toolchain}.sbatch").read_text().splitlines()
         assert "#SBATCH --time=30" in catchem
         (configure, _compile) = [line for line in catchem if line.startswith("cmake ")]
         # The whole build on the compute node, MUSICA included.
@@ -267,18 +258,13 @@ def test_the_wm_template_renders_the_standard_run(
     assert "export I_MPI_HYDRA_BOOTSTRAP=fork" in sbatch
 
 
-def test_the_wm_template_renders_the_one_tree_build(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_the_wm_template_renders_the_one_tree_build(tmp_path: Path, mocker: MockerFixture) -> None:
     # By name, after the standard run: it clones and fetches nothing, and a
     # failure of it is a finding about the two models in one tree.
     tick = mocker.patch("cli.commands.run.tick_graph")
     root = tmp_path / "root"
     command = ["run", f"--config-file={_WM}", f"--root-dir={root}", "--dry-run"]
-    assert (
-        main([*command, "--application=wm-tree", "--toolchain=all", "--stage=build"])
-        == 0
-    )
+    assert main([*command, "--application=wm-tree", "--toolchain=all", "--stage=build"]) == 0
     tick.assert_not_called()
     scripts = current_layout(root).scripts_dir
     assert sorted(p.name for p in scripts.glob("*.sh")) == [
@@ -291,9 +277,7 @@ def test_the_wm_template_renders_the_one_tree_build(
         assert f"module use {tree}/ufs-weather-model/modulefiles" in build
         assert f"module load ufs_ursa.{toolchain}" in build
         assert "#SBATCH --time=30" in build
-        (configure, _compile) = [
-            line for line in build.splitlines() if line.startswith("cmake ")
-        ]
+        (configure, _compile) = [line for line in build.splitlines() if line.startswith("cmake ")]
         assert f"-B {tree}/wm-tree/build " in configure
         assert f"-DCECE_DIR={tree}/CECE -DCATCHEM_DIR={tree}/CATChem " in configure
         assert "'-DWM_TREE_ORDER=CECE;CATCHEM'" in configure
@@ -328,9 +312,7 @@ def test_the_wm_template_renders_the_one_tree_build(
         )
         == 0
     )
-    assert sorted(
-        p.name for p in current_layout(everything).scripts_dir.glob("*wm-tree*")
-    ) == [
+    assert sorted(p.name for p in current_layout(everything).scripts_dir.glob("*wm-tree*")) == [
         "02-build-wm-tree-oneapi.sbatch",
         "02-build-wm-tree-oneapi.sh",
     ]

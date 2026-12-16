@@ -42,9 +42,7 @@ def no_natural_earth(monkeypatch: pytest.MonkeyPatch) -> None:
     test reads cartopy's data cache under the home directory or downloads
     Natural Earth data: the tests pass offline and whatever state that cache
     is in."""
-    monkeypatch.setattr(
-        "cartopy.feature.NaturalEarthFeature.geometries", lambda _self: iter(())
-    )
+    monkeypatch.setattr("cartopy.feature.NaturalEarthFeature.geometries", lambda _self: iter(()))
 
 
 def _write_nc(path: Path, values: np.ndarray, hour: int) -> None:
@@ -80,10 +78,7 @@ def _stats_frame(
     rows: list[tuple[str, float, float]], min_positive: list[float | None] | None = None
 ) -> pd.DataFrame:
     frame = pd.DataFrame(
-        [
-            {"variable": variable, "min": vmin, "max": vmax}
-            for variable, vmin, vmax in rows
-        ]
+        [{"variable": variable, "min": vmin, "max": vmax} for variable, vmin, vmax in rows]
     )
     if min_positive is not None:
         frame["min_positive"] = min_positive
@@ -91,9 +86,7 @@ def _stats_frame(
 
 
 def test_derive_scales_linear_exact_suite_wide_min_max() -> None:
-    stats = _stats_frame(
-        [("co", 0.2, 0.9), ("co", 0.1, 0.5), ("co", 0.3, 2.9), ("nox", -1.0, 1.0)]
-    )
+    stats = _stats_frame([("co", 0.2, 0.9), ("co", 0.1, 0.5), ("co", 0.3, 2.9), ("nox", -1.0, 1.0)])
     scales = derive_scales(stats, _LINEAR)
     assert scales["co"] == VariableScale(variable="co", vmin=0.1, vmax=2.9)
     assert scales["nox"] == VariableScale(variable="nox", vmin=-1.0, vmax=1.0)
@@ -137,9 +130,7 @@ def test_derive_scales_explicit_floor_and_its_refusal(
     with caplog.at_level(logging.WARNING):
         scale = derive_scales(stats, Plotting(floor=2.0))["co"]
     assert scale.floor == pytest.approx(1e-5)  # the decade rule instead
-    assert any(
-        "not below the suite-wide maximum" in r.getMessage() for r in caplog.records
-    )
+    assert any("not below the suite-wide maximum" in r.getMessage() for r in caplog.records)
 
 
 def test_derive_scales_without_a_positive_floor_falls_back_to_linear(
@@ -178,9 +169,7 @@ def test_render_spatial_plot_writes_png(
 ) -> None:
     root, first, _ = combo_dirs
     out_path = tmp_path / "co__test.png"
-    scale = VariableScale(
-        variable="co", vmin=float(first.min()), vmax=float(first.max())
-    )
+    scale = VariableScale(variable="co", vmin=float(first.min()), vmax=float(first.max()))
     render_spatial_plot(
         root / "3f9a1c2b7d4e8a01" / "cece_20100101_010000.nc", "co", scale, out_path
     )
@@ -196,9 +185,7 @@ def test_render_spatial_plot_log_masks_zeros_and_marks_the_title(
     mesh = mocker.spy(GeoAxes, "pcolormesh")
     title = mocker.spy(matplotlib.axes.Axes, "set_title")
     face = mocker.spy(matplotlib.axes.Axes, "set_facecolor")
-    scale = VariableScale(
-        variable="co", vmin=1e-14, vmax=1e-9, scale=ColorScale.log, floor=1e-14
-    )
+    scale = VariableScale(variable="co", vmin=1e-14, vmax=1e-9, scale=ColorScale.log, floor=1e-14)
     render_spatial_plot(tmp_path / "f.nc", "co", scale, tmp_path / "co.png")
     kwargs = mesh.call_args.kwargs
     assert isinstance(kwargs["norm"], LogNorm)
@@ -206,9 +193,7 @@ def test_render_spatial_plot_log_masks_zeros_and_marks_the_title(
     data = mesh.call_args.args[3]
     assert np.ma.is_masked(data)
     assert int(np.ma.count_masked(data)) == 8  # the zeros, transparent …
-    assert (
-        face.call_args.args[1] == PLOT_CONVENTIONS.zero_color
-    )  # … over a grey axes face
+    assert face.call_args.args[1] == PLOT_CONVENTIONS.zero_color  # … over a grey axes face
     assert title.call_args.args[1].endswith("[log]")
 
 
@@ -307,14 +292,10 @@ def test_plotting_defaults_and_unknown_key() -> None:
     ):
         with pytest.raises(ValidationError):
             Plotting.model_validate(bad)
-    assert (
-        Plotting(scale=ColorScale.linear, floor=3.0).floor == 3.0
-    )  # accepted, ignored
+    assert Plotting(scale=ColorScale.linear, floor=3.0).floor == 3.0  # accepted, ignored
 
 
-def test_plotting_requires_descriptive_stats(
-    tmp_path: Path, cece_config_path: Path
-) -> None:
+def test_plotting_requires_descriptive_stats(tmp_path: Path, cece_config_path: Path) -> None:
     suite_file = tmp_path / "plots-no-stats-suite.yaml"
     suite_file.write_text(
         f"name: plots-no-stats\nconfig_path: {cece_config_path}\ntimeout_s: 5\n"
@@ -362,9 +343,7 @@ def test_derive_bias_scales_symmetric_suite_wide() -> None:
     assert scales["co"].scale is BiasColorScale.linear
     assert make_norm(scales["co"]) is None
     # symlog on request: linthresh by the bias_decades rule, symmetric.
-    symlog = derive_bias_scales(
-        stats, Plotting(bias_scale=BiasColorScale.symlog, bias_decades=3)
-    )
+    symlog = derive_bias_scales(stats, Plotting(bias_scale=BiasColorScale.symlog, bias_decades=3))
     assert symlog["co"].floor == pytest.approx(0.75e-3)
     norm = make_norm(symlog["co"])
     assert isinstance(norm, SymLogNorm)
@@ -376,9 +355,7 @@ def test_derive_bias_scales_guards_zero_bias() -> None:
     assert scales["co"].vmin < 0 < scales["co"].vmax  # flat bias still renders
 
 
-def test_render_bias_plot_symlog_uses_a_norm(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_render_bias_plot_symlog_uses_a_norm(tmp_path: Path, mocker: MockerFixture) -> None:
     values = np.array([[[0.0, 1e-12, 1e-10, 1e-9, 0.0]] * 4])
     _write_nc(tmp_path / "real.nc", values * 2, hour=1)
     _write_nc(tmp_path / "base.nc", values, hour=1)
@@ -386,9 +363,7 @@ def test_render_bias_plot_symlog_uses_a_norm(
     scale = VariableScale(
         variable="co", vmin=-1e-9, vmax=1e-9, scale=BiasColorScale.symlog, floor=1e-14
     )
-    render_bias_plot(
-        tmp_path / "real.nc", tmp_path / "base.nc", "co", scale, tmp_path / "b.png"
-    )
+    render_bias_plot(tmp_path / "real.nc", tmp_path / "base.nc", "co", scale, tmp_path / "b.png")
     assert isinstance(mesh.call_args.kwargs["norm"], SymLogNorm)
     assert "vmin" not in mesh.call_args.kwargs
 

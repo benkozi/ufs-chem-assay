@@ -19,9 +19,7 @@ class UfsChemCouplingProtosApplication(NoDriverApplication):
     checkout_dirname = "ufs-chem-coupling-protos"
     settings_model = UfsChemCouplingProtosSettings
     run_section_model = cli.UfsChemCouplingProtosRunSection
-    stages: ClassVar[frozenset[Stage]] = frozenset(
-        {Stage.SOURCE, Stage.BUILD, Stage.TEST}
-    )
+    stages: ClassVar[frozenset[Stage]] = frozenset({Stage.SOURCE, Stage.BUILD, Stage.TEST})
 
     def stage_lines(
         self, stage: Stage, config: RunConfigView, section: ApplicationRunSection

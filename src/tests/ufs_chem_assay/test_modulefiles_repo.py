@@ -84,9 +84,7 @@ def test_a_url_without_a_repository_name_is_refused(url: str) -> None:
         ModulefilesRepo(git_url=url, ref="main")
 
 
-@pytest.mark.parametrize(
-    "subdir", ["/abs/modulefiles", "../modulefiles", "a/../b", "."]
-)
+@pytest.mark.parametrize("subdir", ["/abs/modulefiles", "../modulefiles", "a/../b", "."])
 def test_subdir_is_a_directory_inside_the_repository(subdir: str) -> None:
     with pytest.raises(ValidationError, match="subdir"):
         ModulefilesRepo(git_url=_URL, ref="main", subdir=Path(subdir))
@@ -236,9 +234,9 @@ def test_a_repository_named_like_an_applications_checkout_is_refused(
     tmp_path: Path,
 ) -> None:
     repo = {"git_url": "git@github.com:ufs-community/CECE.git", "ref": "develop"}
-    config = _config(
-        tmp_path, **{"toolchains.oneapi.modulefiles_repo": repo}
-    ).for_toolchain("oneapi")
+    config = _config(tmp_path, **{"toolchains.oneapi.modulefiles_repo": repo}).for_toolchain(
+        "oneapi"
+    )
     with pytest.raises(ValueError, match="is also the checkout of cece"):
         render_stage(Stage.SOURCE, config, _CECE)
 

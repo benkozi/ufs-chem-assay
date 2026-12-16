@@ -119,15 +119,11 @@ def _append_tests(rows: list[TestBenchmarkRow], dry_run: bool) -> int:
     for application in sorted({row.application for row in rows}):
         mine = [row for row in rows if row.application == application]
         target = (
-            SELECTION_CONVENTIONS.builtin_config_dir
-            / application
-            / CONVENTIONS.tests_benchmarks
+            SELECTION_CONVENTIONS.builtin_config_dir / application / CONVENTIONS.tests_benchmarks
         )
         if dry_run:
             for row in mine:
-                logger.info(
-                    "dry run: would append test run %s to %s", row.run_id, target
-                )
+                logger.info("dry run: would append test run %s to %s", row.run_id, target)
             continue
         try:
             result = append_test_benchmarks(target, mine)
@@ -225,9 +221,7 @@ def handler(args: argparse.Namespace) -> int:
     try:
         rows = read_benchmarks_csv(per_run)
         settings = (
-            Settings()
-            if args.application is None
-            else Settings(application=args.application)
+            Settings() if args.application is None else Settings(application=args.application)
         )
         resolved = resolve_suites(settings, args.suite_config or default_selector(run))
     except ValueError as exc:
@@ -260,9 +254,7 @@ def handler(args: argparse.Namespace) -> int:
         target = paths[suite_name].parent / CONVENTIONS.benchmarks
         if args.dry_run:
             for row in mine:
-                logger.info(
-                    "dry run: would append %s %s to %s", row.combo_id, row.combo, target
-                )
+                logger.info("dry run: would append %s %s to %s", row.combo_id, row.combo, target)
             continue
         try:
             result = append_benchmarks(target, mine)

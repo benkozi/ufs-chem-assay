@@ -153,9 +153,7 @@ def test_runbook_uses_placeholders_and_ref_variables() -> None:
     assert "05-harness.sh" not in text
     assert "ursa-gcafs-anthro.yaml" not in text
     assert "root_dir" in text  # explains the derived root
-    assert (
-        ".sbatch" in text
-    )  # the per-combo job script, and the resubmit-by-hand triage step
+    assert ".sbatch" in text  # the per-combo job script, and the resubmit-by-hand triage step
     assert "record-benchmarks --output-root=" in text  # the committed rows
     assert "upload-output --output-root=" in text  # keeping a run
     assert not (_REPO_ROOT / "scripts" / "ursa-harness.sh").exists()
@@ -483,9 +481,7 @@ def _yaml_blocks() -> list[tuple[Path, str]]:
     for path in [*sorted((_REPO_ROOT / "ops").glob("*.md")), _RUNBOOK, _WM_RUNBOOK]:
         for block in _YAML_BLOCK.finditer(path.read_text()):
             indent = len(block[1])
-            found.append(
-                (path, "\n".join(line[indent:] for line in block[2].splitlines()))
-            )
+            found.append((path, "\n".join(line[indent:] for line in block[2].splitlines())))
     return found
 
 

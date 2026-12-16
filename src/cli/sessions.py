@@ -121,8 +121,7 @@ def configured_sessions(
                     session=session.name,
                     toolchain=config.toolchain,
                     root=session_root(config, app, session, graph),
-                    script=scripts_dir
-                    / f"{SESSIONS_CONVENTIONS.resume_index:02d}-{name}.sh",
+                    script=scripts_dir / f"{SESSIONS_CONVENTIONS.resume_index:02d}-{name}.sh",
                 )
             )
     return watched
@@ -143,8 +142,7 @@ class WatchedTests(StrictModel):
     )
     root: Path = Field(
         description=(
-            "The tests root (<root_dir>/[<toolchain>/]tests/<application>): the "
-            "benchmark history"
+            "The tests root (<root_dir>/[<toolchain>/]tests/<application>): the benchmark history"
         )
     )
 
@@ -154,9 +152,7 @@ class WatchedTests(StrictModel):
         return "tests " + "/".join(part for part in parts if part)
 
 
-def new_test_run(
-    config: RunConfig, app: Application, test_run_id: str | None = None
-) -> TestRun:
+def new_test_run(config: RunConfig, app: Application, test_run_id: str | None = None) -> TestRun:
     """A test run of the application under the config's graph run (its
     toolchain and build): `test_run_id`, or a new ULID; its directory is
     not created here."""
@@ -249,9 +245,7 @@ def session_log(
     return None
 
 
-def session_started(
-    config: RunConfig, graph: TaskGraph | None, watched: WatchedSession
-) -> bool:
+def session_started(config: RunConfig, graph: TaskGraph | None, watched: WatchedSession) -> bool:
     """Whether a session is part of what was run under the root: the last
     run selected the harness or resume stage, the task graph holds the
     session's harness or resume node from any run, or its root has a
@@ -272,9 +266,7 @@ def session_started(
     ).is_file()
 
 
-def tests_started(
-    config: RunConfig, graph: TaskGraph | None, watched: WatchedTests
-) -> bool:
+def tests_started(config: RunConfig, graph: TaskGraph | None, watched: WatchedTests) -> bool:
     """Whether a test run is part of what was run under the root: the test
     stage selected, or its lane's test node in the graph (carried over too:
     a later build-only run keeps the test runs an earlier one started, so
@@ -339,9 +331,7 @@ def test_run_dir(root_dir: Path, node: GraphNode | None) -> Path | None:
     )
 
 
-def current_test_run_dir(
-    config: RunConfig, app: Application, test_run_id: str | None
-) -> Path:
+def current_test_run_dir(config: RunConfig, app: Application, test_run_id: str | None) -> Path:
     """The test run a command acts on: `test_run_id`'s directory under the
     config's graph run, else the one the lane's test node in
     <root_dir>/graph.json names; ValueError when neither names one."""
@@ -456,9 +446,7 @@ def job_script_for_tests(
     stage script:
     <scripts_dir>/04-test-<application>[-<toolchain>][-<build>].sbatch."""
     name = stage_name(Stage.TEST, app.name, toolchain, build=build)
-    return (
-        scripts_dir / f"{STAGE_CONVENTIONS.script_index[Stage.TEST]:02d}-{name}.sbatch"
-    )
+    return scripts_dir / f"{STAGE_CONVENTIONS.script_index[Stage.TEST]:02d}-{name}.sbatch"
 
 
 def provenance_for_tests(config: RunConfig, app: Application) -> TestProvenance:
@@ -494,10 +482,7 @@ def tests_line(ledger: TestLedger) -> str:
     counts = ledger.tests
     if counts is None:
         return f"{line}, no junit report"
-    return (
-        f"{line}, {counts.passed} passed / {counts.failed} failed / "
-        f"{counts.skipped} skipped"
-    )
+    return f"{line}, {counts.passed} passed / {counts.failed} failed / {counts.skipped} skipped"
 
 
 def current_layout(root_dir: Path) -> RunLayout:
@@ -518,9 +503,7 @@ def run_graph(root_dir: Path, run_id: str) -> TaskGraph:
     try:
         graph = read_run_graph(root_dir, run_id)
     except ValidationError:
-        raise ValueError(
-            f"{run_id!r} is not a graph run id (a plain directory name)"
-        ) from None
+        raise ValueError(f"{run_id!r} is not a graph run id (a plain directory name)") from None
     if graph is None:
         raise ValueError(
             f"{root_dir} holds no graph run {run_id} (no "
@@ -534,9 +517,7 @@ def load_effective(root_dir: Path, run_id: str | None = None) -> RunConfig:
     script's harness command passes its own), else for the current run;
     ValueError naming the command that writes it when absent."""
     layout = (
-        current_layout(root_dir)
-        if run_id is None
-        else RunLayout(root_dir=root_dir, run_id=run_id)
+        current_layout(root_dir) if run_id is None else RunLayout(root_dir=root_dir, run_id=run_id)
     )
     effective = layout.effective_config
     if not effective.is_file():

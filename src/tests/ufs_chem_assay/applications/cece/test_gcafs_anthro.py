@@ -79,9 +79,7 @@ def test_expected_outputs_are_twenty_five_hourly_files() -> None:
     suite = load_suite(_SUITE)
     base = CeceConfig.from_yaml(suite.config_path)
     (combo,) = enumerate_combos(_APP.dimensions(suite.sweep, base))
-    config = build_config(
-        combo, output_directory="/combo_runs/x", config_path=suite.config_path
-    )
+    config = build_config(combo, output_directory="/combo_runs/x", config_path=suite.config_path)
     assert _APP.expected_output_count(config) == 25
     names = _APP.expected_output_filenames(config)
     assert len(names) == 25
@@ -127,9 +125,7 @@ def test_dry_run_generates_everything_and_executes_nothing(tmp_path: Path) -> No
     assert {entry["bytes"] for entry in manifest["inputs"]} == {None}
     combos = pd.read_csv(root / "combos.csv")
     assert len(set(combos["combo_id"])) == 1
-    assert (
-        len(combos) == 32 * 3 + 25 * 3
-    )  # every stream and species-entry field, pinned
+    assert len(combos) == 32 * 3 + 25 * 3  # every stream and species-entry field, pinned
     assert not combos["swept"].any()
     report = pd.read_csv(root / "test-report.csv")
     assert set(report["result"]) == {"skipped"}

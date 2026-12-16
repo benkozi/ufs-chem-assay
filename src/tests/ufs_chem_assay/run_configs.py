@@ -133,9 +133,7 @@ def write_effective(root: Path, config: RunConfig) -> RunLayout:
     if read_graph(root) is None:
         write_graph(
             root,
-            TaskGraph(
-                run_id=layout.run_id, created_at=datetime(2026, 12, 1, tzinfo=UTC)
-            ),
+            TaskGraph(run_id=layout.run_id, created_at=datetime(2026, 12, 1, tzinfo=UTC)),
         )
     return layout
 

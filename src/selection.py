@@ -105,11 +105,7 @@ def resolve_suites(settings: Settings, suite_option: str | None) -> ResolvedSuit
     config_path, or two selected suites sharing a name."""
     # An explicit application must be one a session can run: refused here,
     # before any suite is looked for (NoDriverSuite is a ValueError).
-    explicit = (
-        None
-        if settings.application is None
-        else driver_application(settings.application)
-    )
+    explicit = None if settings.application is None else driver_application(settings.application)
     if suite_option is not None:
         option = suite_option
     elif explicit is not None:

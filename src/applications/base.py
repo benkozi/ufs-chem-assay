@@ -56,28 +56,19 @@ class ApplicationBaseConventions(StrictModel):
     )
     junit_part_pattern: re.Pattern[str] = Field(
         re.compile(r"[a-z0-9][a-z0-9-]*"),
-        description=(
-            "A further junit report's name, between the report's stem and .xml."
-        ),
+        description=("A further junit report's name, between the report's stem and .xml."),
     )
     build_name_pattern: re.Pattern[str] = Field(
         re.compile(r"^[a-z0-9][a-z0-9-]*$"),
-        description=(
-            "A build variant's name: it names a directory (build-<name>) and a script."
-        ),
+        description=("A build variant's name: it names a directory (build-<name>) and a script."),
     )
     commit_id_pattern: re.Pattern[str] = Field(
         re.compile(r"[0-9a-fA-F]{40}"),
-        description=(
-            "A commit id written in full (SHA-1); see ApplicationRunSection.commit."
-        ),
+        description=("A commit id written in full (SHA-1); see ApplicationRunSection.commit."),
     )
     cmake_on: frozenset[str] = Field(
         frozenset({"ON", "TRUE", "YES", "Y", "1"}),
-        description=(
-            "The spellings CMake reads as a true boolean (upper-cased before the "
-            "lookup)"
-        ),
+        description=("The spellings CMake reads as a true boolean (upper-cased before the lookup)"),
     )
 
 
@@ -129,9 +120,7 @@ def _as_exports(value: object, key: str) -> object:
         return value
     exports: dict[object, object] = {}
     for name, item in value.items():
-        if not isinstance(
-            name, str
-        ) or not SETTINGS_CONVENTIONS.shell_name_pattern.fullmatch(name):
+        if not isinstance(name, str) or not SETTINGS_CONVENTIONS.shell_name_pattern.fullmatch(name):
             raise ValueError(
                 f"{key}: {name!r} is not a shell variable name "
                 "(letters, digits and underscores, not starting with a digit)"
@@ -186,12 +175,8 @@ class ApplicationSettings(BaseSettings):
             "Unset means not configured — never a guessed path."
         ),
     )
-    docker_image: str = Field(
-        description="Container image the docker runtime runs the driver in"
-    )
-    driver_path: str = Field(
-        description="Driver executable, relative to the checkout root"
-    )
+    docker_image: str = Field(description="Container image the docker runtime runs the driver in")
+    driver_path: str = Field(description="Driver executable, relative to the checkout root")
     modulefile: str | None = Field(
         None,
         description=(
@@ -343,9 +328,10 @@ class ModulefilesRepo(StrictModel):
     @classmethod
     def _url_names_a_repository(cls, value: str) -> str:
         name = _repository_name(value)
-        if not APPLICATION_BASE_CONVENTIONS.repository_name_pattern.fullmatch(
-            name
-        ) or name in {".", ".."}:
+        if not APPLICATION_BASE_CONVENTIONS.repository_name_pattern.fullmatch(name) or name in {
+            ".",
+            "..",
+        }:
             raise ValueError(
                 f"git_url: {value!r} does not end in a repository name (the "
                 "checkout is named after it)"
@@ -613,9 +599,7 @@ class BuildOverlay(StrictModel):
         default=None,
         description="cmake configure arguments, replacing the section's whole",
     )
-    build_jobs: int | None = Field(
-        default=None, gt=0, description="cmake --build --parallel N"
-    )
+    build_jobs: int | None = Field(default=None, gt=0, description="cmake --build --parallel N")
     targets: list[str] | None = Field(
         default=None, description="CMake targets to build, replacing the section's"
     )
@@ -789,8 +773,7 @@ class ApplicationRunSection(StrictModel):
         default=10,
         gt=0,
         description=(
-            "build_node: compute only: the time limit, in minutes, of the "
-            "compile sbatch job"
+            "build_node: compute only: the time limit, in minutes, of the compile sbatch job"
         ),
     )
     tests: TestsSection = Field(
@@ -868,9 +851,7 @@ class ApplicationRunSection(StrictModel):
                 if isinstance(base_map, dict):
                     updates[merge_key] = {**base_map, **overlay_map}
         try:
-            built = type(self).model_validate(
-                {**self.model_dump(), **updates, "builds": {}}
-            )
+            built = type(self).model_validate({**self.model_dump(), **updates, "builds": {}})
         except ValidationError as exc:
             first = exc.errors()[0]
             where = ".".join(str(part) for part in first["loc"])
@@ -897,8 +878,7 @@ class ApplicationRunSection(StrictModel):
         return [
             name
             for name in (*APPLICATION_BASE_CONVENTIONS.toolchain_keys, "clone_dir")
-            if getattr(self, name)
-            != fields[name].get_default(call_default_factory=True)
+            if getattr(self, name) != fields[name].get_default(call_default_factory=True)
         ]
 
     def toolchain_updates(self, toolchain: ToolchainSection) -> dict[str, object]:
@@ -946,9 +926,7 @@ class CMakeRunSection(ApplicationRunSection):
     own, and what CMake makes of the arguments — the last definition of a
     name is the one it keeps."""
 
-    cmake_args: list[str] = Field(
-        default_factory=list, description="cmake configure arguments"
-    )
+    cmake_args: list[str] = Field(default_factory=list, description="cmake configure arguments")
     build_jobs: int = Field(default=8, gt=0, description="cmake --build --parallel N")
 
     def build_flags(self) -> list[str]:
@@ -973,9 +951,7 @@ class CMakeRunSection(ApplicationRunSection):
 
     def cmake_on(self, name: str) -> bool:
         """Whether CMake reads `name` as true (ON, TRUE, YES, Y, 1; any case)."""
-        return (
-            self.cmake_value(name) or ""
-        ).upper() in APPLICATION_BASE_CONVENTIONS.cmake_on
+        return (self.cmake_value(name) or "").upper() in APPLICATION_BASE_CONVENTIONS.cmake_on
 
 
 class Application(ABC):
@@ -1017,8 +993,7 @@ class Application(ABC):
         what it does take part in."""
         mine = [stage.value for stage in Stage if stage in self.stages]
         return NoDriverSuite(
-            f"{self.name} has no driver suite: it takes part in the "
-            f"{_listed(mine)} stages only"
+            f"{self.name} has no driver suite: it takes part in the {_listed(mine)} stages only"
         )
 
     @property
@@ -1031,9 +1006,7 @@ class Application(ABC):
         """Where a suite's `inputs` are staged: <checkout>/<data_dirname>."""
         return root_dir / self.data_dirname
 
-    def write_config(
-        self, config: DriverConfig, combo_dir: Path, combo_id: str
-    ) -> PurePosixPath:
+    def write_config(self, config: DriverConfig, combo_dir: Path, combo_id: str) -> PurePosixPath:
         """Write a combination's generated configuration into its directory
         and return the driver's argument relative to that directory. The
         default is the single-file form, `<combo_id>.yaml`; an application
@@ -1109,9 +1082,7 @@ class Application(ABC):
     # -- baseline selectors (comparison.py) -----------------------------------
 
     @abstractmethod
-    def selector_matches(
-        self, selector: SweepSelectorBase, combo: combos.Combo
-    ) -> bool:
+    def selector_matches(self, selector: SweepSelectorBase, combo: combos.Combo) -> bool:
         """Whether a baseline entry's sweep selector matches the combo."""
 
     # -- CLI stage bodies (cli/stages.py) -------------------------------------

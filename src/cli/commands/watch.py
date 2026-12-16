@@ -61,9 +61,7 @@ class WatchCommandConventions(StrictModel):
     )
     default_local_interval_s: int = Field(
         5,
-        description=(
-            "Seconds between status reports of a local run, unless told otherwise"
-        ),
+        description=("Seconds between status reports of a local run, unless told otherwise"),
     )
     active_states: frozenset[NodeState] = Field(
         frozenset({NodeState.PENDING, NodeState.RUNNING}),
@@ -114,8 +112,7 @@ def register(subparsers: Subparsers, name: str) -> None:
         default=None,
         metavar="NAME",
         help=(
-            "watch only these toolchains' nodes, or 'all' "
-            "(default: every toolchain in the graph)"
+            "watch only these toolchains' nodes, or 'all' (default: every toolchain in the graph)"
         ),
     )
     watch_parser.add_argument(
@@ -125,8 +122,7 @@ def register(subparsers: Subparsers, name: str) -> None:
         default=None,
         metavar="NAME",
         help=(
-            "watch only these build variants' nodes, or 'all' "
-            "(default: every variant in the graph)"
+            "watch only these build variants' nodes, or 'all' (default: every variant in the graph)"
         ),
     )
     watch_parser.add_argument(
@@ -165,15 +161,11 @@ def watch_root(root_dir: Path) -> int:
         return handler(args)
 
 
-def _select_targets(
-    config: RunConfig, graph: TaskGraph, args: argparse.Namespace
-) -> set[str]:
+def _select_targets(config: RunConfig, graph: TaskGraph, args: argparse.Namespace) -> set[str]:
     applications = selected_applications(config, args.application)
     builds = toolchain_configs(config, args.toolchain)
     selected_builds = check_builds(config, applications, args.build)
-    sessions = (
-        selected_sessions(config, args.session) if args.session is not None else None
-    )
+    sessions = selected_sessions(config, args.session) if args.session is not None else None
 
     filtered = any(
         value is not None
@@ -188,13 +180,9 @@ def _select_targets(
     if not filtered:
         targets = set(graph.nodes)
     else:
-        app_names = (
-            {app.name for app in applications} if args.application is not None else None
-        )
+        app_names = {app.name for app in applications} if args.application is not None else None
         tc_names = {b.toolchain for b in builds} if args.toolchain is not None else None
-        build_names = (
-            set(selected_builds) if args.build is not None and selected_builds else None
-        )
+        build_names = set(selected_builds) if args.build is not None and selected_builds else None
         session_names = {s.name for s in sessions} if sessions is not None else None
         matched: set[str] = set()
         for node_id, node in graph.nodes.items():
@@ -234,9 +222,7 @@ def _status_summary(graph: TaskGraph, targets: set[str]) -> str:
 
 def _any_local_exit_ready(graph: TaskGraph) -> bool:
     return any(
-        node.state is NodeState.RUNNING
-        and node.exit_file is not None
-        and node.exit_file.is_file()
+        node.state is NodeState.RUNNING and node.exit_file is not None and node.exit_file.is_file()
         for node in graph.nodes.values()
     )
 
@@ -270,11 +256,7 @@ def _build_report(
     for node in target_nodes:
         if node.application is None:
             continue
-        tc_config = (
-            config.for_toolchain(node.toolchain)
-            if node.toolchain is not None
-            else config
-        )
+        tc_config = config.for_toolchain(node.toolchain) if node.toolchain is not None else config
         app = get_application(node.application)
         lane_key = (node.toolchain, node.application, node.build)
         if lane_key not in seen_lanes:
@@ -285,9 +267,7 @@ def _build_report(
             sess_key = (node.toolchain, node.application, node.session)
             if sess_key not in seen_sessions:
                 seen_sessions.add(sess_key)
-                resolved = next(
-                    s for s in tc_config.resolved_sessions() if s.name == node.session
-                )
+                resolved = next(s for s in tc_config.resolved_sessions() if s.name == node.session)
                 sroot = session_root(tc_config, app, resolved, graph)
                 session_summaries.append(
                     summarize_session(
@@ -295,12 +275,8 @@ def _build_report(
                         application=node.application,
                         session=node.session,
                         toolchain=node.toolchain,
-                        log=session_log(
-                            graph, node.toolchain, node.application, node.session
-                        ),
-                        node=harness_node(
-                            graph, node.toolchain, node.application, node.session
-                        ),
+                        log=session_log(graph, node.toolchain, node.application, node.session),
+                        node=harness_node(graph, node.toolchain, node.application, node.session),
                         all_nodes=nodes,
                     )
                 )
@@ -309,9 +285,7 @@ def _build_report(
             if test_key not in seen_tests:
                 seen_tests.add(test_key)
                 variant = tc_config.for_build(app.name, node.build)
-                lane = lane_outcomes(
-                    graph, node.toolchain, node.application, node.build
-                )
+                lane = lane_outcomes(graph, node.toolchain, node.application, node.build)
                 test_summaries.append(
                     summarize_tests(
                         variant.tests_root(app),
@@ -347,8 +321,7 @@ def handler(args: argparse.Namespace) -> int:
         graph = read_graph(root_dir)
         if graph is None:
             raise ValueError(
-                f"{root_dir}: no task graph (graph.json); "
-                "run `ufs-chem-assay run` first"
+                f"{root_dir}: no task graph (graph.json); run `ufs-chem-assay run` first"
             )
         config = load_effective(root_dir)
         if graph.dry_run:
@@ -369,14 +342,10 @@ def handler(args: argparse.Namespace) -> int:
             else WATCH_COMMAND_CONVENTIONS.default_local_interval_s
         )
     elif interval <= 0:
-        logger.error(
-            "--interval must be a positive number of seconds; got %s", interval
-        )
+        logger.error("--interval must be a positive number of seconds; got %s", interval)
         return 1
 
-    logger.info(
-        "watching %s node(s) under %s every %ss", len(targets), root_dir, interval
-    )
+    logger.info("watching %s node(s) under %s every %ss", len(targets), root_dir, interval)
     try:
         while True:
             tick_graph(root_dir, config, graph, target_ids=targets, start=not args.once)
@@ -401,7 +370,5 @@ def handler(args: argparse.Namespace) -> int:
     run_report = _build_report(root_dir, config, graph, targets)
     for line in render(run_report):
         logger.info("%s", line)
-    all_passed = all(
-        graph.nodes[node_id].state is NodeState.PASSED for node_id in targets
-    )
+    all_passed = all(graph.nodes[node_id].state is NodeState.PASSED for node_id in targets)
     return 0 if all_passed and run_report.ok else 1

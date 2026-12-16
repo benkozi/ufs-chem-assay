@@ -75,9 +75,7 @@ class WmTestComparisonSummary(StrictModel):
     reason: str | None = Field(
         default=None, description="Why it was skipped or failed; None when compared"
     )
-    baseline_dir: str | None = Field(
-        default=None, description="The directory compared against"
-    )
+    baseline_dir: str | None = Field(default=None, description="The directory compared against")
     baseline_kind: Literal["rtpwd", "new_baseline", "override"] | None = Field(
         default=None,
         description="rt.sh's name for it, or override (comparison.baseline_dir)",
@@ -86,9 +84,7 @@ class WmTestComparisonSummary(StrictModel):
         default=None,
         description="For rtpwd: rt.sh's staged default or test_env's RTPWD",
     )
-    bl_date: str | None = Field(
-        default=None, description="For the default rtpwd: its BL_DATE"
-    )
+    bl_date: str | None = Field(default=None, description="For the default rtpwd: its BL_DATE")
     rt_baseline_dir: str | None = Field(
         default=None,
         description="The directory rt.sh's log names; differs from baseline_dir for an override",

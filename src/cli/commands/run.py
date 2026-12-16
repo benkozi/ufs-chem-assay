@@ -234,9 +234,7 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
         # One build per selected toolchain; the config itself without any.
         builds = toolchain_configs(config, args.toolchain)
         selected_builds = check_builds(config, applications, args.build)
-        if Stage.RESUME in stages and not all(
-            session.harness.submit_only for session in sessions
-        ):
+        if Stage.RESUME in stages and not all(session.harness.submit_only for session in sessions):
             raise ValueError(RUN_COMMAND_CONVENTIONS.resume_needs_submit_only)
         _refuse_driver_stages_with_builds(config, applications, stages)
         # The test stage is an error for an application with no test suite
@@ -268,9 +266,7 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
         try:
             running = live_running_nodes(config.root_dir, existing_config, existing)
         except (KeyError, ValueError):
-            running = [
-                n.id for n in existing.nodes.values() if n.state is NodeState.RUNNING
-            ]
+            running = [n.id for n in existing.nodes.values() if n.state is NodeState.RUNNING]
         if running:
             logger.error(
                 "cannot start a new run under %s: active node(s) still running: %s "
@@ -336,9 +332,7 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
     for app in applications:
         skipped = [stage.value for stage in render if stage not in app.stages]
         if skipped:
-            logger.info(
-                "%s takes no part in the %s stage(s)", app.name, ", ".join(skipped)
-            )
+            logger.info("%s takes no part in the %s stage(s)", app.name, ", ".join(skipped))
     for app_name in disabled_test_apps:
         logger.info(
             "tests disabled for %s (applications.%s.tests.enabled): no test stage",
@@ -381,9 +375,7 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
         return 0
 
     tick_graph(config.root_dir, config, graph, start=True)
-    started = [
-        node.id for node in graph.nodes.values() if node.state is NodeState.RUNNING
-    ]
+    started = [node.id for node in graph.nodes.values() if node.state is NodeState.RUNNING]
     if started:
         logger.info("started %s node(s): %s", len(started), ", ".join(started))
 
@@ -392,16 +384,11 @@ def _run(args: argparse.Namespace, transcript: ExitStack) -> int:
         logger.info("run: watch exit %s", watch_status)
         return watch_status
 
-    if any(
-        node.state in (NodeState.PENDING, NodeState.RUNNING)
-        for node in graph.nodes.values()
-    ):
+    if any(node.state in (NodeState.PENDING, NodeState.RUNNING) for node in graph.nodes.values()):
         logger.info(
             "run: started initial ready node(s); run `ufs-chem-assay watch` "
             "to drive remaining stages"
         )
         return 0
 
-    return (
-        0 if all(node.state is NodeState.PASSED for node in graph.nodes.values()) else 1
-    )
+    return 0 if all(node.state is NodeState.PASSED for node in graph.nodes.values()) else 1

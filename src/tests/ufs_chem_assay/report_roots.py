@@ -58,9 +58,7 @@ COMBOS = [
 ]
 
 
-def manifest(
-    runtime: Runtime = Runtime.SLURM, *, comparisons: bool = True
-) -> RunManifest:
+def manifest(runtime: Runtime = Runtime.SLURM, *, comparisons: bool = True) -> RunManifest:
     return RunManifest(
         run_id=RUN_ID,
         application="cece",
@@ -198,9 +196,7 @@ def benchmark(combo: Combo, job_id: str | None, **overrides: object) -> Benchmar
     return BenchmarkRow.model_validate(values)
 
 
-def write_outcomes(
-    root: Path, rows: list[TestReportRow], benchmarks: list[BenchmarkRow]
-) -> None:
+def write_outcomes(root: Path, rows: list[TestReportRow], benchmarks: list[BenchmarkRow]) -> None:
     write_test_report_csv(rows, root / CONVENTIONS.test_report)
     write_benchmarks_csv(benchmarks, root / CONVENTIONS.benchmarks)
 

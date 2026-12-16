@@ -114,8 +114,7 @@ def _selected(config: RunConfig, kinds: list[str] | None) -> list[Destination] |
     if kinds is None:
         if not configured:
             keys = " or ".join(
-                location_key(kind)
-                for kind in TRANSFER_REGISTRY_CONVENTIONS.destination_kinds
+                location_key(kind) for kind in TRANSFER_REGISTRY_CONVENTIONS.destination_kinds
             )
             logger.error("transfer: no destination configured: set %s", keys)
             return None
@@ -165,22 +164,17 @@ def _deliver(destination: Destination, payload: Payload) -> DeliveryOutcome:
         )
     else:
         logger.info(
-            "transfer: %s: %s already holds this run's files (digest %s); "
-            "nothing uploaded",
+            "transfer: %s: %s already holds this run's files (digest %s); nothing uploaded",
             destination.kind,
             delivered.location,
             payload.digest,
         )
-    return DeliveryOutcome(
-        kind=destination.kind, status="delivered", location=delivered.location
-    )
+    return DeliveryOutcome(kind=destination.kind, status="delivered", location=delivered.location)
 
 
 def handler(args: argparse.Namespace) -> int:
     try:
-        config = RunConfig.from_yaml(
-            args.config_file, resolve_application=get_application
-        )
+        config = RunConfig.from_yaml(args.config_file, resolve_application=get_application)
     except ValueError as exc:
         logger.error("%s", exc)
         return 1
@@ -218,9 +212,7 @@ def handler(args: argparse.Namespace) -> int:
             outcomes.append(DeliveryOutcome(kind=destination.kind, status="failed"))
             continue
         if reason is not None:
-            logger.error(
-                "transfer: %s: %s: pass another --name", destination.kind, reason
-            )
+            logger.error("transfer: %s: %s: pass another --name", destination.kind, reason)
             return 1
         ready.append(destination)
     if not ready:
@@ -288,9 +280,7 @@ def handler(args: argparse.Namespace) -> int:
             try:
                 write_payload(archive, files, report, manifest=manifest_file)
             except OSError as exc:
-                logger.error(
-                    "transfer: cannot write the payload: %s", exc.strerror or exc
-                )
+                logger.error("transfer: cannot write the payload: %s", exc.strerror or exc)
                 return 1
             payloads[plots] = Payload(
                 name=name,
@@ -298,8 +288,7 @@ def handler(args: argparse.Namespace) -> int:
                 root_id=root_id,
                 archive=archive,
                 digest=files_digest(files),
-                unzipped=sum(path.stat().st_size for path, _ in files)
-                + report.stat().st_size,
+                unzipped=sum(path.stat().st_size for path, _ in files) + report.stat().st_size,
                 shared=shared,
                 manifest=manifest,
             )
@@ -309,9 +298,7 @@ def handler(args: argparse.Namespace) -> int:
                     lines = destination.plan(payloads[destination.with_plots])
                 except DeliveryError as exc:
                     logger.error("transfer: %s: %s", destination.kind, exc)
-                    outcomes.append(
-                        DeliveryOutcome(kind=destination.kind, status="failed")
-                    )
+                    outcomes.append(DeliveryOutcome(kind=destination.kind, status="failed"))
                     continue
                 for line in lines:
                     logger.info("dry run: %s: %s", destination.kind, line)
@@ -333,14 +320,11 @@ def _graph(root: Path, run_id: str | None) -> TaskGraph | None:
         logger.error("%s: %s", what, exc)
         return None
     effective = (
-        None
-        if graph is None
-        else RunLayout(root_dir=root, run_id=graph.run_id).effective_config
+        None if graph is None else RunLayout(root_dir=root, run_id=graph.run_id).effective_config
     )
     if effective is None or not effective.is_file():
         logger.error(
-            "transfer: nothing to transfer: %s holds no run (no %s naming a "
-            "run with its %s)",
+            "transfer: nothing to transfer: %s holds no run (no %s naming a run with its %s)",
             root,
             CONVENTIONS.task_graph,
             CONVENTIONS.effective_config,

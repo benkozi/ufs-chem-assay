@@ -72,8 +72,7 @@ class StageConventions(StrictModel):
     build_ok_marker: str = Field(
         ".assay-build-ok",
         description=(
-            "The file a build stage leaves in its build directory once the build "
-            "succeeded"
+            "The file a build stage leaves in its build directory once the build succeeded"
         ),
     )
     settings_not_mirrored: frozenset[str] = Field(
@@ -140,9 +139,7 @@ class StageConventions(StrictModel):
     )
     per_session: frozenset[Stage] = Field(
         frozenset({Stage.HARNESS, Stage.RESUME}),
-        description=(
-            "The stages rendered once per session (the others once per application)."
-        ),
+        description=("The stages rendered once per session (the others once per application)."),
     )
     script_index: dict[Stage, int] = Field(
         {
@@ -163,15 +160,11 @@ class StageConventions(StrictModel):
     )
     tests_mount: PurePosixPath = Field(
         PurePosixPath("/assay-tests"),
-        description=(
-            "Where a tests root is mounted in the application's image (docker runtime)."
-        ),
+        description=("Where a tests root is mounted in the application's image (docker runtime)."),
     )
     clock: str = Field(
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-        description=(
-            "The shell expression a script stamps its clock lines with (UTC, ISO 8601)"
-        ),
+        description=("The shell expression a script stamps its clock lines with (UTC, ISO 8601)"),
     )
 
 
@@ -210,8 +203,7 @@ def harness_paths(paths: list[Path]) -> list[Path]:
     entry as written, a relative one under the harness checkout
     (`modulefiles` is the harness's own UFS modulefiles)."""
     return [
-        path if path.is_absolute() else IDENTITY_CONVENTIONS.harness_root / path
-        for path in paths
+        path if path.is_absolute() else IDENTITY_CONVENTIONS.harness_root / path for path in paths
     ]
 
 
@@ -339,14 +331,10 @@ def cmake_stage(
     `offline.args` when the application must turn something off to configure
     without a network (a two-phase login-node finish, if any, is rendered
     separately via `cmake_finish_lines` / `render_build_finish`)."""
-    compute = (
-        config.runtime is Runtime.SLURM and section.build_node is BuildNode.COMPUTE
-    )
+    compute = config.runtime is Runtime.SLURM and section.build_node is BuildNode.COMPUTE
     banner = "build node: compute" if compute else "build node: login"
     active_args = cmake_args if not compute or offline is None else offline.args
-    pre_configure = (
-        [f"echo {q(offline.note)}"] if compute and offline is not None else None
-    )
+    pre_configure = [f"echo {q(offline.note)}"] if compute and offline is not None else None
     return [
         f"echo {q(banner)}",
         *_cmake_body(
@@ -417,9 +405,7 @@ def ctest_plan(tests: TestsSection, junit: str, build_dir: str = "build") -> Tes
         words += ["-R", q(tests.filter)]
     if tests.parallel is not None:
         words += ["-j", str(tests.parallel)]
-    return TestPlan(
-        requires=f"{build_dir}/CTestTestfile.cmake", command=" ".join(words)
-    )
+    return TestPlan(requires=f"{build_dir}/CTestTestfile.cmake", command=" ".join(words))
 
 
 def source_lines(
@@ -446,16 +432,12 @@ def source_lines(
         f"  git -C {clone} fetch origin",
     ]
     submodules = (
-        [f"  git -C {clone} submodule update --init --recursive"]
-        if recurse_submodules
-        else []
+        [f"  git -C {clone} submodule update --init --recursive"] if recurse_submodules else []
     )
     # An existing clone keeps each submodule's remote from when it was first
     # initialized: sync it to the checkout's .gitmodules, so a submodule moved
     # to a fork is fetched from the fork.
-    sync = (
-        [f"  git -C {clone} submodule sync --recursive"] if recurse_submodules else []
-    )
+    sync = [f"  git -C {clone} submodule sync --recursive"] if recurse_submodules else []
     lines = [f"if [ ! -d {clone}/.git ]; then"]
     if commit is None:
         ref = q(section.ref)
@@ -509,9 +491,7 @@ def fetch_deps_lines(checkout: Path, script: str) -> list[str]:
     them by itself, then print the manifest it wrote, so the stage log has
     the commit of each. A checkout from before the script fails by name."""
     path = checkout / script
-    missing = (
-        f"{script} is not in {checkout}: fetch_deps needs a commit that has the script"
-    )
+    missing = f"{script} is not in {checkout}: fetch_deps needs a commit that has the script"
     return [
         f"if [ ! -f {q(path)} ]; then",
         f"  echo {q(missing)} >&2; exit 1",
@@ -563,9 +543,7 @@ def modulefiles_lines(config: RunConfig) -> list[str]:
     ]
 
 
-def _source(
-    config: RunConfig, app: Application, section: ApplicationRunSection
-) -> list[str]:
+def _source(config: RunConfig, app: Application, section: ApplicationRunSection) -> list[str]:
     """The source stage: verify modulefiles_repo does not collide with this
     checkout, then return the adapter's own source lines."""
     directory = config.modulefiles_dir
@@ -619,9 +597,7 @@ def render_build_finish(config: RunConfig, app: Application) -> ShellScript | No
     return ShellScript(name=name, text="\n".join(lines) + "\n")
 
 
-def clean_python_env(
-    config: RunConfigView, section: ApplicationRunSection
-) -> list[str]:
+def clean_python_env(config: RunConfigView, section: ApplicationRunSection) -> list[str]:
     """The harness venv must never see the module environment (spack-stack
     sets PYTHONPATH to python3.11 site-packages that shadow the venv's
     numpy): undo any modules the calling shell had loaded, the platform's
@@ -690,9 +666,7 @@ def _exports(
     baselines = session.baselines
     runtime = session.harness.effective_runtime(config.runtime)
     prefix = app.env_prefix
-    exports: list[tuple[str, str]] = [
-        (f"{prefix}ROOT_DIR", q(config.checkout_dir(app)))
-    ]
+    exports: list[tuple[str, str]] = [(f"{prefix}ROOT_DIR", q(config.checkout_dir(app)))]
     for field in ApplicationSettings.model_fields:
         if field == "root_dir":
             continue
@@ -718,9 +692,7 @@ def _exports(
         assert slurm is not None, "slurm runtime needs a slurm: section"
         exports.append((CONVENTIONS.env_var("SBATCH_ARGS"), q(slurm.sbatch_args)))
         exports.append((CONVENTIONS.env_var("SRUN_ARGS"), q(slurm.srun_args_value)))
-        exports.append(
-            (CONVENTIONS.env_var("SLURM_QUEUE_WAIT_S"), str(slurm.queue_wait_s))
-        )
+        exports.append((CONVENTIONS.env_var("SLURM_QUEUE_WAIT_S"), str(slurm.queue_wait_s)))
         exports.append((CONVENTIONS.env_var("SLURM_POLL_S"), str(slurm.poll_s)))
         if harness.env:
             # The driver jobs' environment; the login-node shell never needs it.
@@ -733,9 +705,7 @@ def _exports(
         )
     )
     if baselines.root_dir is not None:
-        exports.append(
-            (CONVENTIONS.env_var("BASELINE_ROOT_DIR"), q(baselines.root_dir))
-        )
+        exports.append((CONVENTIONS.env_var("BASELINE_ROOT_DIR"), q(baselines.root_dir)))
     exports.append((CONVENTIONS.env_var("BASELINE_STORE"), q(baselines.store)))
     exports.append((CONVENTIONS.env_var("OUTPUT_STORE"), q(config.outputs.store)))
     for tolerance, override in (
@@ -743,9 +713,7 @@ def _exports(
         ("RTOL", baselines.rtol),
     ):
         if override is not None:
-            exports.append(
-                (CONVENTIONS.env_var(f"baseline_{tolerance}"), str(override))
-            )
+            exports.append((CONVENTIONS.env_var(f"baseline_{tolerance}"), str(override)))
     if config.data.input_search_path:
         # Where fetch links source-less inputs from (this machine's trees).
         exports.append(
@@ -754,9 +722,7 @@ def _exports(
                 q(search_path_value(config.data.input_search_path)),
             )
         )
-    exports.append(
-        (CONVENTIONS.env_var("CARTOPY_DATA_DIR"), q(config.cartopy_data_dir))
-    )
+    exports.append((CONVENTIONS.env_var("CARTOPY_DATA_DIR"), q(config.cartopy_data_dir)))
     exports.append(("PATH", '"$HOME/.local/bin:$PATH"'))
     exports.append(("UV_CACHE_DIR", q(config.uv_cache_dir)))
     if runtime is not Runtime.SLURM:
@@ -809,10 +775,7 @@ def _pytest_stage(
     pytest_args += harness.pytest_args
     return [
         *clean_python_env(config, section),
-        *(
-            f"export {key}={value}"
-            for key, value in _exports(config, app, section, session)
-        ),
+        *(f"export {key}={value}" for key, value in _exports(config, app, section, session)),
         f"cd {q(IDENTITY_CONVENTIONS.harness_root)}",
         f"uv run --no-sync pytest {STAGE_CONVENTIONS.driver_combos} "
         + " ".join(q(arg) for arg in pytest_args),
@@ -871,9 +834,7 @@ def tests_enabled(config: RunConfig, app: Application) -> bool:
     return True
 
 
-def _harness_command(
-    config: RunConfig, section: ApplicationRunSection, command: str
-) -> list[str]:
+def _harness_command(config: RunConfig, section: ApplicationRunSection, command: str) -> list[str]:
     """One `ufs-chem-assay` subcommand from a stage script: the harness venv
     clean of the module environment, uv on the PATH with its cache, from the
     harness checkout — as the data stage calls `fetch`."""
@@ -886,9 +847,7 @@ def _harness_command(
     ]
 
 
-def _begin_test_run(
-    config: RunConfig, section: ApplicationRunSection, selection: str
-) -> list[str]:
+def _begin_test_run(config: RunConfig, section: ApplicationRunSection, selection: str) -> list[str]:
     """Start a test run made in place: `begin-tests` creates its directory
     (under the graph run, named by the id the scheduler exported, else a new
     one) and writes its ledger, and prints the directory, which the script
@@ -920,8 +879,7 @@ def _test(
     runs/<run id>/tests/[<toolchain>/]<application>[/<build>]/<test run id>/."""
     if not tests_enabled(config, app):
         raise ValueError(
-            f"applications.{app.name}.tests.enabled is false: there is no test "
-            "stage to render"
+            f"applications.{app.name}.tests.enabled is false: there is no test stage to render"
         )
     tests = section.tests
     checkout = config.checkout_dir(app)
@@ -951,10 +909,7 @@ def _test(
         f"stage builds the test stack when applications.{app.name}.tests.enabled "
         "is true"
     )
-    guard = (
-        f"[ -f {q(checkout / required.requires)} ] || "
-        f"{{ echo {q(missing)} >&2; exit 1; }}"
-    )
+    guard = f"[ -f {q(checkout / required.requires)} ] || {{ echo {q(missing)} >&2; exit 1; }}"
     if required.self_scheduled:
         custom = app.self_scheduled_test_lines(
             config,
@@ -967,8 +922,7 @@ def _test(
             harness_command=lambda cmd: _harness_command(config, section, cmd),
         )
         assert custom, (
-            f"{app.name}: TestPlan(self_scheduled=True) requires "
-            "self_scheduled_test_lines()"
+            f"{app.name}: TestPlan(self_scheduled=True) requires self_scheduled_test_lines()"
         )
         return [guard, *_begin_test_run(config, section, selection), *custom], {}
     exports = {name: q(value) for name, value in tests.env.items()}
@@ -1014,9 +968,7 @@ def _test(
         settings = (
             app.settings_model(root_dir=checkout)
             if section.docker_image is None
-            else app.settings_model(
-                root_dir=checkout, docker_image=section.docker_image
-            )
+            else app.settings_model(root_dir=checkout, docker_image=section.docker_image)
         )
         # The lane's directory mounted (its path is known now; the run's
         # name is not until begin-tests): the report lands in the run's.
@@ -1030,9 +982,7 @@ def _test(
             [
                 *(q(part) for part in prefix),
                 *(["env", *inside] if inside else []),
-                plan_for(
-                    f'{q(STAGE_CONVENTIONS.tests_mount)}/"$TEST_RUN_ID"/{stem}.xml'
-                ),
+                plan_for(f'{q(STAGE_CONVENTIONS.tests_mount)}/"$TEST_RUN_ID"/{stem}.xml'),
             ]
         )
         setup: list[str] = []
@@ -1055,8 +1005,7 @@ def _test(
         *_harness_command(
             config,
             section,
-            f'evaluate-tests {selection} --test-run-id "$TEST_RUN_ID" '
-            '--exit-status "$status"',
+            f'evaluate-tests {selection} --test-run-id "$TEST_RUN_ID" --exit-status "$status"',
         ),
         'exit "$status"',
     ]
@@ -1071,10 +1020,7 @@ def _build(
     the adapter's lines rendered as a pure-node `.sbatch` attachment and a
     thin manual-submission wrapper as the `.sh` body."""
     body = app.stage_lines(Stage.BUILD, config, section)
-    if (
-        config.runtime is not Runtime.SLURM
-        or section.build_node is not BuildNode.COMPUTE
-    ):
+    if config.runtime is not Runtime.SLURM or section.build_node is not BuildNode.COMPUTE:
         return body, {}
     assert config.slurm is not None, "slurm runtime needs a slurm: section"
     cpus = section.build_jobs if isinstance(section, CMakeRunSection) else 1
@@ -1105,9 +1051,7 @@ def _build(
         srun_args="",
         template_text=RUNNER_CONVENTIONS.build_template_path.read_text(),
         extra={
-            "marker_path": q(
-                checkout / section.build_dirname / STAGE_CONVENTIONS.build_ok_marker
-            )
+            "marker_path": q(checkout / section.build_dirname / STAGE_CONVENTIONS.build_ok_marker)
         },
     )
     wrapper = [
@@ -1117,9 +1061,7 @@ def _build(
     return wrapper, {".sbatch": job}
 
 
-def _required_session(
-    config: RunConfig, session: ResolvedSession | None
-) -> ResolvedSession:
+def _required_session(config: RunConfig, session: ResolvedSession | None) -> ResolvedSession:
     """The session a per-session stage renders: the given one, or the
     nameless implicit session of a config without sessions:."""
     if session is not None:
