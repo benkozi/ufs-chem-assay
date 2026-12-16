@@ -1,0 +1,8 @@
+# Bulk reformatting commits to skip in `git blame` (GitHub uses this file automatically;
+# locally, enable with: git config blame.ignoreRevsFile .git-blame-ignore-revs).
+
+# style: reformat Python to 100 columns
+80d60aa3d04f0b8792319ba148246f3f770c6576
+
+# style: unwrap Markdown prose with mdformat
+38eabca54d5f33303aac6d0f7bc2cb03a1b73b1e
